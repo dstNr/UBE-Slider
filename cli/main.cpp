@@ -66,11 +66,11 @@ namespace {
         if (a.roots.empty()) return Usage();
         const auto assets = LoadAssets(a.roots);
         const auto& off = assets->ref.sliders.at(assets->refSlider);
-        const PointIndex torso(assets->torso.base);
+        const auto& ube = assets->ubeIndex;  // torso + hands + feet, like the reference shape
         double plus = 0.0, minus = 0.0;
         for (const auto& [i, d] : off) {
-            plus += torso.NearestDistance(assets->ref.base[i] + d);
-            minus += torso.NearestDistance(assets->ref.base[i] - d);
+            plus += ube.NearestDistance(assets->ref.base[i] + d);
+            minus += ube.NearestDistance(assets->ref.base[i] - d);
         }
         std::printf("sign %+.0f  mean(+1) %.4f  mean(-1) %.4f  entries %zu\n", assets->refSign,
                     plus / off.size(), minus / off.size(), off.size());

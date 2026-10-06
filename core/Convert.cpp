@@ -63,7 +63,7 @@ std::unique_ptr<Assets> LoadAssets(const std::vector<std::filesystem::path>& roo
     a->ube = MergeBodies({&a->torso, &a->hands, &a->feet});
     a->refIndex = PointIndex(a->ref.base);
     a->ubeIndex = PointIndex(a->ube.base);
-    a->refSign = DetectRefSign(a->ref.base, a->ref.sliders.at(a->refSlider), PointIndex(a->torso.base));
+    a->refSign = DetectRefSign(a->ref.base, a->ref.sliders.at(a->refSlider), a->ubeIndex);
     return a;
 }
 
