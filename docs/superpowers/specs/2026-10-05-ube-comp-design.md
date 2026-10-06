@@ -20,9 +20,9 @@ Rüstungen werden zur Laufzeit auf UBE-Meshes umgeleitet, ohne ESP-Patch.
   werden nicht gespeichert.
 - Tints werden vollständig getauscht (UBE-Masken mit den normalen RaceMenu-Reglern).
 
-Nicht in v1: NPCs, zwei Gesichter merken, Auto-Konverter für Rüstungen. Der Auto-Konverter
-ist Teilprojekt **B** und bekommt eine eigene Spec; v1 liefert ihm die Eingabeliste
-(`UBEComp_Unconverted.txt`) und die Zielkonvention (`meshes\!UBE\<Pfad>`).
+Nicht in v1: NPCs, zwei Gesichter merken. Der Auto-Konverter für Rüstungen ist Teilprojekt
+**B** mit eigener Spec (`2026-10-06-ube-comp-autoconvert-design.md`); er hängt sich an
+Stufe 4 von ArmorSelect und schreibt nach `meshes\!UBEGen\<Pfad>`.
 
 ## Befunde aus UBE 2.0 (U 0.7)
 
@@ -117,13 +117,20 @@ Original-Code. Gilt für alle Rüstungen inklusive Helme und Schmuck.
 
 1. **AA der UBE-Rasse:** Bei der AA-Auswahl wird die zugeordnete UBE-Rasse eingesetzt.
    Rüstungen mit UBE-AA (aus Conversion-ESPs oder dem UBE-xEdit-Patcher) verhalten sich wie heute.
-2. **Pfad-Weiche:** Landet die Auswahl beim normalen AA, wird für dessen Mesh-Pfad `X` geprüft,
-   ob `meshes\!UBE\X` existiert (lose Datei oder BSA); falls ja, wird diese Datei geladen. Gilt für
-   Third- und First-Person-Meshes. Das Ergebnis wird pro normalisiertem Pfad
-   (Kleinschreibung, `\`, ohne führendes `meshes\`) gecacht. Pfade, die schon mit `!UBE\`
-   beginnen, werden nicht umgeleitet.
-3. **Original-Mesh:** Die Rüstung ist sichtbar, passt aber nicht. Jede solche Rüstung wird einmal in
-   `UBEComp_Unconverted.txt` geschrieben (Plugin, FormID, Name, Mesh-Pfad).
+2. **Pfad-Weiche, Handarbeit:** Landet die Auswahl beim normalen AA, wird für dessen Mesh-Pfad
+   `X` geprüft, ob `meshes\!UBE\X` existiert (lose Datei oder BSA); falls ja, wird diese Datei
+   geladen. Gilt für Third- und First-Person-Meshes. Das Ergebnis wird pro normalisiertem Pfad
+   (Kleinschreibung, `\`, ohne führendes `meshes\`) gecacht. Pfade, die schon mit `!UBE\` oder
+   `!UBEGen\` beginnen, werden nicht umgeleitet.
+3. **Pfad-Weiche, erzeugt:** Sonst wird `meshes\!UBEGen\X` geprüft (Ausgabe von B). Der eigene
+   Ordner sorgt dafür, dass eine später installierte Handarbeit unter `!UBE\` immer gewinnt, auch
+   wenn MO2 die erzeugten Dateien im hoch priorisierten Overwrite-Ordner ablegt.
+4. **Original-Mesh:** Die Rüstung ist sichtbar, passt aber nicht. Jede solche Rüstung wird einmal in
+   `UBEComp_Unconverted.txt` geschrieben (Plugin, FormID, Name, Mesh-Pfad), und B bekommt einen
+   Konvertierungs-Auftrag.
+
+Nebeneffekt: Das bekannte UBE-Problem „unsichtbarer Körper bei neuem Spiel“ (Gefängniskleidung
+ohne UBE-Conversion) tritt nicht auf, weil Stufe 4 immer ein Mesh liefert.
 
 **Slot 53 (Prüfpunkt P1):** Falls ein Slot-32-Teil den UBE-Torso (Slots 32 + 53) nicht
 ausblendet, behandelt ArmorSelect im UBE-Modus jede Rüstung mit Slot 32 so, als belege sie
@@ -184,3 +191,4 @@ Logs: `UBEComp.log` und `UBEComp_Unconverted.txt` im SKSE-Log-Ordner.
 | P4 | Löst RaceMenu in `races.ini` einen Pfad über einen anderen Plugin-Ordner hinweg auf? | Test; sonst die Slider-Datei mitliefern |
 | P5 | Was tun die `UBE_*RaceController`-Quests? | Decompile der `.pex`-Dateien |
 | P6 | Exakte Hook-Punkte für AA-Auswahl, Mesh-Laden und Tint-Erzeugung | Recherche in CommonLibSSE-NG und existierenden Plugins |
+| P7 | Verträgt sich der Skin-Tausch mit „Racial Skin Variance – SPID“ (laut UBE-Seite inkompatibel, außer Option „Player Vanilla“)? | Test mit installiertem Mod |
