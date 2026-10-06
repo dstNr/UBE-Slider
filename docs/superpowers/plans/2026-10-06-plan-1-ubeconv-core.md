@@ -1853,7 +1853,7 @@ echo "== ours: converted vs Zen UBE";             build/ubeconv-cli.exe compare 
 echo "== clearance: 3BA armor on 3BA body (a) vs ours on UBE body (b)"; build/ubeconv-cli.exe clip --root "$R1" --root "$R2" "$A3" "$OUT/cuirass.nif"
 ```
 
-Expected (Maßstab seit Task 8a): Für jede Rüstungs-Shape gilt `inside(b) ≤ inside(a) + max(5, 1 % der Vertices)` und (`mean|Δ| < 0,1` oder `inside(b) < inside(a)`; im zweiten Fall ist die Abweichung eine Verbesserung und kommt auf die Liste der Sichtprüfung). Verletzt eine Shape das: stoppen und berichten. Der Zen-Vergleich (`compare`) ist nur Info für die Basislinie und kein Abbruchgrund mehr; Zen hat von Hand mehr Luft gelassen (siehe Task 8a).
+Expected (Maßstab seit Task 8a): Für jede Rüstungs-Shape gilt `inside(b) ≤ inside(a) + max(5, 1 % der Vertices)` und (`mean|Δ| < 0,1` oder `mean|Δ| < 5 % von mean(a)` oder `inside(b) < inside(a)`; der relative Teil erlaubt weit abstehenden starren Teilen wie Klingen etwas mehr Bewegung; im letzten Fall ist die Abweichung eine Verbesserung und kommt auf die Liste der Sichtprüfung). Verletzt eine Shape das: stoppen und berichten. Der Zen-Vergleich (`compare`) ist nur Info für die Basislinie und kein Abbruchgrund mehr; Zen hat von Hand mehr Luft gelassen (siehe Task 8a).
 
 Die Shape `BaseShape` hat bei uns einen zugeschnittenen UBE-Body und bei Zen einen ganzen. Ihr Vergleich läuft über `nearest` und dient nur der Sichtprüfung.
 
@@ -1868,6 +1868,7 @@ for p in Helmet Hood Mask; do echo "== $p 3BA vs UBE"; build/ubeconv-cli.exe com
 Entscheidungsregel für B2:
 - Liegt der mittlere Abstand der Kopf-Teile 3BA ↔ UBE unter **0,1 Einheiten** (rund 1,4 mm), passt das Original. Kopf-Teile bleiben in Plan 2 ohne Konvertierung.
 - Sonst brauchen Kopf-Teile eine eigene Referenz. Das wird dem Nutzer als neues Thema gemeldet und nicht in diesem Plan gelöst.
+- Entscheidung des Nutzers (2026-10-06): Die Messung verfehlte die Regel (Helmschale bis 0,25, Maske 0,14), ist aber durch Zens Handarbeit verzerrt. Kopf-Teile bleiben in v1 unkonvertiert, Prüfung bei der Sichtprüfung bzw. im Spiel; eine eigene Kopf-Referenz kommt nur, wenn es sichtbar clippt.
 
 - [ ] **Step 6: Sichtprüfung durch den Nutzer**
 
