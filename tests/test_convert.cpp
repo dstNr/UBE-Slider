@@ -17,3 +17,24 @@ TEST(MorphsFor_BlendsAndDropsNegligible) {
     CHECK(ts.morphs[0].diff.size() == 1);
     CHECK_NEAR(ts.morphs[0].diff.at(0).z, 1.0f, 1e-6f);
 }
+
+TEST(SetBodyTri_ReplacesAndRemoves) {
+    nifly::NifFile nif;
+    nif.Create(nifly::NiVersion::getSK());
+    SetBodyTri(nif, "a.tri");
+    SetBodyTri(nif, "b.tri");
+    auto count = [&] {
+        int n = 0;
+        for (auto& ref : nif.GetRootNode()->extraDataRefs) {
+            auto* e = nif.GetHeader().GetBlock<nifly::NiStringExtraData>(ref);
+            if (e && e->name.get() == "BODYTRI") {
+                ++n;
+                CHECK(e->stringData.get() == "b.tri");
+            }
+        }
+        return n;
+    };
+    CHECK(count() == 1);
+    SetBodyTri(nif, "");
+    CHECK(count() == 0);
+}

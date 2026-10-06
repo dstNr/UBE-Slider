@@ -1,7 +1,6 @@
 #include "ubeconv.h"
 
 #include <array>
-#include <cmath>
 #include <stdexcept>
 
 namespace ubeconv {
@@ -39,7 +38,7 @@ namespace {
         const auto keep = KeepMap(part.base.size(), dropped);
         if (!dropped.empty()) {
             std::vector<std::uint16_t> idx(dropped.begin(), dropped.end());
-            nif.DeleteVertsForShape(shape, idx);
+            if (nif.DeleteVertsForShape(shape, idx)) throw std::runtime_error("cut removed the whole UBE shape: " + part.shape);
         }
 
         TriShape ts{part.shape, {}};
@@ -75,7 +74,7 @@ TriShape MorphsFor(const std::string& shapeName, const std::vector<std::vector<P
         TriMorph m{name, {}};
         for (std::uint32_t i = 0; i < hits.size(); ++i) {
             const auto d = Blend(hits[i], diff);
-            if (std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z) > 1e-5f) m.diff[i] = toSkin(d);
+            if (d.length() > 1e-5f) m.diff[i] = toSkin(d);
         }
         if (!m.diff.empty()) ts.morphs.push_back(std::move(m));
     }
@@ -134,17 +133,36 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
     }
 
     // Step 4: point RaceMenu/OBody at the morphs.
-    if (!opt.bodyTriPath.empty()) {
-        auto extra = std::make_unique<nifly::NiStringExtraData>();
-        extra->name.get() = "BODYTRI";
-        extra->stringData.get() = opt.bodyTriPath;
-        nif.AssignExtraData(nif.GetRootNode(), std::move(extra));
-    }
+    SetBodyTri(nif, opt.bodyTriPath);
 
     std::filesystem::create_directories(outNif.parent_path());
     if (nif.Save(outNif) != 0) throw std::runtime_error("cannot save " + outNif.string());
     WriteTri(outTri, tri);
     return report;
+}
+
+void SetBodyTri(nifly::NifFile& nif, const std::string& path) {
+    auto* root = nif.GetRootNode();
+    if (!root) throw std::runtime_error("nif has no root node");
+    nifly::NiStringExtraData* found = nullptr;
+    for (auto& ref : root->extraDataRefs) {
+        auto* e = nif.GetHeader().GetBlock<nifly::NiStringExtraData>(ref);
+        if (e && e->name.get() == "BODYTRI") {
+            found = e;
+            if (path.empty()) ref.Clear();  // stale morphs must not survive
+        }
+    }
+    if (path.empty()) {
+        if (found) nif.DeleteUnreferencedBlocks<nifly::NiStringExtraData>();
+        return;
+    }
+    if (!found) {
+        auto extra = std::make_unique<nifly::NiStringExtraData>();
+        extra->name.get() = "BODYTRI";
+        found = extra.get();
+        nif.AssignExtraData(root, std::move(extra));
+    }
+    found->stringData.get() = path;
 }
 
 }  // namespace ubeconv

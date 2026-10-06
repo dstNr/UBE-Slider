@@ -150,6 +150,9 @@ struct ConvertReport {
 ConvertReport Convert(const Assets& assets, const std::filesystem::path& inNif, const std::filesystem::path& outNif,
                       const std::filesystem::path& outTri, const ConvertOptions& options);
 
+// Sets the root BODYTRI extra data (replacing an existing one); an empty path removes it.
+void SetBodyTri(nifly::NifFile& nif, const std::string& path);
+
 // Morphs for one shape: per vertex the same neighbour weights for every slider; offsets
 // shorter than 1e-5 are dropped. `toSkin` maps a global offset into the shape's skin space.
 TriShape MorphsFor(const std::string& shapeName, const std::vector<std::vector<PointIndex::Hit>>& hits,
