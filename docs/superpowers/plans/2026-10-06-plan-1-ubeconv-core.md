@@ -1757,9 +1757,9 @@ Anlass: In Task 8 Step 4 lag unsere Cuirass-Konvertierung nicht näher an Zens H
   - `bool IsBodyTexture(std::string diffusePath)`: wahr, wenn der kleingeschriebene Pfad mit `\` als Trenner `femalebody` oder `femalehands` enthält, **auch** unter `!ube\` (anders als `ClassifyTexture`, die UBE-Bodies absichtlich als Armor führt).
   - `std::vector<float> SignedDistances(const std::vector<Vector3>& points, const std::vector<Vector3>& bodyPoints, const std::vector<Vector3>& bodyNormals)`: pro Punkt `dot(p - b, n)` mit `b` = nächster Körper-Vertex und `n` = dessen Normale (Einheitslänge). Positiv = außerhalb, negativ = im Körper. Leerer Körper: leeres Ergebnis.
   - `struct ShapeClearance { std::string shape; std::vector<float> distances; }`
-  - `std::vector<ShapeClearance> Clearance(const std::filesystem::path& nif)`: Körper = alle Shapes mit `IsBodyTexture`, deren globale Vertices und globale Normalen (`GetNormalsForShape`, gedreht mit `MatTransform::ApplyTransformToDiff` der Skin-zu-global-Transformation, dann `Normalize()`) zu einer Wolke zusammengelegt werden. Ergebnis für jede andere Shape. Ohne Körper-Shape: `std::runtime_error("no body shape in " + nif)`.
+  - `std::vector<ShapeClearance> Clearance(const std::filesystem::path& nif, const SliderBody& body)`: misst jede Shape der NIF ohne `IsBodyTexture` gegen den **vollständigen** Körper `body` (`base` + `normals`). Körper-Shapes in der NIF werden übersprungen, denn sie sind unter der Rüstung weggeschnitten (Review-Befund: Messung gegen sie ergab nur Lochrand-Rauschen). `SliderBody` hat dafür `normals` (global, Einheitslänge), gefüllt von `LoadSliderBody` über `GlobalNormals`; `MergeBodies` hängt sie in `base`-Reihenfolge an.
   - `inline constexpr float kInsideTolerance = 0.1f;` ein Vertex zählt als „im Körper“, wenn sein Abstand `< -kInsideTolerance` ist.
-  - CLI `ubeconv-cli clip <a.nif> [<b.nif>]`: Tabelle `shape verts inside(a) mean(a)` und mit `b` zusätzlich `inside(b) mean(b) mean|Δ|`. Zuordnung der Shapes über den Namen; `mean|Δ|` nur bei gleicher Vertex-Anzahl (pro Index), sonst `-`.
+  - CLI `ubeconv-cli clip --root R... <a.nif> [<b.nif>]`: `a` (3BA-Quelle) gegen `assets->ref` (vollständiger 3BA-Referenzkörper), `b` (konvertiert) gegen `assets->ube` (UBE Torso+Hände+Füße). Tabelle `shape verts inside(a) mean(a)` und mit `b` zusätzlich `inside(b) mean(b) mean|Δ|`; `mean|Δ|` pro Index bei gleicher Vertex-Anzahl, sonst `-`.
 
 - [ ] **Step 1: Failing Test** (an `tests/test_convert.cpp` anhängen)
 
@@ -1850,10 +1850,10 @@ AU="$SU/UBE [Zen] - SHLH Cuirass v2/UBE [Zen] - SHLH Cuirass v2.nif"
 echo "== control: unconverted 3BA vs Zen UBE";  build/ubeconv-cli.exe compare "$A3" "$AU"
 build/ubeconv-cli.exe convert --root "$R1" --root "$R2" "$A3" "$OUT/cuirass.nif" "$OUT/cuirass.tri" "armor\\Sav'Har Life Hunter\\shlh_cuirass.tri"
 echo "== ours: converted vs Zen UBE";             build/ubeconv-cli.exe compare "$OUT/cuirass.nif" "$AU"
-echo "== clearance: 3BA armor on 3BA body (a) vs ours on UBE body (b)"; build/ubeconv-cli.exe clip "$A3" "$OUT/cuirass.nif"
+echo "== clearance: 3BA armor on 3BA body (a) vs ours on UBE body (b)"; build/ubeconv-cli.exe clip --root "$R1" --root "$R2" "$A3" "$OUT/cuirass.nif"
 ```
 
-Expected (Maßstab seit Task 8a): Für jede Rüstungs-Shape gilt `inside(b) ≤ inside(a) + max(5, 1 % der Vertices)` und `mean|Δ| < 0,1`. Verletzt eine Shape das: stoppen und berichten. Der Zen-Vergleich (`compare`) ist nur Info für die Basislinie und kein Abbruchgrund mehr; Zen hat von Hand mehr Luft gelassen (siehe Task 8a).
+Expected (Maßstab seit Task 8a): Für jede Rüstungs-Shape gilt `inside(b) ≤ inside(a) + max(5, 1 % der Vertices)` und (`mean|Δ| < 0,1` oder `inside(b) < inside(a)`; im zweiten Fall ist die Abweichung eine Verbesserung und kommt auf die Liste der Sichtprüfung). Verletzt eine Shape das: stoppen und berichten. Der Zen-Vergleich (`compare`) ist nur Info für die Basislinie und kein Abbruchgrund mehr; Zen hat von Hand mehr Luft gelassen (siehe Task 8a).
 
 Die Shape `BaseShape` hat bei uns einen zugeschnittenen UBE-Body und bei Zen einen ganzen. Ihr Vergleich läuft über `nearest` und dient nur der Sichtprüfung.
 
@@ -1933,8 +1933,8 @@ TEST(Integration_CuirassKeepsClearance) {
     const auto out = std::filesystem::temp_directory_path() / "ubeconv_it_cuirass.nif";
     const auto assets = LoadAssets(roots);
     Convert(*assets, src, out, std::filesystem::path(out).replace_extension(".tri"), ConvertOptions{});
-    const auto before = Clearance(src);
-    const auto after = Clearance(out);
+    const auto before = Clearance(src, assets->ref);
+    const auto after = Clearance(out, assets->ube);
     const auto find = [](const std::vector<ShapeClearance>& v) -> const ShapeClearance* {
         for (const auto& c : v) if (c.shape == "Cuirass") return &c;
         return nullptr;
