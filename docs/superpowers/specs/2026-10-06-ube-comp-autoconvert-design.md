@@ -16,6 +16,12 @@ RaceMenu- bzw. OBody-Preset des Spielers.
 - Eingabe: BodySlide-Projekte (`.osp`) **und** statische NIFs ohne Projekt.
 - Zeitpunkt: nur bei Bedarf, beim ersten Anlegen im UBE-Modus (Stufe 4 von ArmorSelect).
 - Lizenz des Projekts: GPL-3 (wegen nifly).
+- Gilt für jedes ARMO-Mesh mit 3BA-Beleg, egal ob Rüstung, Kleidung oder Körperschmuck
+  (Piercings, Ketten, Strumpfbänder).
+
+Nicht abgedeckt, weil es keine 3BA-Meshes an ARMO-Records sind:
+- RaceMenu-Overlays und Tattoos: Texturen auf der UV, das ist das Texturthema.
+- SMP-Kollisionskörper: UBE bringt eigene mit.
 
 Nicht in v1:
 - Vorab-Konvertierung aller Rüstungen
@@ -107,9 +113,17 @@ Skin-Transformationen verrechnet, wie in Outfit Studio). 3BA und UBE nutzen dass
    - Für jeden umgeformten Vertex einmal die 8 nächsten Vertices des UBE-Bodys suchen.
    - Mit denselben Gewichten alle Slider-Deltas mitteln. Nur Werte ungleich null werden gespeichert.
 3. **Körper-Shapes ersetzen:**
-   - Erkannte 3BA-Torso-, Hand- und Fuß-Shapes werden entfernt.
+   - **Erkennen** am Diffuse-Texturpfad: `actors\character\female\femalebody` ergibt Torso oder Füße
+     (unterschieden über die Höhe des Shape-Schwerpunkts), `femalehands` ergibt Hände.
+     Die Vertex-Anzahl taugt nicht, weil eingebaute Bodies oft zugeschnitten sind (z. B.
+     `3BA Partitions Cut n Ready with 3p - Cuirass`). Separate Genital-Shapes mit Body-Textur
+     zählen zum Torso.
+   - Die erkannten 3BA-Shapes werden entfernt.
    - Dafür kommen die UBE-Shapes (Body, Hands, Feet) hinein, mit UBE-Texturen und den Morphs aus
      dem UBE-Projekt.
+   - **Zuschnitt übernehmen:** Von der UBE-Shape bleiben nur Dreiecke, deren Vertices alle höchstens
+     `cutDistance` (Startwert 1,0 Einheiten, per Messung justierbar) vom umgeformten 3BA-Body
+     entfernt sind. Was der Autor am 3BA-Body weggeschnitten hat, fehlt so auch am UBE-Body.
    - So schließen Rüstung und UBE-Skin aus Spec A ohne Naht an und tragen dieselbe Textur.
 4. **Aufräumen:**
    - Normalen und Tangenten der umgeformten Shapes neu berechnen.
@@ -182,4 +196,15 @@ Skin-Transformationen verrechnet, wie in Outfit Studio). 3BA und UBE nutzen dass
 | B2 | Brauchen Kopf-Teile eine Konvertierung? | Messung am Zen-Paar |
 | B3 | Reicht das Behalten der 3BA-Bone-Gewichte? | Messung und Test im Spiel (Bewegung, Physik) |
 | B4 | Woran erkennt man 3BA-Projekte und -Body-Shapes verlässlich (Slider-Namen, Vertex-Anzahl)? | Stichprobe verbreiteter 3BA-Rüstungen |
-| B5 | Exaktes `.tri`-Format und `BODYTRI`-Pfadkonvention von BodySlide/RaceMenu | BodySlide-Quellcode, Vergleich mit einer gebauten Rüstung |
+| B5 | `BODYTRI`-Pfadkonvention von BodySlide/RaceMenu (das `.tri`-Format ist bestätigt, siehe unten) | BodySlide-Quellcode, Vergleich mit einer gebauten Rüstung |
+| B6 | Sitzen Piercings (vor allem an den Nippeln) mit der Standard-Referenz genau genug, oder braucht es `UBE 2.0 Nipple Piercing ref`? | Test im Spiel mit einem 3BA-Piercing-Mod |
+| B7 | Passt `cutDistance` für zugeschnittene Bodies? | Messung am Cuirass des Zen-Paars, Sichtprüfung |
+
+**Bestätigte Formate** (an echten Dateien geprüft):
+- `.osd`: `uint32` Magic `0x4F534400`, `uint32` Version 1, `uint32` Anzahl. Pro Eintrag:
+  `uint8` Namenslänge, Name (Shape-Name + Slider-Name), `uint16` Anzahl,
+  pro Diff `uint16` Index + 3 × `float`.
+- `.tri` (BodySlide-Morphs): `PIRT`, `uint16` Shape-Anzahl. Pro Shape: `uint8` Länge + Name,
+  `uint16` Morph-Anzahl. Pro Morph: `uint8` Länge + Name, `float` Multiplikator, `uint16` Anzahl,
+  pro Vertex `uint16` Index + 3 × `int16` (Wert = int16 × Multiplikator). Am Ende `uint16` 0
+  (UV-Morph-Anzahl).
