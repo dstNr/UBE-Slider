@@ -1744,6 +1744,58 @@ Expected: `BUILD_OK`, dann der Usage-Text und Exit-Code 2.
 
 ---
 
+### Task 8a: Clipping-Messung (nachträglich, Entscheidung des Nutzers vom 2026-10-06)
+
+Anlass: In Task 8 Step 4 lag unsere Cuirass-Konvertierung nicht näher an Zens Handarbeit als das Original (Kontrolle 0,25 / ours 0,33 Mittel). Die Diagnose zeigte: Unsere Konvertierung hält den Abstand jeder Rüstungs-Shape zum Körper fast exakt (Änderung 0,01–0,03), Zen hat dagegen von Hand mehr Luft gelassen, starre Teile stehen gelassen und am Hals sogar gegenläufig verschoben. „Näher an Zen“ ist für dieses Paar kein brauchbarer Maßstab. Neuer Maßstab: **kein zusätzliches Clipping und erhaltener Abstand zum Körper**, dazu die Sichtprüfung des Nutzers. Der Zen-Vergleich bleibt als Info in der Basislinie.
+
+**Files:**
+- Modify: `core/ubeconv.h`, `core/Mesh.cpp` (`IsBodyTexture`), `core/Compare.cpp`, `cli/main.cpp`, `tests/test_convert.cpp`
+
+**Interfaces:**
+- Consumes: `PointIndex`, `GlobalVerts`, `FindShape`, `ClassifyShape`-Muster (Diffuse-Textur über `GetTextureSlot(shape, tex, 0)`).
+- Produces:
+  - `bool IsBodyTexture(std::string diffusePath)`: wahr, wenn der kleingeschriebene Pfad mit `\` als Trenner `femalebody` oder `femalehands` enthält, **auch** unter `!ube\` (anders als `ClassifyTexture`, die UBE-Bodies absichtlich als Armor führt).
+  - `std::vector<float> SignedDistances(const std::vector<Vector3>& points, const std::vector<Vector3>& bodyPoints, const std::vector<Vector3>& bodyNormals)`: pro Punkt `dot(p - b, n)` mit `b` = nächster Körper-Vertex und `n` = dessen Normale (Einheitslänge). Positiv = außerhalb, negativ = im Körper. Leerer Körper: leeres Ergebnis.
+  - `struct ShapeClearance { std::string shape; std::vector<float> distances; }`
+  - `std::vector<ShapeClearance> Clearance(const std::filesystem::path& nif)`: Körper = alle Shapes mit `IsBodyTexture`, deren globale Vertices und globale Normalen (`GetNormalsForShape`, gedreht mit `MatTransform::ApplyTransformToDiff` der Skin-zu-global-Transformation, dann `Normalize()`) zu einer Wolke zusammengelegt werden. Ergebnis für jede andere Shape. Ohne Körper-Shape: `std::runtime_error("no body shape in " + nif)`.
+  - `inline constexpr float kInsideTolerance = 0.1f;` ein Vertex zählt als „im Körper“, wenn sein Abstand `< -kInsideTolerance` ist.
+  - CLI `ubeconv-cli clip <a.nif> [<b.nif>]`: Tabelle `shape verts inside(a) mean(a)` und mit `b` zusätzlich `inside(b) mean(b) mean|Δ|`. Zuordnung der Shapes über den Namen; `mean|Δ|` nur bei gleicher Vertex-Anzahl (pro Index), sonst `-`.
+
+- [ ] **Step 1: Failing Test** (an `tests/test_convert.cpp` anhängen)
+
+```cpp
+TEST(SignedDistances_PlaneInsideOutside) {
+    std::vector<Vector3> body, normals;
+    for (int i = 0; i < 25; ++i) {
+        body.emplace_back(static_cast<float>(i % 5), static_cast<float>(i / 5), 0.0f);
+        normals.emplace_back(0.0f, 0.0f, 1.0f);
+    }
+    const auto d = SignedDistances({Vector3(2, 2, 1.0f), Vector3(2, 2, -0.5f), Vector3(1, 3, 0.0f)}, body, normals);
+    CHECK(d.size() == 3);
+    CHECK_NEAR(d[0], 1.0f, 1e-5f);
+    CHECK_NEAR(d[1], -0.5f, 1e-5f);
+    CHECK_NEAR(d[2], 0.0f, 1e-5f);
+    CHECK(SignedDistances({Vector3(0, 0, 0)}, {}, {}).empty());
+}
+
+TEST(IsBodyTexture_IncludesUbe) {
+    CHECK(IsBodyTexture("textures\\actors\\character\\female\\femalebody_1.dds"));
+    CHECK(IsBodyTexture("Textures/!UBE/Body/FemaleBody_1_d.dds"));
+    CHECK(IsBodyTexture("textures\\!ube\\body\\femalehands_1_d.dds"));
+    CHECK(!IsBodyTexture("textures\\armor\\shlh\\cuirass_d.dds"));
+}
+```
+
+- [ ] **Step 2: Bauen, Fehlschlag prüfen.** Run: `cmd //c build.bat`. Expected: Compile-Fehler, `SignedDistances` ist unbekannt.
+
+- [ ] **Step 3: Implementieren** (API wie oben in `core/ubeconv.h`; `IsBodyTexture` in `core/Mesh.cpp` mit dem dortigen `Lower`; `SignedDistances`, `Clearance` in `core/Compare.cpp`; CLI-Kommando `clip` in `cli/main.cpp` samt Usage-Zeile). `SignedDistances` nutzt `PointIndex(bodyPoints).Query(p, 1)` bzw. den nächsten Index; `bodyNormals.size()` muss `bodyPoints.size()` entsprechen, sonst `std::invalid_argument`.
+
+- [ ] **Step 4: Bauen und testen.** Expected: beide neuen Tests `PASS`, `BUILD_OK`; `build/ubeconv-cli.exe` zeigt die `clip`-Zeile in der Usage.
+
+- [ ] **Step 5: Commit** (Privacy-Check, Message `feat(core): signed clearance of armor shapes to the body`)
+
+---
+
 ### Task 8: Testdaten, Messung am Zen-Paar, Basislinie
 
 **Files:**
@@ -1798,9 +1850,10 @@ AU="$SU/UBE [Zen] - SHLH Cuirass v2/UBE [Zen] - SHLH Cuirass v2.nif"
 echo "== control: unconverted 3BA vs Zen UBE";  build/ubeconv-cli.exe compare "$A3" "$AU"
 build/ubeconv-cli.exe convert --root "$R1" --root "$R2" "$A3" "$OUT/cuirass.nif" "$OUT/cuirass.tri" "armor\\Sav'Har Life Hunter\\shlh_cuirass.tri"
 echo "== ours: converted vs Zen UBE";             build/ubeconv-cli.exe compare "$OUT/cuirass.nif" "$AU"
+echo "== clearance: 3BA armor on 3BA body (a) vs ours on UBE body (b)"; build/ubeconv-cli.exe clip "$A3" "$OUT/cuirass.nif"
 ```
 
-Expected: In der Kontrolle hat jede Rüstungs-Shape (z. B. `Cuirass`) einen Mittelwert X, bei uns einen Mittelwert Y. Die Konvertierung wirkt nur, wenn Y deutlich unter X liegt. Liegt Y bei einer eng anliegenden Shape **nicht** unter X: stoppen und berichten.
+Expected (Maßstab seit Task 8a): Für jede Rüstungs-Shape gilt `inside(b) ≤ inside(a) + max(5, 1 % der Vertices)` und `mean|Δ| < 0,1`. Verletzt eine Shape das: stoppen und berichten. Der Zen-Vergleich (`compare`) ist nur Info für die Basislinie und kein Abbruchgrund mehr; Zen hat von Hand mehr Luft gelassen (siehe Task 8a).
 
 Die Shape `BaseShape` hat bei uns einen zugeschnittenen UBE-Body und bei Zen einen ganzen. Ihr Vergleich läuft über `nearest` und dient nur der Sichtprüfung.
 
@@ -1838,7 +1891,12 @@ Converter: <git short hash>. Reference: "3BA to UBE 2.0" (UBE Conversion referen
 ## Reference direction (B1)
 refsign: sign <+1|-1>, mean(+1) <value>, mean(-1) <value>
 
-## Per shape (mean / max, game units)
+## Clearance to the body (acceptance criterion)
+| Part | Shape | verts | inside 3BA/3BA body | inside ours/UBE body | mean clearance 3BA / ours | mean abs change |
+|---|---|---|---|---|---|---|
+| Cuirass | Cuirass | <n> | <n> | <n> | <a> / <b> | <d> |
+
+## Distance to Zen's hand conversion (info only, mean / max, game units)
 | Part | Shape | Control (3BA vs Zen) | Ours (converted vs Zen) |
 |---|---|---|---|
 | Cuirass | Cuirass | <mean> / <max> | <mean> / <max> |
@@ -1863,7 +1921,7 @@ An `tests/test_convert.cpp` anhängen:
 #include <cstdlib>
 
 // Runs only where the (non-redistributable) test data is unpacked; see docs/measurements/baseline.md.
-TEST(Integration_CuirassBeatsControl) {
+TEST(Integration_CuirassKeepsClearance) {
     const char* root = std::getenv("UBECOMP_TESTDATA");
     if (!root) {
         std::printf("  skipped: UBECOMP_TESTDATA not set\n");
@@ -1872,15 +1930,29 @@ TEST(Integration_CuirassBeatsControl) {
     const std::filesystem::path d(root);
     const std::vector<std::filesystem::path> roots{d / "ube/0base/CalienteTools/Bodyslide", d / "refs/CalienteTools/Bodyslide"};
     const auto src = d / "shlh3ba/Sav'Har Life Hunter 2K/CalienteTools/BodySlide/ShapeData/[Zen] - SHLH Cuirass v2/[Zen] - SHLH Cuirass v2.nif";
-    const auto zen = d / "shlhube/CalienteTools/BodySlide/ShapeData/UBE [Zen] - SHLH Cuirass v2/UBE [Zen] - SHLH Cuirass v2.nif";
     const auto out = std::filesystem::temp_directory_path() / "ubeconv_it_cuirass.nif";
     const auto assets = LoadAssets(roots);
     Convert(*assets, src, out, std::filesystem::path(out).replace_extension(".tri"), ConvertOptions{});
-    float control = -1.0f, ours = -1.0f;
-    for (const auto& r : Compare(src, zen)) if (r.shape == "Cuirass") control = r.mean;
-    for (const auto& r : Compare(out, zen)) if (r.shape == "Cuirass") ours = r.mean;
-    CHECK(control > 0.0f && ours >= 0.0f);
-    CHECK(ours < control);
+    const auto before = Clearance(src);
+    const auto after = Clearance(out);
+    const auto find = [](const std::vector<ShapeClearance>& v) -> const ShapeClearance* {
+        for (const auto& c : v) if (c.shape == "Cuirass") return &c;
+        return nullptr;
+    };
+    const auto* a = find(before);
+    const auto* b = find(after);
+    CHECK(a && b && a->distances.size() == b->distances.size() && !a->distances.empty());
+    if (!a || !b || a->distances.size() != b->distances.size()) return;
+    std::size_t insideA = 0, insideB = 0;
+    double change = 0.0;
+    for (std::size_t i = 0; i < a->distances.size(); ++i) {
+        insideA += a->distances[i] < -kInsideTolerance;
+        insideB += b->distances[i] < -kInsideTolerance;
+        change += std::abs(a->distances[i] - b->distances[i]);
+    }
+    const std::size_t slack = std::max<std::size_t>(5, a->distances.size() / 100);
+    CHECK(insideB <= insideA + slack);
+    CHECK(change / static_cast<double>(a->distances.size()) < 0.1);
 }
 ```
 
@@ -1900,4 +1972,4 @@ EOF
 out=$(bash tools/privacy-check.sh); [ "$out" = "CLEAN" ] && git push
 ```
 
-Danach dem Nutzer die Basislinie zusammenfassen: Kontrolle gegen unsere Werte, B1, B2, B7.
+Danach dem Nutzer die Basislinie zusammenfassen: Clipping und Abstand (Maßstab), Zen-Vergleich (Info), B1, B2, B7.
