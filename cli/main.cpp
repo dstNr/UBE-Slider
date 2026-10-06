@@ -1,0 +1,118 @@
+// Developer tool: inspect, convert and measure nifs outside the game.
+#include "ubeconv.h"
+
+#include <cstdio>
+#include <cstring>
+#include <exception>
+#include <string>
+#include <vector>
+
+using namespace ubeconv;
+
+namespace {
+    const char* KindName(PartKind k) {
+        switch (k) {
+            case PartKind::Torso: return "torso";
+            case PartKind::Hands: return "hands";
+            case PartKind::Feet: return "feet";
+            default: return "armor";
+        }
+    }
+
+    struct Args {
+        std::vector<std::filesystem::path> roots;
+        std::vector<std::string> positional;
+        float cut = 1.0f;
+    };
+
+    Args Parse(int argc, char** argv) {
+        Args a;
+        for (int i = 2; i < argc; ++i) {
+            if (!std::strcmp(argv[i], "--root") && i + 1 < argc) {
+                a.roots.emplace_back(argv[++i]);
+            } else if (!std::strcmp(argv[i], "--cut") && i + 1 < argc) {
+                a.cut = std::stof(argv[++i]);
+            } else {
+                a.positional.emplace_back(argv[i]);
+            }
+        }
+        return a;
+    }
+
+    int Usage() {
+        std::fprintf(stderr,
+                     "usage:\n"
+                     "  ubeconv-cli inspect <nif>\n"
+                     "  ubeconv-cli refsign --root <BodySlide dir> [--root ...]\n"
+                     "  ubeconv-cli convert --root <dir> [--root ...] <in.nif> <out.nif> <out.tri> <bodyTriPath> [--cut D]\n"
+                     "  ubeconv-cli compare <a.nif> <b.nif>\n");
+        return 2;
+    }
+
+    int Inspect(const Args& a) {
+        if (a.positional.size() != 1) return Usage();
+        nifly::NifFile nif;
+        if (nif.Load(a.positional[0]) != 0) throw std::runtime_error("cannot load " + a.positional[0]);
+        for (auto* s : nif.GetShapes()) {
+            std::string tex;
+            nif.GetTextureSlot(s, tex, 0);
+            std::printf("%-48s %7zu %-6s %s\n", s->name.get().c_str(), GlobalVerts(nif, s).size(),
+                        KindName(ClassifyShape(nif, s)), tex.c_str());
+        }
+        return 0;
+    }
+
+    int RefSign(const Args& a) {
+        if (a.roots.empty()) return Usage();
+        const auto assets = LoadAssets(a.roots);
+        const auto& off = assets->ref.sliders.at(assets->refSlider);
+        const PointIndex torso(assets->torso.base);
+        double plus = 0.0, minus = 0.0;
+        for (const auto& [i, d] : off) {
+            plus += torso.NearestDistance(assets->ref.base[i] + d);
+            minus += torso.NearestDistance(assets->ref.base[i] - d);
+        }
+        std::printf("sign %+.0f  mean(+1) %.4f  mean(-1) %.4f  entries %zu\n", assets->refSign,
+                    plus / off.size(), minus / off.size(), off.size());
+        return 0;
+    }
+
+    int ConvertCmd(const Args& a) {
+        if (a.roots.empty() || a.positional.size() != 4) return Usage();
+        const auto assets = LoadAssets(a.roots);
+        ConvertOptions opt;
+        opt.cutDistance = a.cut;
+        opt.bodyTriPath = a.positional[3];
+        const auto r = Convert(*assets, a.positional[0], a.positional[1], a.positional[2], opt);
+        std::printf("refSign %+.0f\n", r.refSign);
+        for (const auto& s : r.converted) std::printf("converted  %s\n", s.c_str());
+        for (const auto& s : r.replacedBody) std::printf("body       %s\n", s.c_str());
+        return 0;
+    }
+
+    int CompareCmd(const Args& a) {
+        if (a.positional.size() != 2) return Usage();
+        std::printf("%-48s %7s %-7s %10s %10s\n", "shape", "verts", "mode", "mean", "max");
+        for (const auto& d : Compare(a.positional[0], a.positional[1])) {
+            std::printf("%-48s %7zu %-7s %10.4f %10.4f\n", d.shape.c_str(), d.verts, d.byIndex ? "index" : "nearest",
+                        d.mean, d.max);
+        }
+        return 0;
+    }
+}  // namespace
+
+int main(int argc, char** argv) {
+    if (argc < 2) return Usage();
+    try {
+        const auto args = Parse(argc, argv);
+        const std::string cmd = argv[1];
+        if (cmd == "inspect") return Inspect(args);
+        if (cmd == "refsign") return RefSign(args);
+        if (cmd == "convert") return ConvertCmd(args);
+        if (cmd == "compare") return CompareCmd(args);
+        return Usage();
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "error: %s\n", e.what());
+        return 1;
+    }
+}
