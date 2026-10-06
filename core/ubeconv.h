@@ -95,4 +95,33 @@ float DetectRefSign(const std::vector<Vector3>& refBase, const SparseDiff& refOf
 // For `count` vertices of which `dropped` are removed: new index per old index, -1 if removed.
 std::vector<std::int32_t> KeepMap(std::size_t count, const std::vector<std::uint32_t>& dropped);
 
+// ---- NIF geometry in global (skeleton) space ----
+nifly::NiShape* FindShape(nifly::NifFile& nif, const std::string& name);
+std::vector<Vector3> GlobalVerts(nifly::NifFile& nif, nifly::NiShape* shape);
+void SetGlobalVerts(nifly::NifFile& nif, nifly::NiShape* shape, const std::vector<Vector3>& verts);
+Vector3 OffsetToGlobal(nifly::NifFile& nif, nifly::NiShape* shape, const Vector3& offset);
+Vector3 OffsetToSkin(nifly::NifFile& nif, nifly::NiShape* shape, const Vector3& offset);
+
+// First existing `root / rel`; throws if none exists.
+std::filesystem::path Resolve(const std::vector<std::filesystem::path>& roots, const std::filesystem::path& rel);
+
+// A body-like shape with its BodySlide sliders, everything in global space.
+struct SliderBody {
+    std::filesystem::path nif;  // the ShapeData nif the shape was read from
+    std::string shape;
+    std::vector<Vector3> base;
+    std::map<std::string, SparseDiff> sliders;
+};
+SliderBody LoadSliderBody(const std::vector<std::filesystem::path>& roots, const std::filesystem::path& ospRel,
+                          const std::string& setName, const std::string& shapeName);
+// Concatenates point clouds; slider indices are shifted by the preceding bodies' sizes.
+SliderBody MergeBodies(const std::vector<const SliderBody*>& bodies);
+
+// ---- Which shapes of an armor are a built-in 3BA body ----
+enum class PartKind { Armor, Torso, Hands, Feet };
+inline constexpr float kFeetMaxZ = 20.0f;  // centroid height below which a body-textured shape is feet
+// By diffuse texture, not vertex count: built-in bodies are often cut.
+PartKind ClassifyTexture(std::string diffusePath, float centroidZ);
+PartKind ClassifyShape(nifly::NifFile& nif, nifly::NiShape* shape);
+
 }  // namespace ubeconv

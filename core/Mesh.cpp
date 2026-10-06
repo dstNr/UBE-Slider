@@ -1,0 +1,136 @@
+#include "ubeconv.h"
+
+#include <algorithm>
+#include <cctype>
+#include <stdexcept>
+
+namespace ubeconv {
+
+namespace {
+    // Skin space -> global. Unskinned shapes have no such transform; their vertices are
+    // treated as global (true for the body and armor meshes BodySlide produces).
+    nifly::MatTransform SkinToGlobal(nifly::NifFile& nif, nifly::NiShape* shape) {
+        nifly::MatTransform globalToSkin;
+        if (!nif.GetShapeTransformGlobalToSkin(shape, globalToSkin)) return nifly::MatTransform();
+        return globalToSkin.InverseTransform();
+    }
+    Vector3 Linear(const nifly::MatTransform& t, const Vector3& v) {
+        return t.ApplyTransform(v) - t.ApplyTransform(Vector3());
+    }
+    std::string Lower(std::string s) {
+        std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        std::replace(s.begin(), s.end(), '/', '\\');
+        return s;
+    }
+}  // namespace
+
+nifly::NiShape* FindShape(nifly::NifFile& nif, const std::string& name) {
+    for (auto* s : nif.GetShapes()) {
+        if (s->name.get() == name) return s;
+    }
+    return nullptr;
+}
+
+std::vector<Vector3> GlobalVerts(nifly::NifFile& nif, nifly::NiShape* shape) {
+    std::vector<Vector3> out;
+    const auto* verts = nif.GetVertsForShape(shape);
+    if (!verts) return out;
+    const auto t = SkinToGlobal(nif, shape);
+    out.reserve(verts->size());
+    for (const auto& v : *verts) out.push_back(t.ApplyTransform(v));
+    return out;
+}
+
+void SetGlobalVerts(nifly::NifFile& nif, nifly::NiShape* shape, const std::vector<Vector3>& verts) {
+    const auto t = SkinToGlobal(nif, shape).InverseTransform();
+    std::vector<Vector3> local;
+    local.reserve(verts.size());
+    for (const auto& v : verts) local.push_back(t.ApplyTransform(v));
+    nif.SetVertsForShape(shape, local);
+}
+
+Vector3 OffsetToGlobal(nifly::NifFile& nif, nifly::NiShape* shape, const Vector3& offset) {
+    return Linear(SkinToGlobal(nif, shape), offset);
+}
+
+Vector3 OffsetToSkin(nifly::NifFile& nif, nifly::NiShape* shape, const Vector3& offset) {
+    return Linear(SkinToGlobal(nif, shape).InverseTransform(), offset);
+}
+
+std::filesystem::path Resolve(const std::vector<std::filesystem::path>& roots, const std::filesystem::path& rel) {
+    for (const auto& root : roots) {
+        const auto p = root / rel;
+        if (std::filesystem::exists(p)) return p;
+    }
+    throw std::runtime_error("not found in any BodySlide root: " + rel.string());
+}
+
+SliderBody LoadSliderBody(const std::vector<std::filesystem::path>& roots, const std::filesystem::path& ospRel,
+                          const std::string& setName, const std::string& shapeName) {
+    const auto sets = ReadOsp(Resolve(roots, ospRel));
+    const auto set = std::find_if(sets.begin(), sets.end(), [&](const OspSet& s) { return s.name == setName; });
+    if (set == sets.end()) throw std::runtime_error("slider set not found: " + setName);
+    const auto shapeDef = std::find_if(set->shapes.begin(), set->shapes.end(),
+                                       [&](const OspShape& s) { return s.name == shapeName; });
+    const std::string shapeFolder = shapeDef != set->shapes.end() ? shapeDef->dataFolder : "";
+
+    SliderBody body;
+    body.shape = shapeName;
+    body.nif = Resolve(roots, std::filesystem::path("ShapeData") / set->dataFolder / set->sourceFile);
+    nifly::NifFile nif;
+    if (nif.Load(body.nif) != 0) throw std::runtime_error("cannot load " + body.nif.string());
+    auto* shape = FindShape(nif, shapeName);
+    if (!shape) throw std::runtime_error("shape not found: " + shapeName + " in " + body.nif.string());
+    body.base = GlobalVerts(nif, shape);
+
+    std::map<std::filesystem::path, std::map<std::string, SparseDiff>> osdCache;
+    for (const auto& slider : set->sliders) {
+        for (const auto& data : slider.data) {
+            if (data.target != shapeName || data.osdFile.empty()) continue;
+            const std::string folder = data.local || shapeFolder.empty() ? set->dataFolder : shapeFolder;
+            const auto osdPath = Resolve(roots, std::filesystem::path("ShapeData") / folder / data.osdFile);
+            auto& osd = osdCache.try_emplace(osdPath, ReadOsd(osdPath)).first->second;
+            const auto entry = osd.find(data.entry);
+            if (entry == osd.end()) continue;
+            auto& out = body.sliders[slider.name];
+            for (const auto& [i, d] : entry->second) out[i] = OffsetToGlobal(nif, shape, d);
+        }
+    }
+    return body;
+}
+
+SliderBody MergeBodies(const std::vector<const SliderBody*>& bodies) {
+    SliderBody merged;
+    std::uint32_t offset = 0;
+    for (const auto* b : bodies) {
+        merged.base.insert(merged.base.end(), b->base.begin(), b->base.end());
+        for (const auto& [name, diff] : b->sliders) {
+            auto& out = merged.sliders[name];
+            for (const auto& [i, d] : diff) out[i + offset] = d;
+        }
+        offset += static_cast<std::uint32_t>(b->base.size());
+    }
+    return merged;
+}
+
+PartKind ClassifyTexture(std::string diffusePath, float centroidZ) {
+    const auto p = Lower(std::move(diffusePath));
+    if (p.find("!ube\\") != std::string::npos) return PartKind::Armor;
+    if (p.find("femalehands") != std::string::npos) return PartKind::Hands;
+    if (p.find("actors\\character\\female\\femalebody") != std::string::npos) {
+        return centroidZ < kFeetMaxZ ? PartKind::Feet : PartKind::Torso;
+    }
+    return PartKind::Armor;
+}
+
+PartKind ClassifyShape(nifly::NifFile& nif, nifly::NiShape* shape) {
+    std::string tex;
+    nif.GetTextureSlot(shape, tex, 0);
+    const auto verts = GlobalVerts(nif, shape);
+    float z = 0.0f;
+    for (const auto& v : verts) z += v.z;
+    if (!verts.empty()) z /= static_cast<float>(verts.size());
+    return ClassifyTexture(tex, z);
+}
+
+}  // namespace ubeconv
