@@ -158,4 +158,16 @@ void SetBodyTri(nifly::NifFile& nif, const std::string& path);
 TriShape MorphsFor(const std::string& shapeName, const std::vector<std::vector<PointIndex::Hit>>& hits,
                    const std::map<std::string, SparseDiff>& sliders, const std::function<Vector3(const Vector3&)>& toSkin);
 
+// ---- Measuring ----
+struct ShapeDistance {
+    std::string shape;
+    std::size_t verts = 0;
+    bool byIndex = false;  // same topology: vertex i against vertex i; else nearest vertex
+    float mean = 0.0f;
+    float max = 0.0f;
+};
+ShapeDistance DistanceOf(const std::string& shape, const std::vector<Vector3>& a, const std::vector<Vector3>& b);
+// Shapes matched by name, both in global space.
+std::vector<ShapeDistance> Compare(const std::filesystem::path& a, const std::filesystem::path& b);
+
 }  // namespace ubeconv

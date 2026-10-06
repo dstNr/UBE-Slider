@@ -38,3 +38,16 @@ TEST(SetBodyTri_ReplacesAndRemoves) {
     SetBodyTri(nif, "");
     CHECK(count() == 0);
 }
+
+TEST(DistanceOf_ByIndexAndNearest) {
+    const std::vector<Vector3> a{Vector3(0, 0, 0), Vector3(1, 0, 0)};
+    const std::vector<Vector3> same{Vector3(0, 0, 1), Vector3(1, 0, 3)};
+    const auto r = DistanceOf("S", a, same);
+    CHECK(r.byIndex);
+    CHECK_NEAR(r.mean, 2.0f, 1e-5f);
+    CHECK_NEAR(r.max, 3.0f, 1e-5f);
+    const std::vector<Vector3> other{Vector3(0, 0, 0.5f), Vector3(5, 5, 5), Vector3(9, 9, 9)};
+    const auto n = DistanceOf("S", a, other);
+    CHECK(!n.byIndex);
+    CHECK_NEAR(n.max, 1.118034f, 1e-4f);  // (1,0,0) -> (0,0,0.5)
+}

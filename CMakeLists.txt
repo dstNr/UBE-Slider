@@ -15,6 +15,7 @@ add_library(ubeconv STATIC
     core/Interp.cpp
     core/Mesh.cpp
     core/Convert.cpp
+    core/Compare.cpp
 )
 target_include_directories(ubeconv PUBLIC core)
 target_link_libraries(ubeconv PUBLIC nifly PRIVATE nanoflann::nanoflann tinyxml2::tinyxml2)
