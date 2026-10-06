@@ -1,6 +1,7 @@
 // Developer tool: inspect, convert and measure nifs outside the game.
 #include "ubeconv.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <exception>
@@ -45,7 +46,8 @@ namespace {
                      "  ubeconv-cli inspect <nif>\n"
                      "  ubeconv-cli refsign --root <BodySlide dir> [--root ...]\n"
                      "  ubeconv-cli convert --root <dir> [--root ...] <in.nif> <out.nif> <out.tri> <bodyTriPath> [--cut D]\n"
-                     "  ubeconv-cli compare <a.nif> <b.nif>\n");
+                     "  ubeconv-cli compare <a.nif> <b.nif>\n"
+                     "  ubeconv-cli clip <a.nif> [<b.nif>]\n");
         return 2;
     }
 
@@ -99,6 +101,55 @@ namespace {
         }
         return 0;
     }
+    struct ClipStat {
+        std::size_t verts = 0, inside = 0;
+        double mean = 0.0;
+    };
+    ClipStat Stat(const std::vector<float>& d) {
+        ClipStat s;
+        s.verts = d.size();
+        for (const float x : d) {
+            s.mean += x;
+            if (x < -kInsideTolerance) ++s.inside;
+        }
+        if (!d.empty()) s.mean /= static_cast<double>(d.size());
+        return s;
+    }
+
+    int ClipCmd(const Args& a) {
+        if (a.positional.empty() || a.positional.size() > 2) return Usage();
+        const auto ca = Clearance(a.positional[0]);
+        std::vector<ShapeClearance> cb;
+        if (a.positional.size() == 2) cb = Clearance(a.positional[1]);
+        std::printf("%-40s %7s %9s %9s", "shape", "verts", "inside(a)", "mean(a)");
+        if (!cb.empty()) std::printf(" %9s %9s %9s", "inside(b)", "mean(b)", "mean|d|");
+        std::printf("\n");
+        for (const auto& s : ca) {
+            const auto sa = Stat(s.distances);
+            std::printf("%-40s %7zu %9zu %9.4f", s.shape.c_str(), sa.verts, sa.inside, sa.mean);
+            if (!cb.empty()) {
+                const ShapeClearance* o = nullptr;
+                for (const auto& t : cb) {
+                    if (t.shape == s.shape) o = &t;
+                }
+                if (!o) {
+                    std::printf(" %9s %9s %9s", "-", "-", "-");
+                } else {
+                    const auto sb = Stat(o->distances);
+                    std::printf(" %9zu %9.4f", sb.inside, sb.mean);
+                    if (o->distances.size() == s.distances.size() && !s.distances.empty()) {
+                        double d = 0.0;
+                        for (std::size_t i = 0; i < s.distances.size(); ++i) d += std::fabs(s.distances[i] - o->distances[i]);
+                        std::printf(" %9.4f", d / static_cast<double>(s.distances.size()));
+                    } else {
+                        std::printf(" %9s", "-");
+                    }
+                }
+            }
+            std::printf("\n");
+        }
+        return 0;
+    }
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -110,6 +161,7 @@ int main(int argc, char** argv) {
         if (cmd == "refsign") return RefSign(args);
         if (cmd == "convert") return ConvertCmd(args);
         if (cmd == "compare") return CompareCmd(args);
+        if (cmd == "clip") return ClipCmd(args);
         return Usage();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "error: %s\n", e.what());

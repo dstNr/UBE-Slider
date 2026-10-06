@@ -158,6 +158,22 @@ void SetBodyTri(nifly::NifFile& nif, const std::string& path);
 TriShape MorphsFor(const std::string& shapeName, const std::vector<std::vector<PointIndex::Hit>>& hits,
                    const std::map<std::string, SparseDiff>& sliders, const std::function<Vector3(const Vector3&)>& toSkin);
 
+// ---- Clearance to the body ----
+// True for built-in and UBE body/hands textures alike (unlike ClassifyTexture).
+bool IsBodyTexture(std::string diffusePath);
+// Vertex normals rotated into global space, unit length.
+std::vector<Vector3> GlobalNormals(nifly::NifFile& nif, nifly::NiShape* shape);
+// Per point dot(p - b, n), b the nearest body vertex and n its normal: positive outside, negative inside.
+std::vector<float> SignedDistances(const std::vector<Vector3>& points, const std::vector<Vector3>& bodyPoints,
+                                   const std::vector<Vector3>& bodyNormals);
+inline constexpr float kInsideTolerance = 0.1f;  // a vertex is "inside the body" below -kInsideTolerance
+struct ShapeClearance {
+    std::string shape;
+    std::vector<float> distances;
+};
+// Body = all IsBodyTexture shapes merged; result for every other shape. Throws without a body shape.
+std::vector<ShapeClearance> Clearance(const std::filesystem::path& nif);
+
 // ---- Measuring ----
 struct ShapeDistance {
     std::string shape;

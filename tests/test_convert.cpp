@@ -39,6 +39,27 @@ TEST(SetBodyTri_ReplacesAndRemoves) {
     CHECK(count() == 0);
 }
 
+TEST(SignedDistances_PlaneInsideOutside) {
+    std::vector<Vector3> body, normals;
+    for (int i = 0; i < 25; ++i) {
+        body.emplace_back(static_cast<float>(i % 5), static_cast<float>(i / 5), 0.0f);
+        normals.emplace_back(0.0f, 0.0f, 1.0f);
+    }
+    const auto d = SignedDistances({Vector3(2, 2, 1.0f), Vector3(2, 2, -0.5f), Vector3(1, 3, 0.0f)}, body, normals);
+    CHECK(d.size() == 3);
+    CHECK_NEAR(d[0], 1.0f, 1e-5f);
+    CHECK_NEAR(d[1], -0.5f, 1e-5f);
+    CHECK_NEAR(d[2], 0.0f, 1e-5f);
+    CHECK(SignedDistances({Vector3(0, 0, 0)}, {}, {}).empty());
+}
+
+TEST(IsBodyTexture_IncludesUbe) {
+    CHECK(IsBodyTexture("textures\\actors\\character\\female\\femalebody_1.dds"));
+    CHECK(IsBodyTexture("Textures/!UBE/Body/FemaleBody_1_d.dds"));
+    CHECK(IsBodyTexture("textures\\!ube\\body\\femalehands_1_d.dds"));
+    CHECK(!IsBodyTexture("textures\\armor\\shlh\\cuirass_d.dds"));
+}
+
 TEST(DistanceOf_ByIndexAndNearest) {
     const std::vector<Vector3> a{Vector3(0, 0, 0), Vector3(1, 0, 0)};
     const std::vector<Vector3> same{Vector3(0, 0, 1), Vector3(1, 0, 3)};

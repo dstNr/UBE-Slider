@@ -115,6 +115,30 @@ SliderBody MergeBodies(const std::vector<const SliderBody*>& bodies) {
     return merged;
 }
 
+std::vector<Vector3> GlobalNormals(nifly::NifFile& nif, nifly::NiShape* shape) {
+    std::vector<Vector3> out;
+    const auto* normals = nif.GetNormalsForShape(shape);
+    if (!normals || normals->empty()) {
+        // BodySlide ShapeData nifs ship without normals; derive them (in memory only).
+        nif.CalcNormalsForShape(shape, true);
+        normals = nif.GetNormalsForShape(shape);
+        if (!normals) return out;
+    }
+    const auto t = SkinToGlobal(nif, shape);
+    out.reserve(normals->size());
+    for (const auto& n : *normals) {
+        auto g = t.ApplyTransformToDiff(n);
+        g.Normalize();
+        out.push_back(g);
+    }
+    return out;
+}
+
+bool IsBodyTexture(std::string diffusePath) {
+    const auto p = Lower(std::move(diffusePath));
+    return p.find("femalebody") != std::string::npos || p.find("femalehands") != std::string::npos;
+}
+
 PartKind ClassifyTexture(std::string diffusePath, float centroidZ) {
     const auto p = Lower(std::move(diffusePath));
     if (p.find("!ube\\") != std::string::npos) return PartKind::Armor;
