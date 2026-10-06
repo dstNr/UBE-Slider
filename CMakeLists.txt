@@ -12,6 +12,7 @@ find_package(tinyxml2 CONFIG REQUIRED)
 add_library(ubeconv STATIC
     core/ubeconv.h
     core/Formats.cpp
+    core/Interp.cpp
 )
 target_include_directories(ubeconv PUBLIC core)
 target_link_libraries(ubeconv PUBLIC nifly PRIVATE nanoflann::nanoflann tinyxml2::tinyxml2)
@@ -21,6 +22,7 @@ add_executable(ubeconv-tests
     tests/check.h
     tests/main.cpp
     tests/test_formats.cpp
+    tests/test_interp.cpp
 )
 target_link_libraries(ubeconv-tests PRIVATE ubeconv)
 add_test(NAME ubeconv-tests COMMAND ubeconv-tests)

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -59,5 +60,39 @@ struct TriShape {
 };
 void WriteTri(const std::filesystem::path& file, const std::vector<TriShape>& shapes);
 std::vector<TriShape> ReadTri(const std::filesystem::path& file);
+
+// ---- Nearest-neighbour interpolation ----
+// k nearest points with inverse-square-distance weights summing to 1.
+class PointIndex {
+public:
+    struct Hit {
+        std::uint32_t index;
+        float weight;
+    };
+
+    explicit PointIndex(std::vector<Vector3> points);
+    ~PointIndex();
+    PointIndex(PointIndex&&) noexcept;
+    PointIndex& operator=(PointIndex&&) noexcept;
+
+    // An exact hit (distance < 1e-6) returns that single point with weight 1, so a vertex
+    // sitting on a reference vertex receives exactly that vertex's offset.
+    std::vector<Hit> Query(const Vector3& p, std::size_t k = 8) const;
+    float NearestDistance(const Vector3& p) const;
+    const std::vector<Vector3>& Points() const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+Vector3 Blend(const std::vector<PointIndex::Hit>& hits, const SparseDiff& offsets);
+
+// The reference's single slider is stored either as 3BA->UBE or UBE->3BA. Returns +1 or -1:
+// the sign whose moved reference lies closer to `target` (the UBE body) on average.
+float DetectRefSign(const std::vector<Vector3>& refBase, const SparseDiff& refOffsets, const PointIndex& target);
+
+// For `count` vertices of which `dropped` are removed: new index per old index, -1 if removed.
+std::vector<std::int32_t> KeepMap(std::size_t count, const std::vector<std::uint32_t>& dropped);
 
 }  // namespace ubeconv
