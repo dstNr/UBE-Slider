@@ -1446,13 +1446,9 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
         tri.push_back(SpliceBody(nif, *part, std::move(cutClouds[k]), opt.cutDistance));
     }
 
-    // Step 4: point RaceMenu/OBody at the morphs.
-    if (!opt.bodyTriPath.empty()) {
-        auto extra = std::make_unique<nifly::NiStringExtraData>();
-        extra->name.get() = "BODYTRI";
-        extra->stringData.get() = opt.bodyTriPath;
-        nif.AssignExtraData(nif.GetRootNode(), std::move(extra));
-    }
+    // Step 4: point RaceMenu/OBody at the morphs. 3BA inputs usually carry their own BODYTRI:
+    // SetBodyTri overwrites it (or removes it for an empty path) instead of adding a second one.
+    SetBodyTri(nif, opt.bodyTriPath);
 
     std::filesystem::create_directories(outNif.parent_path());
     if (nif.Save(outNif) != 0) throw std::runtime_error("cannot save " + outNif.string());
@@ -1468,6 +1464,8 @@ Bekannte API-Unsicherheiten in nifly, beim Kompilieren gegen `extern/nifly/inclu
 - `NiStringExtraData::stringData`
 - `NiExtraData::name`
 - `Vector3::length()`
+
+Umgesetzt (nach Review): `void SetBodyTri(nifly::NifFile&, const std::string& path)` in `ubeconv.h` überschreibt einen vorhandenen Root-`BODYTRI`, hängt sonst einen an und entfernt ihn bei leerem Pfad; Test `SetBodyTri_ReplacesAndRemoves`. `SpliceBody` wirft, wenn der Zuschnitt die ganze UBE-Shape entfernt.
 
 `DeleteShape` vor `CloneShape` ist gewollt: Der Name der UBE-Shape (`BaseShape`, `Hands`, `Feet`) kann nicht mit einer verbleibenden Shape kollidieren.
 
