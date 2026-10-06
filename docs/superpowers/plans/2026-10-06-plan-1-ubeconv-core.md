@@ -1010,12 +1010,16 @@ TEST(MergeBodies_OffsetsIndicesAndUnionsSliders) {
 TEST(Resolve_FirstRootWins) {
     const auto r1 = std::filesystem::temp_directory_path() / "ubeconv_root1";
     const auto r2 = std::filesystem::temp_directory_path() / "ubeconv_root2";
+    std::filesystem::remove_all(r1);
+    std::filesystem::remove_all(r2);
     std::filesystem::create_directories(r1 / "SliderSets");
     std::filesystem::create_directories(r2 / "SliderSets");
     std::ofstream(r2 / "SliderSets" / "a.osp") << "x";
     CHECK(Resolve({r1, r2}, "SliderSets/a.osp") == r2 / "SliderSets" / "a.osp");
     std::ofstream(r1 / "SliderSets" / "a.osp") << "x";
     CHECK(Resolve({r1, r2}, "SliderSets/a.osp") == r1 / "SliderSets" / "a.osp");
+    std::filesystem::remove_all(r1);
+    std::filesystem::remove_all(r2);
 }
 ```
 
@@ -1153,7 +1157,9 @@ SliderBody LoadSliderBody(const std::vector<std::filesystem::path>& roots, const
             if (data.target != shapeName || data.osdFile.empty()) continue;
             const std::string folder = data.local || shapeFolder.empty() ? set->dataFolder : shapeFolder;
             const auto osdPath = Resolve(roots, std::filesystem::path("ShapeData") / folder / data.osdFile);
-            auto& osd = osdCache.try_emplace(osdPath, ReadOsd(osdPath)).first->second;
+            auto it = osdCache.find(osdPath);
+            if (it == osdCache.end()) it = osdCache.emplace(osdPath, ReadOsd(osdPath)).first;
+            auto& osd = it->second;
             const auto entry = osd.find(data.entry);
             if (entry == osd.end()) continue;
             auto& out = body.sliders[slider.name];
