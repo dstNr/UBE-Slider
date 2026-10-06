@@ -49,27 +49,16 @@ std::vector<float> SignedDistances(const std::vector<Vector3>& points, const std
     return out;
 }
 
-std::vector<ShapeClearance> Clearance(const std::filesystem::path& path) {
+std::vector<ShapeClearance> Clearance(const std::filesystem::path& path, const SliderBody& body) {
     nifly::NifFile nif;
     if (nif.Load(path) != 0) throw std::runtime_error("cannot load " + path.string());
-    std::vector<Vector3> bodyPoints, bodyNormals;
-    std::vector<nifly::NiShape*> armor;
+    std::vector<ShapeClearance> out;
     for (auto* s : nif.GetShapes()) {
         std::string tex;
         nif.GetTextureSlot(s, tex, 0);
-        if (!IsBodyTexture(tex)) {
-            armor.push_back(s);
-            continue;
-        }
-        const auto v = GlobalVerts(nif, s);
-        const auto n = GlobalNormals(nif, s);
-        if (n.size() != v.size()) throw std::runtime_error("no normals for body shape " + s->name.get());
-        bodyPoints.insert(bodyPoints.end(), v.begin(), v.end());
-        bodyNormals.insert(bodyNormals.end(), n.begin(), n.end());
+        if (IsBodyTexture(tex)) continue;
+        out.push_back({s->name.get(), SignedDistances(GlobalVerts(nif, s), body.base, body.normals)});
     }
-    if (bodyPoints.empty()) throw std::runtime_error("no body shape in " + path.string());
-    std::vector<ShapeClearance> out;
-    for (auto* s : armor) out.push_back({s->name.get(), SignedDistances(GlobalVerts(nif, s), bodyPoints, bodyNormals)});
     return out;
 }
 

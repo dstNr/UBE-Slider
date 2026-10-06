@@ -53,6 +53,19 @@ TEST(SignedDistances_PlaneInsideOutside) {
     CHECK(SignedDistances({Vector3(0, 0, 0)}, {}, {}).empty());
 }
 
+TEST(MergeBodies_ConcatenatesNormals) {
+    SliderBody a, b;
+    a.base = {Vector3(0, 0, 0)};
+    a.normals = {Vector3(0, 0, 1)};
+    b.base = {Vector3(1, 0, 0), Vector3(2, 0, 0)};
+    b.normals = {Vector3(1, 0, 0), Vector3(0, 1, 0)};
+    const auto m = MergeBodies({&a, &b});
+    CHECK(m.normals.size() == 3);
+    CHECK_NEAR(m.normals[0].z, 1.0f, 1e-6f);
+    CHECK_NEAR(m.normals[1].x, 1.0f, 1e-6f);
+    CHECK_NEAR(m.normals[2].y, 1.0f, 1e-6f);
+}
+
 TEST(IsBodyTexture_IncludesUbe) {
     CHECK(IsBodyTexture("textures\\actors\\character\\female\\femalebody_1.dds"));
     CHECK(IsBodyTexture("Textures/!UBE/Body/FemaleBody_1_d.dds"));

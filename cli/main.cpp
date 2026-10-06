@@ -47,7 +47,7 @@ namespace {
                      "  ubeconv-cli refsign --root <BodySlide dir> [--root ...]\n"
                      "  ubeconv-cli convert --root <dir> [--root ...] <in.nif> <out.nif> <out.tri> <bodyTriPath> [--cut D]\n"
                      "  ubeconv-cli compare <a.nif> <b.nif>\n"
-                     "  ubeconv-cli clip <a.nif> [<b.nif>]\n");
+                     "  ubeconv-cli clip --root <dir> [--root ...] <a.nif> [<b.nif>]\n");
         return 2;
     }
 
@@ -117,10 +117,11 @@ namespace {
     }
 
     int ClipCmd(const Args& a) {
-        if (a.positional.empty() || a.positional.size() > 2) return Usage();
-        const auto ca = Clearance(a.positional[0]);
+        if (a.roots.empty() || a.positional.empty() || a.positional.size() > 2) return Usage();
+        const auto assets = LoadAssets(a.roots);
+        const auto ca = Clearance(a.positional[0], assets->ref);  // 3BA source vs full 3BA reference
         std::vector<ShapeClearance> cb;
-        if (a.positional.size() == 2) cb = Clearance(a.positional[1]);
+        if (a.positional.size() == 2) cb = Clearance(a.positional[1], assets->ube);  // converted vs UBE body
         std::printf("%-40s %7s %9s %9s", "shape", "verts", "inside(a)", "mean(a)");
         if (!cb.empty()) std::printf(" %9s %9s %9s", "inside(b)", "mean(b)", "mean|d|");
         std::printf("\n");

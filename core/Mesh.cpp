@@ -82,6 +82,7 @@ SliderBody LoadSliderBody(const std::vector<std::filesystem::path>& roots, const
     auto* shape = FindShape(nif, shapeName);
     if (!shape) throw std::runtime_error("shape not found: " + shapeName + " in " + body.nif.string());
     body.base = GlobalVerts(nif, shape);
+    body.normals = GlobalNormals(nif, shape);
 
     std::map<std::filesystem::path, std::map<std::string, SparseDiff>> osdCache;
     for (const auto& slider : set->sliders) {
@@ -106,6 +107,7 @@ SliderBody MergeBodies(const std::vector<const SliderBody*>& bodies) {
     std::uint32_t offset = 0;
     for (const auto* b : bodies) {
         merged.base.insert(merged.base.end(), b->base.begin(), b->base.end());
+        merged.normals.insert(merged.normals.end(), b->normals.begin(), b->normals.end());
         for (const auto& [name, diff] : b->sliders) {
             auto& out = merged.sliders[name];
             for (const auto& [i, d] : diff) out[i + offset] = d;

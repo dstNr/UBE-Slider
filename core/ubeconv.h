@@ -111,6 +111,7 @@ struct SliderBody {
     std::filesystem::path nif;  // the ShapeData nif the shape was read from
     std::string shape;
     std::vector<Vector3> base;
+    std::vector<Vector3> normals;  // global, unit length, parallel to base
     std::map<std::string, SparseDiff> sliders;
 };
 SliderBody LoadSliderBody(const std::vector<std::filesystem::path>& roots, const std::filesystem::path& ospRel,
@@ -161,7 +162,8 @@ TriShape MorphsFor(const std::string& shapeName, const std::vector<std::vector<P
 // ---- Clearance to the body ----
 // True for built-in and UBE body/hands textures alike (unlike ClassifyTexture).
 bool IsBodyTexture(std::string diffusePath);
-// Vertex normals rotated into global space, unit length.
+// Vertex normals rotated into global space, unit length. If the shape has none, they are
+// recalculated and WRITTEN into the given NifFile (fallback works for BSTriShape only; others throw).
 std::vector<Vector3> GlobalNormals(nifly::NifFile& nif, nifly::NiShape* shape);
 // Per point dot(p - b, n), b the nearest body vertex and n its normal: positive outside, negative inside.
 std::vector<float> SignedDistances(const std::vector<Vector3>& points, const std::vector<Vector3>& bodyPoints,
@@ -171,8 +173,8 @@ struct ShapeClearance {
     std::string shape;
     std::vector<float> distances;
 };
-// Body = all IsBodyTexture shapes merged; result for every other shape. Throws without a body shape.
-std::vector<ShapeClearance> Clearance(const std::filesystem::path& nif);
+// Every shape of the nif that is not IsBodyTexture, measured against the given full body.
+std::vector<ShapeClearance> Clearance(const std::filesystem::path& nif, const SliderBody& body);
 
 // ---- Measuring ----
 struct ShapeDistance {
