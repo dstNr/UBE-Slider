@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -123,5 +124,35 @@ inline constexpr float kFeetMaxZ = 20.0f;  // centroid height below which a body
 // By diffuse texture, not vertex count: built-in bodies are often cut.
 PartKind ClassifyTexture(std::string diffusePath, float centroidZ);
 PartKind ClassifyShape(nifly::NifFile& nif, nifly::NiShape* shape);
+
+// ---- Conversion 3BA -> UBE ----
+struct Assets {
+    SliderBody ref;  // "3BA to UBE" with its single slider
+    std::string refSlider = "3ba";
+    float refSign = 1.0f;  // detected at load, see DetectRefSign
+    SliderBody torso, hands, feet;  // UBE parts that replace built-in 3BA bodies
+    SliderBody ube;                 // torso + hands + feet merged, source of morphs
+    PointIndex refIndex{std::vector<Vector3>{}};
+    PointIndex ubeIndex{std::vector<Vector3>{}};
+};
+std::unique_ptr<Assets> LoadAssets(const std::vector<std::filesystem::path>& roots);
+
+struct ConvertOptions {
+    std::size_t k = 8;
+    float cutDistance = 1.0f;  // UBE body vertices farther than this from the converted 3BA body are cut away
+    std::string bodyTriPath;   // BODYTRI value, relative to Data\meshes (see Spec B, B5)
+};
+struct ConvertReport {
+    std::vector<std::string> converted;     // armor shapes moved to UBE
+    std::vector<std::string> replacedBody;  // built-in 3BA body shapes removed
+    float refSign = 1.0f;
+};
+ConvertReport Convert(const Assets& assets, const std::filesystem::path& inNif, const std::filesystem::path& outNif,
+                      const std::filesystem::path& outTri, const ConvertOptions& options);
+
+// Morphs for one shape: per vertex the same neighbour weights for every slider; offsets
+// shorter than 1e-5 are dropped. `toSkin` maps a global offset into the shape's skin space.
+TriShape MorphsFor(const std::string& shapeName, const std::vector<std::vector<PointIndex::Hit>>& hits,
+                   const std::map<std::string, SparseDiff>& sliders, const std::function<Vector3(const Vector3&)>& toSkin);
 
 }  // namespace ubeconv
