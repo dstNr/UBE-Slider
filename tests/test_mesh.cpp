@@ -30,10 +30,14 @@ TEST(MergeBodies_OffsetsIndicesAndUnionsSliders) {
 TEST(Resolve_FirstRootWins) {
     const auto r1 = std::filesystem::temp_directory_path() / "ubeconv_root1";
     const auto r2 = std::filesystem::temp_directory_path() / "ubeconv_root2";
+    std::filesystem::remove_all(r1);
+    std::filesystem::remove_all(r2);
     std::filesystem::create_directories(r1 / "SliderSets");
     std::filesystem::create_directories(r2 / "SliderSets");
     std::ofstream(r2 / "SliderSets" / "a.osp") << "x";
     CHECK(Resolve({r1, r2}, "SliderSets/a.osp") == r2 / "SliderSets" / "a.osp");
     std::ofstream(r1 / "SliderSets" / "a.osp") << "x";
     CHECK(Resolve({r1, r2}, "SliderSets/a.osp") == r1 / "SliderSets" / "a.osp");
+    std::filesystem::remove_all(r1);
+    std::filesystem::remove_all(r2);
 }

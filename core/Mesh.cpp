@@ -89,7 +89,9 @@ SliderBody LoadSliderBody(const std::vector<std::filesystem::path>& roots, const
             if (data.target != shapeName || data.osdFile.empty()) continue;
             const std::string folder = data.local || shapeFolder.empty() ? set->dataFolder : shapeFolder;
             const auto osdPath = Resolve(roots, std::filesystem::path("ShapeData") / folder / data.osdFile);
-            auto& osd = osdCache.try_emplace(osdPath, ReadOsd(osdPath)).first->second;
+            auto it = osdCache.find(osdPath);
+            if (it == osdCache.end()) it = osdCache.emplace(osdPath, ReadOsd(osdPath)).first;
+            auto& osd = it->second;
             const auto entry = osd.find(data.entry);
             if (entry == osd.end()) continue;
             auto& out = body.sliders[slider.name];
