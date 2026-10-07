@@ -11,6 +11,7 @@
 using namespace ubeconv;
 
 int DryRun(int argc, char** argv);  // dryrun.cpp
+int Morphs(int argc, char** argv);  // morphs.cpp
 
 namespace {
     const char* KindName(PartKind k) {
@@ -51,7 +52,9 @@ namespace {
                      "  ubeconv-cli compare <a.nif> <b.nif>\n"
                      "  ubeconv-cli clip --root <dir> [--root ...] <a.nif> [<b.nif>]\n"
                      "  ubeconv-cli dryrun --mo2 <instance> --profile <name> --data <game Data> --out <dir>"
-                     " [--extra <Data-like dir> ...] [--limit N] [--only <path part>]\n");
+                     " [--extra <Data-like dir> ...] [--limit N] [--only <path part>]\n"
+                     "  ubeconv-cli morphs --mo2 <instance> --profile <name> --data <game Data> --out <csv>"
+                     " [--extra <dir> ...] [--reg R] [--min L] [--max H]\n");
         return 2;
     }
 
@@ -168,6 +171,7 @@ int main(int argc, char** argv) {
         if (cmd == "compare") return CompareCmd(args);
         if (cmd == "clip") return ClipCmd(args);
         if (cmd == "dryrun") return DryRun(argc, argv);
+        if (cmd == "morphs") return Morphs(argc, argv);
         return Usage();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "error: %s\n", e.what());

@@ -25,6 +25,36 @@ Result on 2026-10-07, NYA list with UBE 2.0 added via `--extra`, 800 projects sp
 - UBE 2.0 itself is not yet installed in the NYA list: install it (and build the UBE body with Zeroed Sliders +
   Build Morphs) before the in-game test.
 
+## Offline figure calibration (no game needed)
+
+`ubeconv-cli morphs` converts every 3BA/CBBE BodySlide preset of an MO2 profile with the figure table and writes one
+CSV row per preset (`file,preset,set,inputs,meanError,maxError,atBound`):
+
+```
+build\ubeconv-cli.exe morphs --mo2 <MO2 instance> --profile "<profile>" --data "<game root>\Data" --out <csv> --extra <UBE mod folder> --extra <folder with the 3BA to UBE 2.0 reference> [--reg R] [--min L] [--max H]
+```
+
+Result on 2026-10-07, NYA list with UBE 2.0 and the reference added via `--extra`: table of 154 3BA sliders to 196
+UBE sliders in 3.6 to 4.1 s, 268 presets with at least one known slider. Error is the mean vertex distance per
+preset between the 3BA body and the converted UBE body, atBound the average number of UBE sliders (of 196) that sit
+on a bound.
+
+| Setting | mean error | worst | atBound (avg / max) |
+|---|---|---|---|
+| default (reg 0.01, 0..1) | 0.5589 | 5.181 | 4.5 / 25 |
+| --reg 0.001 | 0.5526 | 5.180 | 12.0 / 33 |
+| --reg 0.1 | 0.5950 | 5.221 | 0.5 / 9 |
+| --max 1.5 | 0.5515 | 5.135 | 1.2 / 13 |
+| --min -1 | 0.4964 | 5.074 | 5.7 / 38 |
+| --min -1 --max 1.5 | 0.4924 | 5.007 | 3.2 / 26 |
+| --min -1 --max 1.5 --reg 0.001 | 0.4797 | 5.006 | 13.9 / 55 |
+| --min -1 --max 1.5 --reg 0.1 | 0.5484 | 5.015 | 0.1 / 4 |
+| --min -2 --max 2 | 0.4882 | 4.949 | 0.6 / 10 |
+
+Chosen: `fRegularization=0.01`, `fMin=-1.0`, `fMax=1.5`. Allowing negative values helps most (0.559 to 0.496); a
+higher upper bound lowers atBound. Lower regularization fits slightly better but pins over 5 % of the sliders to a
+bound (limit 9.8 of 196); `--min -2 --max 2` is only 0.004 better, so the tighter range stays.
+
 ## 0. Installation
 
 | Do | Expected | Result |
