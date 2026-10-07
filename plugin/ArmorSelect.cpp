@@ -199,6 +199,12 @@ namespace UBEComp::ArmorSelect {
         // like site 1. `callee` is the engine function taken from a verified E8 at another site, so no
         // Address Library lookup is needed. Bytes are written only after the full pattern matched.
         bool InstallForDAV(std::uintptr_t callee) {
+            if (!REL::Module::IsAE()) {
+                // The restored engine bytes are known for AE (1.6/1.7) only; MatchDavPatch checks DAV's
+                // patch, not the engine code under it, so SE/VR could get AE bytes over other code.
+                logger::error("ArmorSelect: DAV coexistence is supported on AE only");
+                return false;
+            }
             const auto base = RELOCATION_ID(24232, 24736).address() + 0x2F0;
             const std::span<const std::uint8_t, 0x17> code(reinterpret_cast<const std::uint8_t*>(base), 0x17);
             logger::info("ArmorSelect: site 1 not a call, checking for DAV's patch: {}", HexDump(code));

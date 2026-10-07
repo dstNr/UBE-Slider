@@ -65,7 +65,8 @@ namespace UBEComp::BodySwap {
             }
             State::SetUBE(on);
             npc->skin = on ? Records::UbeSkin() : nullptr;  // nullptr: race default skin
-            SwapHeadParts(npc, on ? ube : race);
+            // Off: the NPC's own race, so a save made in beast form gets the vanilla race defaults back.
+            SwapHeadParts(npc, on ? ube : npc->race);
             ResetFaceMorphs(npc);
             npc->AddChange(RE::TESNPC::ChangeFlags::kFace);  // RaceMenu: MarkChanged(0x800), saves head parts
             Rebuild3D();
@@ -87,8 +88,11 @@ namespace UBEComp::BodySwap {
             // Saved with UBE on, but the armor hooks are unavailable now (e.g. DDNG added): the slider
             // is hidden, so switch the body back instead of leaving the player half UBE.
             logger::error("BodySwap: armor hooks unavailable, switching UBE off");
-            Apply(false);
-            RE::SendHUDMessage::ShowHUDMessage("UBEComp: armor hooks unavailable - UBE body switched off");
+            if (Apply(false)) {
+                RE::SendHUDMessage::ShowHUDMessage("UBEComp: armor hooks unavailable - UBE body switched off");
+            } else {
+                logger::error("BodySwap: switching UBE off failed");
+            }
             return;
         }
         if (!State::IsUBE()) {
