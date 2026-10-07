@@ -63,6 +63,8 @@ add_commonlibsse_plugin(
     SOURCES
         plugin/main.cpp
         plugin/PCH.h
+        plugin/Records.cpp
+        plugin/Records.h
         plugin/State.cpp
         plugin/State.h
 )

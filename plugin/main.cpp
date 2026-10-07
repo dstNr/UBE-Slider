@@ -1,3 +1,4 @@
+#include "Records.h"
 #include "State.h"
 
 namespace {
@@ -16,6 +17,13 @@ namespace {
     void OnMessage(SKSE::MessagingInterface::Message* m) {
         if (m->type == SKSE::MessagingInterface::kDataLoaded) {
             logger::info("data loaded");
+            try {
+                if (UBEComp::Records::Init()) logger::info("Records: UBEComp enabled");
+            } catch (const std::exception& e) {
+                logger::error("Records: exception during init: {}", e.what());
+            } catch (...) {
+                logger::error("Records: unknown exception during init");
+            }
         }
     }
 }
