@@ -143,7 +143,13 @@ namespace UBEComp::BodySwap {
     void ReapplySkin() {
         auto* player = RE::PlayerCharacter::GetSingleton();
         auto* npc = player ? player->GetActorBase() : nullptr;
-        if (!npc || !Records::Enabled()) return;
+        if (!npc) return;
+        if (!Records::Enabled()) {
+            // UBE_AllRace.esp missing: Figure never started, but a save made with UBE on still carries its morphs,
+            // and the shared names (PregnancyBelly, ...) would act on the 3BA body. Clear needs no table.
+            Figure::Clear();
+            return;
+        }
         Records::FilterRaceMenu(State::IsUBE());  // the loaded save or new game decides the lists
         State::IsUBE() ? Figure::Refresh() : Figure::Clear();  // a save made in the other state carries the other morphs
         if (State::IsUBE() && !ArmorSelect::Installed()) {

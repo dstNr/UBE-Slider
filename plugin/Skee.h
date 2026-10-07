@@ -23,6 +23,8 @@ namespace UBEComp::Skee {
 
     class IBodyMorphInterface : public IPluginInterface {
     public:
+        // The visitors deliberately have no virtual destructor: skee's have none, and one would take the first
+        // vtable slot and shift Visit away from where skee calls it.
         class MorphKeyVisitor {
         public:
             virtual void Visit(const char* key, float value) = 0;
