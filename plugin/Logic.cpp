@@ -149,4 +149,32 @@ namespace UBEComp::Logic {
         std::memcpy(bytes.data() + 0x13, &rel32, sizeof(rel32));
         return bytes;
     }
+
+    bool MatchFaceDataSite(std::span<const std::uint8_t, 0x23> code) {
+        constexpr std::array<std::int16_t, 0x23> pattern{
+            0x4C, 0x8B, 0xB3, 0x58, 0x01, 0x00, 0x00,        // mov r14,[rbx+158h]   (TESNPC::race)
+            0x4D, 0x85, 0xF6,                                // test r14,r14
+            0x0F, 0x84, -1,   -1,   -1,   -1,                // jz rel32
+            0x48, 0x8B, 0xCB,                                // mov rcx,rbx
+            0xE8, -1,   -1,   -1,   -1,                      // call GetSex
+            0x48, 0x63, 0xC8,                                // movsxd rcx,eax
+            0x4D, 0x8B, 0xB4, 0xCE, 0xA8, 0x04, 0x00, 0x00,  // mov r14,[r14+rcx*8+4A8h]   (faceRelatedData)
+        };
+        return std::ranges::equal(code, pattern, [](std::uint8_t b, std::int16_t p) { return p < 0 || b == p; });
+    }
+
+    std::vector<TintMove> PlanTintMoves(std::span<const TintMaskRef> masks, std::span<const std::uint16_t> fromIndices,
+                                        std::span<const std::uint16_t> toIndices, bool clearNonSkin) {
+        std::vector<TintMove> plan(masks.size());
+        for (std::size_t i = 0; i < masks.size(); ++i) {
+            const auto& mask = masks[i];
+            if (!mask.slot || *mask.slot >= fromIndices.size()) continue;
+            const auto index = fromIndices[*mask.slot];
+            if (std::ranges::count(toIndices, index) == 1) {
+                plan[i].to = static_cast<std::size_t>(std::ranges::find(toIndices, index) - toIndices.begin());
+            }
+            plan[i].clear = clearNonSkin && !mask.skinTone;
+        }
+        return plan;
+    }
 }

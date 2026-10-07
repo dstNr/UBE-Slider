@@ -62,4 +62,25 @@ namespace UBEComp::Logic {
     // The engine's original 0x17 bytes at `siteBase` (= InitWornForm+0x2F0), ending in `call callee`;
     // nullopt if the callee is out of rel32 range.
     std::optional<std::array<std::uint8_t, 0x17>> OriginalInitWornBytes(std::uintptr_t siteBase, std::uintptr_t callee);
+
+    // TintSwap face-data site 1 (engine notes §4; AE 24730+0x5A as on 1.7.104), starting 0x13 bytes before
+    // the call: `mov r14,[rbx+158h]; test r14,r14; jz; mov rcx,rbx; call GetSex; movsxd rcx,eax;
+    // mov r14,[r14+rcx*8+4A8h]`, i.e. r14 = npc->race->faceRelatedData[sex] with the NPC in rcx.
+    bool MatchFaceDataSite(std::span<const std::uint8_t, 0x23> code);
+
+    // A player tint mask; `slot`: position in the old race's tint list of the asset whose texture it
+    // points at (nullopt: not an asset of that race).
+    struct TintMaskRef {
+        std::optional<std::size_t> slot;
+        bool skinTone = false;
+    };
+    struct TintMove {
+        std::optional<std::size_t> to;  // target asset position; nullopt keeps the pointer
+        bool clear = false;             // set alpha to 0
+    };
+    // Task 7 rules 3/4: match by TintLayer index; an index missing or repeated in the target has no
+    // counterpart. With `clearNonSkin` every moved layer but the skin tone is emptied. Masks without a
+    // valid slot stay untouched.
+    std::vector<TintMove> PlanTintMoves(std::span<const TintMaskRef> masks, std::span<const std::uint16_t> fromIndices,
+                                        std::span<const std::uint16_t> toIndices, bool clearNonSkin);
 }

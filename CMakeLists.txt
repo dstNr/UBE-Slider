@@ -72,6 +72,8 @@ add_commonlibsse_plugin(
         plugin/Records.h
         plugin/State.cpp
         plugin/State.h
+        plugin/TintSwap.cpp
+        plugin/TintSwap.h
 )
 target_compile_features(UBEComp PRIVATE cxx_std_23)
 target_link_libraries(UBEComp PRIVATE ubeconv)

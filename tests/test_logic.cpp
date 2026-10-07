@@ -109,3 +109,39 @@ TEST(OriginalInitWornBytes_ReproducesEngineBytes) {
     CHECK(OriginalInitWornBytes(base + 0x3C4370, base + 0x27EAE0) == std::optional(expected));
     CHECK(!OriginalInitWornBytes(base, base + 0x100000000ull));
 }
+
+TEST(MatchFaceDataSite_AcceptsEngineBytesOnly) {
+    // Engine notes §4, 1.7.104: 24730+0x5A minus 0x13; the jz and call rel32 are wildcards.
+    const std::array<std::uint8_t, 0x23> engine{0x4c, 0x8b, 0xb3, 0x58, 0x01, 0x00, 0x00, 0x4d, 0x85, 0xf6, 0x0f, 0x84,
+                                                0x34, 0x01, 0x00, 0x00, 0x48, 0x8b, 0xcb, 0xe8, 0x91, 0xc4, 0xfe, 0xff,
+                                                0x48, 0x63, 0xc8, 0x4d, 0x8b, 0xb4, 0xce, 0xa8, 0x04, 0x00, 0x00};
+    CHECK(MatchFaceDataSite(engine));
+    auto otherRel = engine;
+    otherRel[0x14] = 0x00;
+    CHECK(MatchFaceDataSite(otherRel));
+    auto patched = engine;  // RaceSwapper's patch: call; mov r14,rax; nop
+    patched[0x18] = 0x49;
+    patched[0x19] = 0x89;
+    patched[0x1A] = 0xC6;
+    CHECK(!MatchFaceDataSite(patched));
+    auto otherReg = engine;  // mov rcx,rsi: the callee would not get the NPC
+    otherReg[0x12] = 0xCE;
+    CHECK(!MatchFaceDataSite(otherReg));
+}
+
+TEST(PlanTintMoves_ByIndexSkinToneKeepsAlpha) {
+    const std::array<std::uint16_t, 4> from{24, 26, 54, 1214};
+    const std::array<std::uint16_t, 5> to{26, 24, 1214, 1214, 99};
+    const std::array<TintMaskRef, 6> masks{{{0, false}, {1, true}, {2, false}, {3, false}, {std::nullopt, false}, {9, false}}};
+    const auto p = PlanTintMoves(masks, from, to, true);
+    CHECK(p.size() == masks.size());
+    CHECK(p[0].to == std::optional<std::size_t>(1) && p[0].clear);
+    CHECK(p[1].to == std::optional<std::size_t>(0) && !p[1].clear);  // skin tone keeps colour and alpha
+    CHECK(!p[2].to && p[2].clear);                                    // no counterpart: pointer stays, layer empty
+    CHECK(!p[3].to && p[3].clear);                                    // index twice in the target: ambiguous
+    CHECK(!p[4].to && !p[4].clear);                                   // not from the old race: untouched
+    CHECK(!p[5].to && !p[5].clear);                                   // slot out of range: untouched
+    const auto load = PlanTintMoves(masks, from, to, false);
+    CHECK(load[0].to == std::optional<std::size_t>(1) && !load[0].clear);
+    CHECK(!load[2].to && !load[2].clear);
+}

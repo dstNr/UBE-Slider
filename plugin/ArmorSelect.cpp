@@ -187,12 +187,6 @@ namespace UBEComp::ArmorSelect {
             return o != 0;
         }
 
-        std::string HexDump(std::span<const std::uint8_t> bytes) {
-            std::string s;
-            for (const auto b : bytes) s += std::format("{:02X} ", b);
-            return s;
-        }
-
         // Step 4 (engine notes §1, "DAV coexistence"). DAV's Patches.cpp WriteInitWornPatch NOPs 0x17
         // bytes at InitWornForm+0x2F0 and writes `mov rdx,r13; mov rcx,rbp; mov rax,imm64; call rax`.
         // We read DAV's function from the imm64, restore the engine sequence and hook its call at +0x302
@@ -207,7 +201,7 @@ namespace UBEComp::ArmorSelect {
             }
             const auto base = RELOCATION_ID(24232, 24736).address() + 0x2F0;
             const std::span<const std::uint8_t, 0x17> code(reinterpret_cast<const std::uint8_t*>(base), 0x17);
-            logger::info("ArmorSelect: site 1 not a call, checking for DAV's patch: {}", HexDump(code));
+            logger::info("ArmorSelect: site 1 not a call, checking for DAV's patch: {}", Hook::HexDump(code));
             if (!callee) {
                 logger::error("ArmorSelect: engine callee unknown (site 2 not hooked), DAV path not installed");
                 return false;

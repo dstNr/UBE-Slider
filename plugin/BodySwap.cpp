@@ -3,6 +3,7 @@
 #include "ArmorSelect.h"
 #include "Records.h"
 #include "State.h"
+#include "TintSwap.h"
 
 #include <algorithm>
 
@@ -67,6 +68,8 @@ namespace UBEComp::BodySwap {
             npc->skin = on ? Records::UbeSkin() : nullptr;  // nullptr: race default skin
             // Off: the NPC's own race, so a save made in beast form gets the vanilla race defaults back.
             SwapHeadParts(npc, on ? ube : npc->race);
+            TintSwap::RebuildPlayerLayers(on ? ube : npc->race);
+            TintSwap::RegenerateFace();
             ResetFaceMorphs(npc);
             npc->AddChange(RE::TESNPC::ChangeFlags::kFace);  // RaceMenu: MarkChanged(0x800), saves head parts
             Rebuild3D();

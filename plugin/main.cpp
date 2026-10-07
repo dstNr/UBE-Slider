@@ -2,6 +2,7 @@
 #include "BodySwap.h"
 #include "Records.h"
 #include "State.h"
+#include "TintSwap.h"
 
 namespace {
     void InitLogger() {
@@ -24,6 +25,7 @@ namespace {
                     logger::info("Records: UBEComp enabled");
                     const bool hooks = UBEComp::ArmorSelect::Install();
                     logger::info("ArmorSelect: {}", hooks ? "installed" : "not installed");
+                    UBEComp::TintSwap::Install();
                 }
             } catch (const std::exception& e) {
                 logger::error("Records: exception during init: {}", e.what());
@@ -32,6 +34,8 @@ namespace {
             }
         } else if (m->type == SKSE::MessagingInterface::kPostLoadGame ||
                    m->type == SKSE::MessagingInterface::kNewGame) {
+            // TintSwap functions catch their own exceptions.
+            if (m->type == SKSE::MessagingInterface::kNewGame) UBEComp::TintSwap::RestoreMenuSwap();
             try {
                 UBEComp::BodySwap::ReapplySkin();
             } catch (const std::exception& e) {
@@ -39,6 +43,12 @@ namespace {
             } catch (...) {
                 logger::error("BodySwap: unknown exception in ReapplySkin");
             }
+            if (m->type == SKSE::MessagingInterface::kPostLoadGame && UBEComp::State::IsUBE()) {
+                UBEComp::TintSwap::RemapAfterLoad();
+                UBEComp::TintSwap::RegenerateFace();
+            }
+        } else if (m->type == SKSE::MessagingInterface::kPreLoadGame) {
+            UBEComp::TintSwap::RestoreMenuSwap();
         }
     }
 }

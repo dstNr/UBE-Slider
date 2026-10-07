@@ -1,0 +1,378 @@
+#include "TintSwap.h"
+
+#include "Hook.h"
+#include "Logic.h"
+#include "Records.h"
+#include "State.h"
+
+#include <mutex>
+#include <span>
+#include <vector>
+
+namespace UBEComp::TintSwap {
+
+    namespace {
+        using FaceData = RE::TESRace::FaceRelatedData;
+
+        // The swap of a vanilla race's faceRelatedData[sex] to the UBE race's pointer. Two holders: the open
+        // RaceSexMenu (rule 2) and face-data site 2 while its callee runs (rule 1). The menu sink runs on the
+        // UI thread, BodySwap on the Papyrus VM, the listener on the main thread and site 2 possibly on loader
+        // threads, so one record under one lock, never held across an engine call. The slot gets its
+        // original pointer back when no holder is left; the original is recorded once, never re-read from
+        // a swapped slot.
+        struct Swap {
+            RE::TESRace* race = nullptr;
+            RE::SEX sex = RE::SEX::kMale;
+            FaceData* original = nullptr;
+            bool menu = false;  // held by the open RaceSexMenu
+            int calls = 0;      // site 2 callees running
+        };
+        std::mutex g_lock;
+        Swap g_swap;
+        bool g_menuOpen = false;
+
+        // g_lock held. False if another race or sex is swapped.
+        bool HoldLocked(RE::TESRace* race, RE::SEX sex, FaceData* ube) {
+            if (!g_swap.race) {
+                g_swap = {race, sex, race->faceRelatedData[sex]};
+            } else if (g_swap.race != race || g_swap.sex != sex) {
+                return false;
+            }
+            race->faceRelatedData[sex] = ube;
+            return true;
+        }
+
+        // g_lock held.
+        void ReleaseLocked() {
+            if (!g_swap.race || g_swap.menu || g_swap.calls > 0) return;
+            g_swap.race->faceRelatedData[g_swap.sex] = g_swap.original;
+            g_swap = {};
+        }
+
+        // The race's own face data, also while it is swapped (rule 3).
+        FaceData* RealFace(RE::TESRace* race, RE::SEX sex) {
+            std::scoped_lock lock(g_lock);
+            return g_swap.race == race && g_swap.sex == sex ? g_swap.original : race->faceRelatedData[sex];
+        }
+
+        RE::TESNPC* PlayerBase() {
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            return player ? player->GetActorBase() : nullptr;
+        }
+
+        // UBE face data for the player's base `npc` in UBE mode; nullptr if there is none.
+        FaceData* UbeFace(RE::TESNPC* npc, RE::SEX sex) {
+            if (sex >= RE::SEX::kTotal || !npc->race || !State::IsUBE()) return nullptr;
+            auto* ube = Records::UbeFor(npc->race);
+            return ube ? ube->faceRelatedData[sex] : nullptr;
+        }
+
+        const char* Name(RE::TESRace* race) { return race ? race->GetFormEditorID() : "?"; }
+
+        // PlayerCharacter::GetTintList without VR (CommonLib compiles it out when VR is enabled, as here):
+        // the overlay list if present, else the tint masks (engine notes §4).
+        RE::BSTArray<RE::TintMask*>* TintList(RE::PlayerCharacter* player) {
+            if (REL::Module::IsVR()) return nullptr;
+            auto* overlay = REL::RelocateMemberIfNewer<RE::BSTArray<RE::TintMask*>*>(SKSE::RUNTIME_SSE_1_6_629, player,
+                                                                                      0xB28, 0xB30);
+            return overlay ? overlay
+                           : &REL::RelocateMemberIfNewer<RE::BSTArray<RE::TintMask*>>(SKSE::RUNTIME_SSE_1_6_629, player,
+                                                                                    0xB10, 0xB18);
+        }
+
+        // Site 1 (RaceSwapper's GetFaceRelatedDataHook): the engine computes
+        // r14 = npc->race->faceRelatedData[GetSex(npc)] inline. The call to GetSex becomes a call to this
+        // thunk, which returns the face data in rax, and `mov r14,rax` + NOPs replace the indexed load.
+        struct FaceSite1 {
+            static FaceData* thunk(RE::TESNPC* npc) {
+                const auto sex = getSex(npc);  // the engine's own call: 0, 1, or -1 for a non-NPC form
+                try {
+                    if ((sex == 0 || sex == 1) && npc == PlayerBase()) {
+                        if (auto* ube = UbeFace(npc, static_cast<RE::SEX>(sex))) return ube;
+                    }
+                } catch (...) {
+                }
+                // The replaced load, including the engine's unchecked index (the jz before the site
+                // guarantees a race).
+                return (&npc->race->faceRelatedData[0])[sex];
+            }
+            static inline std::int32_t (*getSex)(RE::TESNPC*) = nullptr;
+        };
+
+        // Site 2 (RaceSwapper's GetFaceRelatedDataHook2): the callee reads race->faceRelatedData[sex]
+        // itself, so the slot is swapped while it runs. Signature from RaceSwapper; the fourth argument
+        // is only dereferenced after it compared equal to the player's base.
+        bool HoldForCall(RE::TESNPC* npc) noexcept {
+            try {
+                if (!npc || npc != PlayerBase()) return false;
+                const auto sex = npc->GetSex();
+                auto* ube = UbeFace(npc, sex);
+                if (!ube) return false;
+                std::scoped_lock lock(g_lock);
+                if (!HoldLocked(npc->race, sex, ube)) return false;
+                ++g_swap.calls;
+                return true;
+            } catch (...) {
+                return false;
+            }
+        }
+
+        void ReleaseCall() noexcept {
+            try {
+                std::scoped_lock lock(g_lock);
+                --g_swap.calls;
+                ReleaseLocked();
+            } catch (...) {
+            }
+        }
+
+        struct FaceSite2 {
+            static std::uint64_t thunk(std::uint64_t a, std::uint64_t b, std::uint64_t c, RE::TESNPC* npc) {
+                const bool held = HoldForCall(npc);
+                const auto result = original(a, b, c, npc);
+                if (held) ReleaseCall();
+                return result;
+            }
+            static inline std::uint64_t (*original)(std::uint64_t, std::uint64_t, std::uint64_t, RE::TESNPC*) = nullptr;
+        };
+
+        // Callee of the E8 at `site`; read before the write so the thunk never sees a null original.
+        std::uintptr_t CallTarget(std::uintptr_t site) {
+            return site + 5 + *reinterpret_cast<const std::int32_t*>(site + 1);
+        }
+
+        bool InstallSite1() {
+            if (!REL::Module::IsAE()) {
+                logger::error("TintSwap: face data site 1 is known for AE only");
+                return false;
+            }
+            const auto site = RELOCATION_ID(24226, 24730).address() + REL::VariantOffset(0x8B, 0x5A, 0x8B).offset();
+            const std::span<const std::uint8_t, 0x23> code(reinterpret_cast<const std::uint8_t*>(site - 0x13), 0x23);
+            if (!Logic::MatchFaceDataSite(code)) {
+                logger::error("TintSwap: face data site 1 holds unknown code: {}", Hook::HexDump(code));
+                return false;
+            }
+            FaceSite1::getSex = reinterpret_cast<std::int32_t (*)(RE::TESNPC*)>(CallTarget(site));
+            if (!Hook::WriteCallChecked(site, reinterpret_cast<std::uintptr_t>(&FaceSite1::thunk), "FaceData1")) {
+                return false;
+            }
+            // Between the two writes the old load would index with a pointer; at kDataLoaded no actor's
+            // face is built yet (RaceSwapper patches the same way).
+            constexpr std::array<std::uint8_t, 11> tail{0x49, 0x89, 0xC6,  // mov r14,rax
+                                                        0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90};
+            REL::safe_write(site + 5, tail.data(), tail.size());
+            return true;
+        }
+
+        bool InstallSite2() {
+            const auto site = RELOCATION_ID(26258, 26837).address() + REL::VariantOffset(0x95, 0x7D, 0x95).offset();
+            if (*reinterpret_cast<const std::uint8_t*>(site) == 0xE8) {
+                FaceSite2::original = reinterpret_cast<decltype(FaceSite2::original)>(CallTarget(site));
+            }
+            return Hook::WriteCallChecked(site, reinterpret_cast<std::uintptr_t>(&FaceSite2::thunk), "FaceData2") != 0;
+        }
+
+        // Rule 2: RaceMenu's lists (tints, hair, brows) read the vanilla race's face data.
+        void SwapForMenu() {
+            std::scoped_lock lock(g_lock);
+            g_swap.menu = false;  // restore before every new swap
+            ReleaseLocked();
+            auto* npc = PlayerBase();
+            if (!npc || !npc->race) return;
+            const auto sex = npc->GetSex();
+            auto* ube = UbeFace(npc, sex);
+            if (!ube) {
+                logger::warn("TintSwap: no UBE face data for {}, RaceMenu lists unchanged", Name(npc->race));
+                return;
+            }
+            if (!HoldLocked(npc->race, sex, ube)) {
+                logger::warn("TintSwap: face data of {} still swapped, RaceMenu lists unchanged", Name(g_swap.race));
+                return;
+            }
+            g_swap.menu = true;
+            logger::info("TintSwap: RaceMenu shows the UBE face data for {}", Name(npc->race));
+        }
+
+        struct MenuSink final : RE::BSTEventSink<RE::MenuOpenCloseEvent> {
+            RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* e,
+                                                  RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override {
+                try {
+                    if (e && e->menuName == RE::RaceSexMenu::MENU_NAME) {
+                        {
+                            std::scoped_lock lock(g_lock);
+                            g_menuOpen = e->opening;
+                        }
+                        if (!e->opening) {
+                            RestoreMenuSwap();
+                        } else if (State::IsUBE()) {
+                            SwapForMenu();
+                        }
+                    }
+                } catch (const std::exception& ex) {
+                    logger::error("TintSwap: exception in menu sink: {}", ex.what());
+                } catch (...) {
+                    logger::error("TintSwap: unknown exception in menu sink");
+                }
+                return RE::BSEventNotifyControl::kContinue;
+            }
+        };
+
+        // Rules 3/4: each player tint mask on an asset of `from` moves to the asset of `to` with the same
+        // TintLayer index. Unexpected data leaves every mask untouched.
+        void MoveMasks(RE::TESRace* from, RE::TESRace* to, RE::SEX sex, bool clearNonSkin) {
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            auto* list = player ? TintList(player) : nullptr;
+            auto* fromFace = RealFace(from, sex);
+            auto* toFace = RealFace(to, sex);
+            if (!list || !fromFace || !toFace || !fromFace->tintMasks || !toFace->tintMasks) {
+                logger::warn("TintSwap: tint lists missing ({} -> {}), tints untouched", Name(from), Name(to));
+                return;
+            }
+            const auto& fromAssets = *fromFace->tintMasks;
+            const auto& toAssets = *toFace->tintMasks;
+            std::vector<std::uint16_t> fromIndices, toIndices;
+            for (auto* asset : fromAssets) {
+                if (!asset) {
+                    logger::warn("TintSwap: null tint asset in {}, tints untouched", Name(from));
+                    return;
+                }
+                fromIndices.push_back(asset->texture.index);
+            }
+            for (auto* asset : toAssets) {
+                if (!asset) {
+                    logger::warn("TintSwap: null tint asset in {}, tints untouched", Name(to));
+                    return;
+                }
+                toIndices.push_back(asset->texture.index);
+            }
+
+            std::vector<Logic::TintMaskRef> refs(list->size());
+            for (std::uint32_t i = 0; i < list->size(); ++i) {
+                auto* mask = (*list)[i];
+                if (!mask) continue;
+                refs[i].skinTone = mask->type == RE::TintMask::Type::kSkinTone;
+                for (std::uint32_t k = 0; k < fromAssets.size(); ++k) {
+                    if (mask->texture == &fromAssets[k]->texture.file) {
+                        refs[i].slot = k;
+                        break;
+                    }
+                }
+            }
+
+            const auto plan = Logic::PlanTintMoves(refs, fromIndices, toIndices, clearNonSkin);
+            int moved = 0, kept = 0, foreign = 0;
+            for (std::uint32_t i = 0; i < list->size(); ++i) {
+                auto* mask = (*list)[i];
+                if (!refs[i].slot) {
+                    ++foreign;
+                    continue;
+                }
+                if (plan[i].to) {
+                    mask->texture = &toAssets[static_cast<std::uint32_t>(*plan[i].to)]->texture.file;
+                    ++moved;
+                } else {
+                    ++kept;
+                    logger::info("TintSwap: tint index {} has no counterpart in {}", fromIndices[*refs[i].slot], Name(to));
+                }
+                if (plan[i].clear) mask->alpha = 0.0f;
+            }
+            logger::info("TintSwap: {} -> {}: {} masks moved, {} without counterpart, {} not from {}", Name(from),
+                         Name(to), moved, kept, foreign, Name(from));
+        }
+    }  // namespace
+
+    void Install() {
+        const bool site1 = InstallSite1();
+        const bool site2 = InstallSite2();
+        if (!site1 || !site2) {
+            logger::error("TintSwap: face data hooks not installed (site 1 {}, site 2 {})", site1 ? "ok" : "missing",
+                          site2 ? "ok" : "missing");
+        }
+        if (auto* ui = RE::UI::GetSingleton()) {
+            static MenuSink sink;
+            ui->AddEventSink<RE::MenuOpenCloseEvent>(&sink);
+        } else {
+            logger::error("TintSwap: no UI, RaceMenu swap not installed");
+        }
+    }
+
+    void RebuildPlayerLayers(RE::TESRace* target) {
+        try {
+            auto* npc = PlayerBase();
+            auto* vanilla = npc ? npc->race : nullptr;
+            auto* ube = Records::UbeFor(vanilla);
+            if (!target || !ube || (target != vanilla && target != ube)) {
+                logger::warn("TintSwap: target {} is neither {} nor its UBE race, tints untouched", Name(target),
+                             Name(vanilla));
+                return;
+            }
+            const bool on = target == ube;
+            MoveMasks(on ? vanilla : ube, target, npc->GetSex(), true);
+            bool menuOpen = false;
+            {
+                std::scoped_lock lock(g_lock);
+                menuOpen = g_menuOpen;
+            }
+            if (menuOpen) {
+                if (on) {
+                    SwapForMenu();
+                } else {
+                    RestoreMenuSwap();
+                }
+            }
+        } catch (const std::exception& e) {
+            logger::error("TintSwap: exception in RebuildPlayerLayers: {}", e.what());
+        } catch (...) {
+            logger::error("TintSwap: unknown exception in RebuildPlayerLayers");
+        }
+    }
+
+    void RemapAfterLoad() {
+        try {
+            auto* npc = PlayerBase();
+            auto* vanilla = npc ? npc->race : nullptr;
+            auto* ube = Records::UbeFor(vanilla);
+            if (!ube) {
+                logger::info("TintSwap: {} has no UBE race, tints not remapped", Name(vanilla));
+                return;
+            }
+            MoveMasks(vanilla, ube, npc->GetSex(), false);
+        } catch (const std::exception& e) {
+            logger::error("TintSwap: exception in RemapAfterLoad: {}", e.what());
+        } catch (...) {
+            logger::error("TintSwap: unknown exception in RemapAfterLoad");
+        }
+    }
+
+    void RegenerateFace() {
+        try {
+            auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+            if (!vm) {
+                logger::warn("TintSwap: no Papyrus VM, face not regenerated");
+                return;
+            }
+            RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> callback;
+            if (!vm->DispatchStaticCall("Game"sv, "UpdateTintMaskColors"sv, RE::MakeFunctionArguments(), callback)) {
+                logger::warn("TintSwap: Game.UpdateTintMaskColors could not be dispatched");
+            }
+        } catch (const std::exception& e) {
+            logger::error("TintSwap: exception in RegenerateFace: {}", e.what());
+        } catch (...) {
+            logger::error("TintSwap: unknown exception in RegenerateFace");
+        }
+    }
+
+    void RestoreMenuSwap() {
+        try {
+            std::scoped_lock lock(g_lock);
+            if (!g_swap.menu) return;
+            g_swap.menu = false;
+            ReleaseLocked();
+            logger::info("TintSwap: RaceMenu face data swap restored");
+        } catch (const std::exception& e) {
+            logger::error("TintSwap: exception in RestoreMenuSwap: {}", e.what());
+        } catch (...) {
+            logger::error("TintSwap: unknown exception in RestoreMenuSwap");
+        }
+    }
+}
