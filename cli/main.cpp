@@ -50,6 +50,7 @@ namespace {
                      "  ubeconv-cli refsign --root <BodySlide dir> [--root ...]\n"
                      "  ubeconv-cli convert --root <dir> [--root ...] <in.nif> <out.nif> <out.tri> <bodyTriPath> [--cut D]\n"
                      "  ubeconv-cli compare <a.nif> <b.nif>\n"
+                     "  ubeconv-cli eyes <target.nif> <nif> [<nif> ...]\n"
                      "  ubeconv-cli clip --root <dir> [--root ...] <a.nif> [<b.nif>]\n"
                      "  ubeconv-cli dryrun --mo2 <instance> --profile <name> --data <game Data> --out <dir>"
                      " [--extra <Data-like dir> ...] [--limit N] [--only <path part>]\n"
@@ -105,6 +106,34 @@ namespace {
         for (const auto& d : Compare(a.positional[0], a.positional[1])) {
             std::printf("%-48s %7zu %-7s %10.4f %10.4f\n", d.shape.c_str(), d.verts, d.byIndex ? "index" : "nearest",
                         d.mean, d.max);
+        }
+        return 0;
+    }
+
+    // Calibration for Spec C: share of matching UVs in both directions at several distances.
+    int EyesCmd(const Args& a) {
+        if (a.positional.size() < 2) return Usage();
+        nifly::NifFile target;
+        if (target.Load(a.positional[0]) != 0) throw std::runtime_error("cannot load " + a.positional[0]);
+        const auto ref = ShapeUVs(target);
+        constexpr float kDistances[] = {0.0005f, 0.001f, 0.002f, 0.005f};
+        std::printf("mesh,uvs");
+        for (const float d : kDistances) std::printf(",d%g_aInB,d%g_bInA", d, d);
+        std::printf("\n");
+        for (std::size_t i = 1; i < a.positional.size(); ++i) {
+            const auto& path = a.positional[i];
+            nifly::NifFile nif;
+            if (nif.Load(path) != 0) {
+                std::printf("%s,error,cannot load\n", path.c_str());
+                continue;
+            }
+            const auto uvs = ShapeUVs(nif);
+            std::printf("%s,%zu", path.c_str(), uvs.size());
+            for (const float d : kDistances) {
+                const auto m = MatchUVs(uvs, ref, d);
+                std::printf(",%.4f,%.4f", m.aInB, m.bInA);
+            }
+            std::printf("\n");
         }
         return 0;
     }
@@ -169,6 +198,7 @@ int main(int argc, char** argv) {
         if (cmd == "refsign") return RefSign(args);
         if (cmd == "convert") return ConvertCmd(args);
         if (cmd == "compare") return CompareCmd(args);
+        if (cmd == "eyes") return EyesCmd(args);
         if (cmd == "clip") return ClipCmd(args);
         if (cmd == "dryrun") return DryRun(argc, argv);
         if (cmd == "morphs") return Morphs(argc, argv);
