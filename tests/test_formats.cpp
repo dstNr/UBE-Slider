@@ -62,7 +62,7 @@ TEST(Osp_ParsesSetsShapesSlidersData) {
     CHECK(s.shapes.size() == 1 && s.shapes[0].dataFolder == "UBE SE 2.0 Release Body");
     CHECK(s.sliders.size() == 1);
     CHECK(s.sliders[0].name == "NeckSize__HEAD>");
-    CHECK_NEAR(s.sliders[0].small, 100.0f, 1e-6f);
+    CHECK_NEAR(s.sliders[0].smallValue, 100.0f, 1e-6f);
     const auto& d = s.sliders[0].data.at(0);
     CHECK(d.local && d.target == "BaseShape");
     CHECK(d.osdFile == "UBE SE 2.0 Release Body.osd");

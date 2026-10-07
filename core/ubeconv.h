@@ -40,7 +40,7 @@ struct OspData {
 };
 struct OspSlider {
     std::string name;
-    float small = 0.0f;  // percent 0..100, used for the _0 mesh
+    float smallValue = 0.0f;  // percent 0..100, used for the _0 mesh
     float big = 0.0f;    // percent 0..100, used for the _1 mesh
     bool invert = false;
     std::vector<OspData> data;

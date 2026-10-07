@@ -121,7 +121,7 @@ std::vector<OspSet> ReadOsp(const std::filesystem::path& file) {
         for (auto* sl = e->FirstChildElement("Slider"); sl; sl = sl->NextSiblingElement("Slider")) {
             OspSlider slider;
             slider.name = Attr(sl, "name");
-            slider.small = sl->FloatAttribute("small", 0.0f);
+            slider.smallValue = sl->FloatAttribute("small", 0.0f);
             slider.big = sl->FloatAttribute("big", 0.0f);
             slider.invert = Attr(sl, "invert") == "true";
             for (auto* d = sl->FirstChildElement("Data"); d; d = d->NextSiblingElement("Data")) {

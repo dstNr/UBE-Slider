@@ -1,9 +1,5 @@
 #include "Records.h"
 
-// rpcndr.h (pulled in by the engine headers) defines `small` as a macro; core/ubeconv.h has a member of that name.
-#ifdef small
-#undef small
-#endif
 #include "Logic.h"
 
 #include <unordered_map>
@@ -75,6 +71,7 @@ namespace UBEComp::Records {
         }
         if (g_map.empty()) {
             logger::error("Records: no UBE races found, UBEComp disabled");
+            g_skin = nullptr;
             return false;
         }
         logger::info("Records: {} vanilla races mapped to UBE", g_map.size());
