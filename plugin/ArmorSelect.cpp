@@ -5,12 +5,12 @@
 #include "Records.h"
 #include "State.h"
 
-#include <array>
 #include <cstring>
 #include <fstream>
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -125,7 +125,7 @@ namespace UBEComp::ArmorSelect {
             slots = saved;
 
             try {
-                Redirect(armor, *biped);
+                if (*biped) Redirect(armor, *biped);
             } catch (const std::exception& ex) {
                 logger::error("ArmorSelect: {}", ex.what());
             } catch (...) {
@@ -161,7 +161,8 @@ namespace UBEComp::ArmorSelect {
                 try {
                     owner = Owner(biped);
                     actor = owner ? owner->As<RE::Actor>() : nullptr;
-                    ube = UbeRaceFor(armor, actor, race);
+                    // The runtime race is what DAV reads; a beast form or race change maps to nothing.
+                    ube = actor ? UbeRaceFor(armor, actor, actor->GetRace()) : nullptr;
                 } catch (...) {
                     actor = nullptr;
                     ube = nullptr;
@@ -186,61 +187,39 @@ namespace UBEComp::ArmorSelect {
             return o != 0;
         }
 
-        std::string HexDump(const std::uint8_t* bytes, std::size_t n) {
+        std::string HexDump(std::span<const std::uint8_t> bytes) {
             std::string s;
-            for (std::size_t i = 0; i < n; ++i) s += std::format("{:02X} ", bytes[i]);
+            for (const auto b : bytes) s += std::format("{:02X} ", b);
             return s;
         }
 
         // Step 4 (engine notes §1, "DAV coexistence"). DAV's Patches.cpp WriteInitWornPatch NOPs 0x17
-        // bytes at InitWornForm+0x2F0 and writes `mov rdx,r13; mov rcx,rbp; mov rax,imm64; call rax`
-        // (Xbyak, 0x12 bytes). We read DAV's function from the imm64, restore the engine sequence and
-        // hook its call at +0x302 like site 1. Bytes are written only after the full pattern matched.
-        bool InstallForDAV() {
-            constexpr std::size_t kLen = 0x17;
+        // bytes at InitWornForm+0x2F0 and writes `mov rdx,r13; mov rcx,rbp; mov rax,imm64; call rax`.
+        // We read DAV's function from the imm64, restore the engine sequence and hook its call at +0x302
+        // like site 1. `callee` is the engine function taken from a verified E8 at another site, so no
+        // Address Library lookup is needed. Bytes are written only after the full pattern matched.
+        bool InstallForDAV(std::uintptr_t callee) {
             const auto base = RELOCATION_ID(24232, 24736).address() + 0x2F0;
-            const auto* code = reinterpret_cast<const std::uint8_t*>(base);
-            logger::info("ArmorSelect: site 1 not a call, checking for DAV's patch: {}", HexDump(code, kLen));
-
-            // Xbyak emits 89 /r for reg-reg mov; 8B /r is the equivalent other encoding.
-            constexpr std::array<std::uint8_t, 6> movsA{ 0x4C, 0x89, 0xEA, 0x48, 0x89, 0xE9 };  // mov rdx,r13; mov rcx,rbp
-            constexpr std::array<std::uint8_t, 6> movsB{ 0x49, 0x8B, 0xD5, 0x48, 0x8B, 0xCD };
-            constexpr std::array<std::uint8_t, 7> tail{ 0xFF, 0xD0, 0x90, 0x90, 0x90, 0x90, 0x90 };  // call rax; nop x5
-            const bool match = (std::memcmp(code, movsA.data(), 6) == 0 || std::memcmp(code, movsB.data(), 6) == 0) &&
-                               code[6] == 0x48 && code[7] == 0xB8 &&  // mov rax, imm64
-                               std::memcmp(code + 0x10, tail.data(), tail.size()) == 0;
-            if (!match) {
+            const std::span<const std::uint8_t, 0x17> code(reinterpret_cast<const std::uint8_t*>(base), 0x17);
+            logger::info("ArmorSelect: site 1 not a call, checking for DAV's patch: {}", HexDump(code));
+            if (!callee) {
+                logger::error("ArmorSelect: engine callee unknown (site 2 not hooked), DAV path not installed");
+                return false;
+            }
+            const auto dav = Logic::MatchDavPatch(code);
+            if (!dav) {
                 logger::error("ArmorSelect: site 1 holds an unknown patch, DAV path not installed");
                 return false;
             }
-            std::uint64_t dav = 0;
-            std::memcpy(&dav, code + 8, sizeof(dav));
-            if (!dav) {
-                logger::error("ArmorSelect: DAV patch has no target");
-                return false;
-            }
-            if (!REL::Module::IsAE()) {
-                // The engine callee has no known SE ID (engine notes §1), so the call cannot be restored.
-                logger::error("ArmorSelect: DAV coexistence is supported on AE only");
+            const auto original = Logic::OriginalInitWornBytes(base, callee);
+            if (!original) {
+                logger::error("ArmorSelect: engine callee out of rel32 range, DAV path not installed");
                 return false;
             }
 
-            // Engine sequence from engine notes §1: mov r9d,[rcx+38h]; and r9d,1; mov rdx,[rcx+158h];
-            // mov rcx,rbp; call <AE 17792>.
-            std::array<std::uint8_t, kLen> original{ 0x44, 0x8B, 0x49, 0x38, 0x41, 0x83, 0xE1, 0x01, 0x48, 0x8B, 0x91, 0x58,
-                0x01, 0x00, 0x00, 0x48, 0x8B, 0xCD, 0xE8 };
-            const auto callee = REL::ID(17792).address();
-            const auto rel = static_cast<std::int64_t>(callee) - static_cast<std::int64_t>(base + kLen);
-            if (rel < INT32_MIN || rel > INT32_MAX) {
-                logger::error("ArmorSelect: engine callee out of rel32 range");
-                return false;
-            }
-            const auto rel32 = static_cast<std::int32_t>(rel);
-            std::memcpy(original.data() + 0x13, &rel32, sizeof(rel32));
-
-            g_dav = reinterpret_cast<DavInitWornFn>(dav);
-            REL::safe_write(base, original.data(), original.size());
-            logger::info("ArmorSelect: engine call restored at site 1, DAV at {:X} called from our thunk", dav);
+            g_dav = reinterpret_cast<DavInitWornFn>(*dav);
+            REL::safe_write(base, original->data(), original->size());
+            logger::info("ArmorSelect: engine call restored at site 1, DAV at {:X} called from our thunk", *dav);
             if (!Write<AddArmorDAV>(base + 0x12, "InitWornArmor (DAV)")) {
                 // Cannot happen after the write above; DAV is then bypassed, so say so loudly.
                 logger::critical("ArmorSelect: hook after restore failed, DAV variants inactive");
@@ -251,10 +230,20 @@ namespace UBEComp::ArmorSelect {
     }  // namespace
 
     bool Install() {
-        // Engine notes §1: four call sites of the same per-armor function.
-        const bool worn = Write<AddArmor<0>>(RELOCATION_ID(24232, 24736).address() + 0x302, "InitWornArmor") || InstallForDAV();
+        // Engine notes §1: four call sites of the same per-armor function. Sites 2 and 3 first: the DAV
+        // path takes the engine callee from their verified E8 calls.
         Write<AddArmor<1>>(RELOCATION_ID(24233, 24737).address() + 0x78, "AddArmor2");
         Write<AddArmor<2>>(RELOCATION_ID(24237, 24741).address() + 0xEE, "AddArmor3");
+        const auto callee = reinterpret_cast<std::uintptr_t>(AddArmor<1>::original);
+        const auto check = reinterpret_cast<std::uintptr_t>(AddArmor<2>::original);
+        bool worn = Write<AddArmor<0>>(RELOCATION_ID(24232, 24736).address() + 0x302, "InitWornArmor");
+        if (!worn) {
+            if (callee && check && callee != check) {
+                logger::error("ArmorSelect: sites 2 and 3 call different functions, DAV path not installed");
+            } else {
+                worn = InstallForDAV(callee);
+            }
+        }
         const bool skin = Write<AddArmor<3>>(
             RELOCATION_ID(15499, 15676).address() + REL::VariantOffset(0x173, 0x359, 0x173).offset(), "Skin");
         g_installed = worn && skin;

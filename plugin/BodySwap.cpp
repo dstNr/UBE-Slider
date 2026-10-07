@@ -83,6 +83,14 @@ namespace UBEComp::BodySwap {
         auto* player = RE::PlayerCharacter::GetSingleton();
         auto* npc = player ? player->GetActorBase() : nullptr;
         if (!npc || !Records::Enabled()) return;
+        if (State::IsUBE() && !ArmorSelect::Installed()) {
+            // Saved with UBE on, but the armor hooks are unavailable now (e.g. DDNG added): the slider
+            // is hidden, so switch the body back instead of leaving the player half UBE.
+            logger::error("BodySwap: armor hooks unavailable, switching UBE off");
+            Apply(false);
+            RE::SendHUDMessage::ShowHUDMessage("UBEComp: armor hooks unavailable - UBE body switched off");
+            return;
+        }
         if (!State::IsUBE()) {
             // npc->skin is not saved: clear a UBE skin left over from a previous save or game.
             if (npc->skin == Records::UbeSkin()) {

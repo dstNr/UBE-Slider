@@ -2,6 +2,9 @@
 
 #include "Logic.h"
 
+#include <algorithm>
+#include <array>
+
 using namespace UBEComp::Logic;
 
 TEST(UbeRaceEditorId_MapsSupportedAndVampire) {
@@ -77,4 +80,32 @@ TEST(Has3BAEvidence_ShapeNameVertexCountOrSlider) {
     CHECK(Has3BAEvidence({{"Cuirass", 900}}, {"Breasts", "ClitSwell_v2"}));
     CHECK(!Has3BAEvidence({{"CBBE", 13554}}, {"Breasts", "MuscleBack_v2"}));
     CHECK(!Has3BAEvidence({}, {}));
+}
+
+TEST(MatchDavPatch_BothMovEncodingsAndTail) {
+    const std::array<std::uint8_t, 0x17> xbyak{0x4C, 0x89, 0xEA, 0x48, 0x89, 0xE9, 0x48, 0xB8, 0x88, 0x77, 0x66, 0x55,
+                                               0x44, 0x33, 0x22, 0x11, 0xFF, 0xD0, 0x90, 0x90, 0x90, 0x90, 0x90};
+    CHECK(MatchDavPatch(xbyak) == std::optional<std::uintptr_t>(0x1122334455667788));
+    auto other = xbyak;
+    const std::array<std::uint8_t, 6> movs8B{0x49, 0x8B, 0xD5, 0x48, 0x8B, 0xCD};
+    std::copy(movs8B.begin(), movs8B.end(), other.begin());
+    CHECK(MatchDavPatch(other) == std::optional<std::uintptr_t>(0x1122334455667788));
+    auto badTail = xbyak;
+    badTail[0x16] = 0xCC;
+    CHECK(!MatchDavPatch(badTail));
+    auto badMov = xbyak;
+    badMov[2] = 0xEB;
+    CHECK(!MatchDavPatch(badMov));
+    auto noTarget = xbyak;
+    std::fill(noTarget.begin() + 8, noTarget.begin() + 16, std::uint8_t{0});
+    CHECK(!MatchDavPatch(noTarget));
+}
+
+TEST(OriginalInitWornBytes_ReproducesEngineBytes) {
+    // Engine notes §1, 1.7.104: 24736+0x2F0 at rva 0x3C4370, its call at +0x12 targets rva 0x27EAE0 (ID 17792).
+    constexpr std::uintptr_t base = 0x140000000;
+    const std::array<std::uint8_t, 0x17> expected{0x44, 0x8b, 0x49, 0x38, 0x41, 0x83, 0xe1, 0x01, 0x48, 0x8b, 0x91, 0x58,
+                                                  0x01, 0x00, 0x00, 0x48, 0x8b, 0xcd, 0xe8, 0x59, 0xa7, 0xeb, 0xff};
+    CHECK(OriginalInitWornBytes(base + 0x3C4370, base + 0x27EAE0) == std::optional(expected));
+    CHECK(!OriginalInitWornBytes(base, base + 0x100000000ull));
 }

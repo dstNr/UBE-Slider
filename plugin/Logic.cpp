@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstring>
 #include <sstream>
 
 namespace UBEComp::Logic {
@@ -121,5 +122,31 @@ namespace UBEComp::Logic {
             if (std::find(k3baSliders.begin(), k3baSliders.end(), name) != k3baSliders.end()) return true;
         }
         return false;
+    }
+
+    std::optional<std::uintptr_t> MatchDavPatch(std::span<const std::uint8_t, 0x17> code) {
+        // Xbyak emits 89 /r for a reg-reg mov; 8B /r is the other valid encoding.
+        constexpr std::array<std::uint8_t, 6> movs89{0x4C, 0x89, 0xEA, 0x48, 0x89, 0xE9};  // mov rdx,r13; mov rcx,rbp
+        constexpr std::array<std::uint8_t, 6> movs8B{0x49, 0x8B, 0xD5, 0x48, 0x8B, 0xCD};
+        constexpr std::array<std::uint8_t, 7> tail{0xFF, 0xD0, 0x90, 0x90, 0x90, 0x90, 0x90};  // call rax; nop x5
+        const auto movs = code.first<6>();
+        if (!std::ranges::equal(movs, movs89) && !std::ranges::equal(movs, movs8B)) return std::nullopt;
+        if (code[6] != 0x48 || code[7] != 0xB8) return std::nullopt;  // mov rax, imm64
+        if (!std::ranges::equal(code.last<7>(), tail)) return std::nullopt;
+        std::uint64_t target = 0;
+        std::memcpy(&target, code.data() + 8, sizeof(target));
+        if (!target) return std::nullopt;
+        return static_cast<std::uintptr_t>(target);
+    }
+
+    std::optional<std::array<std::uint8_t, 0x17>> OriginalInitWornBytes(std::uintptr_t siteBase, std::uintptr_t callee) {
+        // mov r9d,[rcx+38h]; and r9d,1; mov rdx,[rcx+158h]; mov rcx,rbp; call rel32
+        std::array<std::uint8_t, 0x17> bytes{0x44, 0x8B, 0x49, 0x38, 0x41, 0x83, 0xE1, 0x01, 0x48, 0x8B, 0x91, 0x58,
+                                             0x01, 0x00, 0x00, 0x48, 0x8B, 0xCD, 0xE8};
+        const auto rel = static_cast<std::int64_t>(callee) - static_cast<std::int64_t>(siteBase + bytes.size());
+        if (rel < INT32_MIN || rel > INT32_MAX) return std::nullopt;
+        const auto rel32 = static_cast<std::int32_t>(rel);
+        std::memcpy(bytes.data() + 0x13, &rel32, sizeof(rel32));
+        return bytes;
     }
 }

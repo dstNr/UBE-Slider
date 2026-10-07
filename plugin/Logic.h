@@ -3,9 +3,11 @@
 
 #include "ubeconv.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -53,4 +55,11 @@ namespace UBEComp::Logic {
     };
     // Engine notes §9: a shape named "3BA*", the full 3BA body vertex count, or a 3BA-only slider.
     bool Has3BAEvidence(const std::vector<ShapeInfo>& shapes, const std::vector<std::string>& projectSliders);
+
+    // Engine notes §1, DAV coexistence: the 0x17 bytes at InitWornForm+0x2F0 after DAV's patch are
+    // `mov rdx,r13; mov rcx,rbp; mov rax,imm64; call rax; nop x5`. Returns DAV's call target (the imm64).
+    std::optional<std::uintptr_t> MatchDavPatch(std::span<const std::uint8_t, 0x17> code);
+    // The engine's original 0x17 bytes at `siteBase` (= InitWornForm+0x2F0), ending in `call callee`;
+    // nullopt if the callee is out of rel32 range.
+    std::optional<std::array<std::uint8_t, 0x17>> OriginalInitWornBytes(std::uintptr_t siteBase, std::uintptr_t callee);
 }
