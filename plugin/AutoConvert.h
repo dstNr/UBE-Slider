@@ -5,7 +5,7 @@
 
 namespace UBEComp::AutoConvert {
     // Bump whenever the conversion maths or an output format in core/ changes: every "ok" output is rebuilt.
-    inline constexpr std::uint32_t kConverterVersion = 1;
+    inline constexpr std::uint32_t kConverterVersion = 2;
 
     // kDataLoaded, after ArmorSelect::Install: registers Request and starts the worker (no file I/O here).
     void Install();

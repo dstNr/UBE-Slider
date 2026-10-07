@@ -86,6 +86,7 @@ SliderBody LoadSliderBody(const std::vector<std::filesystem::path>& roots, const
 
     std::map<std::filesystem::path, std::map<std::string, SparseDiff>> osdCache;
     for (const auto& slider : set->sliders) {
+        if (slider.uv) continue;  // texture-coordinate morph, not a position offset
         for (const auto& data : slider.data) {
             if (data.target != shapeName || data.osdFile.empty()) continue;
             const std::string folder = data.local || shapeFolder.empty() ? set->dataFolder : shapeFolder;

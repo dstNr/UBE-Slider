@@ -16,6 +16,7 @@ add_library(ubeconv STATIC
     core/Mesh.cpp
     core/Convert.cpp
     core/Compare.cpp
+    core/Figure.cpp
     plugin/Logic.cpp
 )
 target_include_directories(ubeconv PUBLIC core plugin)
@@ -30,6 +31,7 @@ add_executable(ubeconv-tests
     tests/test_mesh.cpp
     tests/test_convert.cpp
     tests/test_logic.cpp
+    tests/test_figure.cpp
 )
 target_link_libraries(ubeconv-tests PRIVATE ubeconv)
 add_test(NAME ubeconv-tests COMMAND ubeconv-tests)

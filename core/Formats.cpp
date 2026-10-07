@@ -124,6 +124,7 @@ std::vector<OspSet> ReadOsp(const std::filesystem::path& file) {
             slider.smallValue = sl->FloatAttribute("small", 0.0f);
             slider.big = sl->FloatAttribute("big", 0.0f);
             slider.invert = Attr(sl, "invert") == "true";
+            slider.uv = Attr(sl, "uv") == "true";
             for (auto* d = sl->FirstChildElement("Data"); d; d = d->NextSiblingElement("Data")) {
                 OspData data;
                 data.name = Attr(d, "name");
@@ -142,6 +143,32 @@ std::vector<OspSet> ReadOsp(const std::filesystem::path& file) {
         sets.push_back(std::move(set));
     }
     return sets;
+}
+
+std::vector<BodyPreset> ReadPresets(const std::filesystem::path& file) {
+    FILE* fp = _wfopen(file.c_str(), L"rb");
+    if (!fp) throw std::runtime_error("cannot open " + PathText(file));
+    tinyxml2::XMLDocument doc;
+    const auto err = doc.LoadFile(fp);
+    std::fclose(fp);
+    if (err != tinyxml2::XML_SUCCESS) throw std::runtime_error("invalid XML: " + PathText(file));
+    const auto* root = doc.FirstChildElement("SliderPresets");
+    if (!root) throw std::runtime_error("no SliderPresets: " + PathText(file));
+    std::vector<BodyPreset> presets;
+    for (auto* e = root->FirstChildElement("Preset"); e; e = e->NextSiblingElement("Preset")) {
+        BodyPreset p;
+        if (const char* a = e->Attribute("name")) p.name = a;
+        if (const char* a = e->Attribute("set")) p.set = a;
+        for (auto* s = e->FirstChildElement("SetSlider"); s; s = s->NextSiblingElement("SetSlider")) {
+            const char* name = s->Attribute("name");
+            const char* size = s->Attribute("size");
+            if (!name || !size) continue;
+            const float value = s->FloatAttribute("value") / 100.0f;
+            (std::string_view(size) == "small" ? p.smallValues : p.bigValues)[name] = value;
+        }
+        presets.push_back(std::move(p));
+    }
+    return presets;
 }
 
 void WriteTri(const std::filesystem::path& file, const std::vector<TriShape>& shapes) {

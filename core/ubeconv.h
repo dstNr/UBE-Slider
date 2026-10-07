@@ -43,6 +43,7 @@ struct OspSlider {
     float smallValue = 0.0f;  // percent 0..100, used for the _0 mesh
     float big = 0.0f;    // percent 0..100, used for the _1 mesh
     bool invert = false;
+    bool uv = false;  // uv="true": a texture-coordinate slider, not a vertex offset
     std::vector<OspData> data;
 };
 struct OspShape {
@@ -55,6 +56,13 @@ struct OspSet {
     std::vector<OspSlider> sliders;
 };
 std::vector<OspSet> ReadOsp(const std::filesystem::path& file);
+
+// ---- BodySlide presets (SliderPresets\*.xml) ----
+struct BodyPreset {
+    std::string name, set;
+    std::map<std::string, float> smallValues, bigValues;  // slider -> value / 100 ("small" is a Windows macro)
+};
+std::vector<BodyPreset> ReadPresets(const std::filesystem::path& file);
 
 // ---- RaceMenu body morphs (.tri as BodySlide writes it) ----
 struct TriMorph {
@@ -193,5 +201,41 @@ struct ShapeDistance {
 ShapeDistance DistanceOf(const std::string& shape, const std::vector<Vector3>& a, const std::vector<Vector3>& b);
 // Shapes matched by name, both in global space.
 std::vector<ShapeDistance> Compare(const std::filesystem::path& a, const std::filesystem::path& b);
+
+// ---- Figure: 3BA body morphs -> UBE body morphs (Spec D) ----
+// The 3BA body as the official 3BA package installs it (engine notes §11.4).
+inline constexpr const char* k3BAOsp = "SliderSets/SE 3BBB Amazing.osp";
+inline constexpr const char* k3BASet = "CBBE 3BBB Body Amazing";
+inline constexpr const char* k3BAShape = "3BA";
+
+struct FigureOptions {
+    float regularization = 0.01f;  // lambda relative to the mean diagonal of A^T A
+    float lo = 0.0f;               // UBE slider bounds; "n|p" sliders get [-hi, hi] (engine notes §11.5)
+    float hi = 1.0f;
+    std::size_t k = 8;             // neighbours for the transfer through the reference
+};
+struct FigureTable {
+    std::vector<std::string> ube;  // UBE slider names, sorted
+    std::vector<std::string> src;  // 3BA slider names, sorted
+    std::vector<double> h;         // ube x ube, row-major: A^T A + lambda I
+    std::vector<double> c;         // ube x src, row-major: A^T B
+    std::vector<float> lo, hi;     // per UBE slider
+    // 3BA sliders as offsets on the UBE body's vertices; only FigureError needs them, the plugin clears them.
+    std::map<std::string, SparseDiff> transferred;
+};
+// `ube`: the UBE torso; `src`: the 3BA body; `ref`, `refOffsets`, `refSign`: the "3BA to UBE" reference as in Assets.
+FigureTable BuildFigureTable(const SliderBody& ube, const SliderBody& src, const SliderBody& ref, const SparseDiff& refOffsets,
+                             float refSign, const FigureOptions& options);
+// `input`: morph name -> value summed over all keys but the plugin's own; only 3BA slider names count.
+// Returns the values to set under the plugin's own key: the UBE slider totals, minus the input for names
+// the UBE body has itself (those already act directly). Values below 1e-4 are left out.
+std::map<std::string, float> ConvertFigure(const FigureTable& table, const std::map<std::string, float>& input, int iterations = 200);
+struct FigureErrorStat {
+    float mean = 0.0f;         // per UBE vertex, game units
+    float max = 0.0f;
+    std::size_t atBound = 0;   // UBE sliders whose total sits on a bound
+};
+FigureErrorStat FigureError(const FigureTable& table, const SliderBody& ube, const std::map<std::string, float>& input,
+                            const std::map<std::string, float>& output);
 
 }  // namespace ubeconv
