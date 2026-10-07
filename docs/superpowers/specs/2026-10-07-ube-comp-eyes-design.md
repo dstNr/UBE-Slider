@@ -104,7 +104,7 @@ Augen-Meshes sind klein und wenige, die Einstufung dauert Millisekunden.
 
 ### 4. Kalibrierung offline
 
-- CLI-Kommando `ubeconv-cli eyes <target.nif> <nif>...`. Die Mesh-Liste einer Modliste
+- CLI-Kommando `ubeconv-cli eyes <reference.nif> <nif>...`. Die Mesh-Liste einer Modliste
   stellt der Kalibrierschritt bereit.
 - Wendet denselben UV-Vergleich (gemeinsamer Code mit dem Plugin) auf die Meshes an. Gibt je
   Mesh UVs, Dreiecke und die IoU mit dem ersten Mesh (der Referenz) aus.
