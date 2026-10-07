@@ -21,6 +21,7 @@ namespace UBEComp::Figure {
         constexpr const char* kKey = "UBEComp";
 
         std::atomic<const ubeconv::FigureTable*> g_table = nullptr;  // set once by the worker, never freed
+        std::atomic<bool> g_off = false;                             // feature off or failed: Refresh clears stale morphs
 
         // Main thread only.
         std::map<std::string, float> g_last;   // 3BA input of the last conversion
@@ -36,6 +37,8 @@ namespace UBEComp::Figure {
                 values[name] += value;
             }
         };
+
+        void Check();
 
         void Build() {
             try {
@@ -56,10 +59,18 @@ namespace UBEComp::Figure {
                              table.ube.size(), seconds);
                 g_table = new ubeconv::FigureTable(std::move(table));
                 Refresh();
+                for (;;) {  // the one-second check, on this worker
+                    std::this_thread::sleep_for(std::chrono::seconds(1));
+                    SKSE::GetTaskInterface()->AddTask(Check);
+                }
             } catch (const std::exception& e) {
                 logger::error("Figure: conversion table not built ({}), figure conversion off", e.what());
+                g_off = true;
+                Refresh();
             } catch (...) {
                 logger::error("Figure: conversion table not built, figure conversion off");
+                g_off = true;
+                Refresh();
             }
         }
 
@@ -76,7 +87,7 @@ namespace UBEComp::Figure {
                     if (std::ranges::binary_search(table->src, name)) {
                         input[name] = value;
                     } else if (!std::ranges::binary_search(table->ube, name) && g_unknown.insert(name).second) {
-                        logger::info("Figure: morph {} is neither a 3BA nor a UBE slider, ignored", name);
+                        logger::info("Figure: morph {} cannot be converted, ignored", name);
                     }
                 }
                 if (g_applied && input == g_last) return;
@@ -115,23 +126,23 @@ namespace UBEComp::Figure {
     void Install() {
         if (!State::GetSettings().figure) {
             logger::info("Figure: off (bEnabled=0)");
+            g_off = true;
             return;
         }
         if (!Skee::BodyMorphs()) {
             logger::info("Figure: SKEE body morph interface unavailable, figure conversion off");
+            g_off = true;
             return;
         }
         std::thread(Build).detach();
-        std::thread([] {
-            for (;;) {
-                std::this_thread::sleep_for(std::chrono::seconds(1));
-                SKSE::GetTaskInterface()->AddTask(Check);
-            }
-        }).detach();
         logger::info("Figure: started");
     }
 
     void Refresh() {
+        if (g_off) {
+            SKSE::GetTaskInterface()->AddTask(DoClear);
+            return;
+        }
         SKSE::GetTaskInterface()->AddTask([] {
             g_applied = false;
             g_logNext = true;
