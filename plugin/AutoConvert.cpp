@@ -8,6 +8,7 @@
 #include "ubeconv.h"
 
 #include <Windows.h>
+#include <malloc.h>
 
 #include <algorithm>
 #include <atomic>
@@ -30,11 +31,10 @@ namespace UBEComp::AutoConvert {
 
         // Shared with the armor thunk.
         std::mutex g_lock;
-        std::condition_variable_any g_cv;
+        std::condition_variable g_cv;
         std::deque<std::string> g_queue;
         std::unordered_set<std::string> g_keys;  // project keys queued this session
         std::atomic_bool g_off = false;
-        std::jthread g_worker;
         fs::path g_data;  // Data folder; set before the worker starts
 
         // Worker thread only.
@@ -52,6 +52,15 @@ namespace UBEComp::AutoConvert {
         fs::path GenDir() { return MeshesDir() / "!UBEGen"; }
         fs::path Tmp(fs::path p) { return p += ".tmp"; }
 
+        // Log text of a game string (ANSI code page); the raw bytes when it does not convert.
+        std::string SafeText(const std::string& s) {
+            try {
+                return PathText(fs::path(s));
+            } catch (...) {
+                return s;
+            }
+        }
+
         void Notify(std::string msg) {
             SKSE::GetTaskInterface()->AddTask([msg = std::move(msg)] { RE::SendHUDMessage::ShowHUDMessage(msg.c_str()); });
         }
@@ -62,6 +71,7 @@ namespace UBEComp::AutoConvert {
                 fn(ctx);
                 return true;
             } __except (EXCEPTION_EXECUTE_HANDLER) {
+                if (GetExceptionCode() == EXCEPTION_STACK_OVERFLOW) _resetstkoflw();  // restore the guard page
                 return false;
             }
         }
@@ -231,7 +241,7 @@ namespace UBEComp::AutoConvert {
         }
 
         void Process(const std::string& mesh) {
-            const auto meshText = PathText(fs::path(mesh));  // game strings are in the ANSI code page
+            const auto meshText = SafeText(mesh);
             const auto outs = Logic::GeneratedOutputs(mesh);
             if (!outs) {
                 logger::warn("AutoConvert: unsupported mesh path, skipped: {}", meshText);
@@ -299,23 +309,28 @@ namespace UBEComp::AutoConvert {
             ubeconv::ConvertOptions options;
             options.bodyTriPath = outs->tri;
             ubeconv::ConvertReport report;
-            const bool ok = Guarded(
-                [&] {
-                    report = ubeconv::Convert(*g_assets, source, Tmp(first), Tmp(tri), options);
-                    fs::rename(Tmp(tri), tri);
-                    for (std::size_t i = 1; i < outs->meshes.size(); ++i) {  // weight variants: same content
-                        const auto target = MeshesDir() / outs->meshes[i];
-                        fs::copy_file(Tmp(first), Tmp(target), fs::copy_options::overwrite_existing);
-                        fs::rename(Tmp(target), target);
-                    }
-                    fs::rename(Tmp(first), first);
-                },
-                error);
-            if (!ok) {
+            const auto removeTemps = [&] {
                 for (const auto& m : outs->meshes) fs::remove(Tmp(MeshesDir() / m), ec);
                 fs::remove(Tmp(tri), ec);
+            };
+            if (!Guarded([&] { report = ubeconv::Convert(*g_assets, source, Tmp(first), Tmp(tri), options); }, error)) {
+                removeTemps();
                 logger::error("AutoConvert: {}: {}", meshText, error);
                 return Record(entry);
+            }
+            try {
+                fs::rename(Tmp(tri), tri);
+                for (std::size_t i = 1; i < outs->meshes.size(); ++i) {  // weight variants: same content
+                    const auto target = MeshesDir() / outs->meshes[i];
+                    fs::copy_file(Tmp(first), Tmp(target), fs::copy_options::overwrite_existing);
+                    fs::rename(Tmp(target), target);
+                }
+                fs::rename(Tmp(first), first);
+            } catch (const std::exception& e) {
+                // Environmental (locked file, disk full): not recorded, retried next session.
+                removeTemps();
+                logger::error("AutoConvert: {}: publishing failed: {}", meshText, e.what());
+                return;
             }
             entry.ok = true;
             Record(entry);
@@ -325,23 +340,32 @@ namespace UBEComp::AutoConvert {
             BodySwap::Rebuild3D();
         }
 
-        void Run(std::stop_token stop) {
+        // Used from catch handlers: must not throw.
+        void LogFailure(const std::string& mesh, const char* what) noexcept {
+            try {
+                logger::error("AutoConvert: {}: {}", SafeText(mesh), what);
+            } catch (...) {
+            }
+        }
+
+        // Detached and never stopped: at process exit the OS ends it; no join in DLL_PROCESS_DETACH.
+        void Run() {
             SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
             for (;;) {
-                std::string mesh;
-                {
-                    std::unique_lock lock(g_lock);
-                    if (!g_cv.wait(lock, stop, [] { return !g_queue.empty(); })) return;
-                    mesh = std::move(g_queue.front());
-                    g_queue.pop_front();
-                }
                 // "The game never crashes because of B": nothing escapes this thread.
+                std::string mesh;
                 try {
+                    {
+                        std::unique_lock lock(g_lock);
+                        g_cv.wait(lock, [] { return !g_queue.empty(); });
+                        mesh = std::move(g_queue.front());
+                        g_queue.pop_front();
+                    }
                     if (Prepare()) Process(mesh);
                 } catch (const std::exception& e) {
-                    logger::error("AutoConvert: {}: {}", PathText(fs::path(mesh)), e.what());
+                    LogFailure(mesh, e.what());
                 } catch (...) {
-                    logger::error("AutoConvert: {}: unknown exception", PathText(fs::path(mesh)));
+                    LogFailure(mesh, "unknown exception");
                 }
             }
         }
@@ -369,7 +393,7 @@ namespace UBEComp::AutoConvert {
         }
         g_data = fs::current_path() / "Data";
         ArmorSelect::SetConvertCallback(Request);
-        g_worker = std::jthread(Run);
+        std::thread(Run).detach();
         logger::info("AutoConvert: worker started, data folder {}", PathText(g_data));
     }
 }

@@ -25,9 +25,9 @@ namespace {
             try {
                 if (UBEComp::Records::Init()) {
                     logger::info("Records: UBEComp enabled");
+                    UBEComp::AutoConvert::Install();  // callback set before the armor hooks go live
                     const bool hooks = UBEComp::ArmorSelect::Install();
                     logger::info("ArmorSelect: {}", hooks ? "installed" : "not installed");
-                    UBEComp::AutoConvert::Install();
                     UBEComp::TintSwap::Install();
                     UBEComp::RaceEvents::Install();
                 }
