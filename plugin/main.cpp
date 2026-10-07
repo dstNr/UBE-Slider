@@ -14,8 +14,8 @@ namespace {
             auto path = SKSE::log::log_directory();
             if (!path) return;
             *path /= "UBEComp.log";
-            static std::ofstream file;
-            file.open(*path, std::ios::trunc);
+            // Leaked on purpose: spdlog's registry outlives static teardown and still holds the stream.
+            auto& file = *new std::ofstream(*path, std::ios::trunc);
             if (!file) return;
             auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(file, true);
             auto log = std::make_shared<spdlog::logger>("global", std::move(sink));
@@ -81,7 +81,9 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse) {
     // after the throw are skipped (no listener means Records never enables, so no hook is written).
     // Returning false instead could unload the DLL with callbacks already registered by earlier steps.
     try {
-        SKSE::Init(a_skse);
+        // CommonLib's own log is off: its Init is noexcept and its narrow file sink throws on a non-ANSI
+        // Documents path, which would terminate. InitLogger provides the log instead.
+        SKSE::Init(a_skse, { .log = false });
         InitLogger();
         logger::info("UBEComp loaded, runtime {}", a_skse->RuntimeVersion().string());
         SKSE::AllocTrampoline(1 << 8);  // 14 bytes per hooked call site (Tasks 6 and 7), with reserve

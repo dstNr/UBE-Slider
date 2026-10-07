@@ -99,7 +99,7 @@ namespace UBEComp::BodySwap {
             npc->skin = Records::UbeSkin();
 
             // Only parts the new race cannot use (e.g. eyes on becoming a vampire) take the UBE race's
-            // default; a part is usable if it lists the vanilla race or its UBE race. UBE races are never
+            // default; head mesh and eyes must list the UBE race, other parts the vanilla or the UBE race. UBE races are never
             // swapped by TintSwap, so their face data is read directly.
             auto* face = ube->faceRelatedData[npc->GetSex()];
             std::vector<RE::BGSHeadPart*> defaults;
@@ -112,7 +112,12 @@ namespace UBEComp::BodySwap {
                 auto* part = npc->headParts[i];
                 if (!part) continue;
                 const auto* valid = part->validRaces;
-                current.push_back({part->type.underlying(), !valid || valid->HasForm(race) || valid->HasForm(ube)});
+                // Head mesh and eyes must belong to the UBE race: Records adds the vanilla race to UBE lists,
+                // so "lists the vanilla race" would accept the vanilla defaults RaceMenu installs on a race change.
+                const auto type = part->type.get();
+                const bool ubeOnly = type == RE::BGSHeadPart::HeadPartType::kFace || type == RE::BGSHeadPart::HeadPartType::kEyes;
+                const bool usable = !valid || valid->HasForm(ube) || (!ubeOnly && valid->HasForm(race));
+                current.push_back({part->type.underlying(), usable});
             }
             std::vector<std::uint32_t> defaultTypes;
             for (auto* part : defaults) defaultTypes.push_back(part->type.underlying());
