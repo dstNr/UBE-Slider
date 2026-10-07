@@ -63,7 +63,7 @@ but pins over 5 % of the sliders to a bound.
 | Install the package as MO2 mod `UBEComp` and enable it. | Mod shows in the left pane. | |
 | Enable `UBEComp.esp` in the right pane (it is ESL-flagged, no regular slot used). | Plugin active. | |
 | Enable UBE 2.0 (`UBE_AllRace.esp`), RaceMenu, SKSE, Address Library. | All active. | |
-| Start the game once, quit. Open `UBEComp.log` in `Documents\My Games\Skyrim Special Edition\SKSE\` (GOG: `Skyrim Special Edition GOG`; not the list's own folder such as `Skyrim.INI`, which other plugins may use). | Lines: `UBEComp loaded, runtime 1.6.1170.0`, `Settings: ...`, `data loaded`, `State: loaded, UBE off`. | |
+| Start the game once, quit. Open `UBEComp.log` in `Documents\My Games\Skyrim Special Edition\SKSE\` (GOG: `Skyrim Special Edition GOG`; not the list's own folder such as `Skyrim.INI`, which other plugins may use). | Lines: `UBEComp loaded, runtime 1.6.1170.0`, `Settings: ...`, `data loaded`, `State: loaded, UBE off`. Also: `Skee: body morph interface version 4`, `Figure: started`, `Figure: conversion table ready, N 3BA sliders -> M UBE sliders, T s`. | |
 | Check the log for hook lines. | `Hook InitWornArmor/AddArmor2/AddArmor3/Skin: installed`, `ArmorSelect: installed`, `Hook FaceData1: installed`, `Hook FaceData2: installed`. Any `unknown code` / `unknown patch` line: keep the hex dump. | |
 | SE 1.5.97 only: check the log. | `TintSwap: disabled, face data site 1 not installed` once; no `FaceData2` hook line; the UBE toggle still works, tints stay vanilla. | |
 | Check the log for `Records: 16 vanilla races mapped to UBE` and `... head part race entries added` with a number above 0. | Present. | |
@@ -145,3 +145,23 @@ but pins over 5 % of the sliders to a bound.
 | `[AutoConvert] bEnabled=0`. | Log `AutoConvert: off`; nothing written. | | |
 | Remove the UBE BodySlide references. | Exactly one HUD message, auto conversion off, no crash. | | |
 | Under MO2: converted file in Overwrite. | Visible right after conversion; manifest rewrite works (see above). | | |
+
+## 6. Figure on the UBE body
+
+The player's 3BA or CBBE body shape from OBody, RaceMenu presets or BodySlide is converted to UBE morphs in real time and follows every change (including UBE slider adjustments on top). UBE mode off or the feature disabled clears the converted morphs.
+
+**Prerequisites:** 3BA installed with BodySlide project `CBBE 3BBB Body Amazing`; UBE body built with Zeroed Sliders + Build Morphs; UBE BodySlide conversion references loaded.
+
+| Do | Expected | Result | Id |
+|---|---|---|---|
+| OBody: select a 3BA preset, then turn UBE on. | UBE body with similar figure. Log: `Figure: N 3BA morphs -> M UBE morphs`. | | F1, F2 |
+| UBE on, OBody: select a different 3BA preset. | Figure follows within about 1 second. | | F2 |
+| UBE on, OBody: select a CBBE preset. | Figure follows. Unknown slider names appear in the log at most once each (`Figure: morph {} cannot be converted, ignored`). | | |
+| UBE on, RaceMenu: load a Body Morphs preset, close the menu. | Figure follows the preset. | | F2 |
+| UBE on, RaceMenu: move a UBE slider. | UBE adjustments add to the converted figure (both act together). | | F2 |
+| UBE off. | 3BA/CBBE figure returns immediately. Log: `Figure: UBE morphs removed`. | | |
+| Save and load with UBE on, then with UBE off. | Figure matches the saved state in both cases. | | |
+| Equip a converted armor (see section 5). | Armor mesh follows the figure. | | |
+| Transform to werewolf and back. | Converted figure returns after the transformation. | | |
+| Without RaceMenu or SKEE installed, start the game. | Log: `Figure: SKEE body morph interface unavailable, figure conversion off`. No figure conversion. | | |
+| Save with UBE on and figure applied. Disable the feature (`[Figure] bEnabled=0`). Load the save. | Converted figure gone (3BA/CBBE sliders untouched). Log: `Figure: off (bEnabled=0)` and `Figure: UBE morphs removed`. | | |

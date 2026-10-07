@@ -24,10 +24,22 @@ Settings in `SKSE\Plugins\UBEComp.ini`:
 - `[General] bSlot53Rule` - 1: body armor (slot 32) also hides slot 53. Needed only if the UBE torso clips.
 - `[AutoConvert] bEnabled` - 1: convert 3BA armor to UBE on first equip.
 - `[AutoConvert] bConvertUnknown` - 1: also convert parts without proof that they are 3BA (assumed 3BA, noted in the log).
+- `[Figure] bEnabled` - 1: transfer the player's 3BA/CBBE body shape to UBE in real time (default: 1).
 
 Logs: `UBEComp.log` and `UBEComp_Unconverted.txt` in the SKSE log folder,
 `Documents\My Games\Skyrim Special Edition\SKSE\` (GOG: `Skyrim Special Edition GOG`). This holds under MO2 too,
 even where other plugins log to a list-specific folder such as `Skyrim.INI`.
+
+## Figure transfer
+
+When UBE mode is on, the player's 3BA or CBBE body shape is automatically converted to UBE morphs and follows every change (in OBody, RaceMenu, BodySlide presets, or via script). The conversion runs in the background; no menu or slider adjustment is needed. Turn it off with `[Figure] bEnabled=0` in `UBEComp.ini`.
+
+**Prerequisites:**
+- 3BA installed, with BodySlide project `CBBE 3BBB Body Amazing`.
+- UBE body built in BodySlide with **Zeroed Sliders** and **Build Morphs**.
+- BodySlide conversion references for "3BA to UBE 2.0" loaded (same ones as for armor auto-conversion).
+
+**Limit:** A body shape baked into the 3BA mesh (built with a BodySlide preset instead of Zeroed Sliders) exists only as a 3D model, not as morphs, and therefore cannot be transferred.
 
 ## Converted-mesh cache
 
