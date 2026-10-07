@@ -17,8 +17,7 @@ namespace {
         return b;
     }
 
-    FigureTable Table(const SliderBody& ube, const SliderBody& src) {
-        FigureOptions o;
+    FigureTable Table(const SliderBody& ube, const SliderBody& src, FigureOptions o = {}) {
         o.regularization = 1e-6f;
         const auto ref = Body({});
         return BuildFigureTable(ube, src, ref, {}, 1.0f, o);
@@ -44,8 +43,11 @@ TEST(Figure_SameShapeMapsOneToOne) {
 TEST(Figure_BoundsHold) {
     const auto ube = Body({{"U1", {{0, Vector3(1, 0, 0)}}}});
     const auto src = Body({{"S1", {{0, Vector3(1, 0, 0)}}}});
-    const auto out = ConvertFigure(Table(ube, src), {{"S1", 3.0f}});
-    CHECK_NEAR(Get(out, "U1"), 1.0f, 1e-6f);  // default hi = 1
+    FigureOptions o;
+    o.lo = 0.0f;
+    o.hi = 1.0f;
+    const auto out = ConvertFigure(Table(ube, src, o), {{"S1", 3.0f}});
+    CHECK_NEAR(Get(out, "U1"), 1.0f, 1e-6f);  // hi = 1
 }
 
 TEST(Figure_TwoSidedSliderGoesNegative) {

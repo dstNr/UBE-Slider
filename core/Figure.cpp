@@ -82,7 +82,7 @@ std::map<std::string, float> ConvertFigure(const FigureTable& t, const std::map<
     std::vector<double> rhs(n, 0.0);
     for (std::size_t i = 0; i < n; ++i)
         for (std::size_t k = 0; k < m; ++k) rhs[i] += t.c[i * m + k] * v[k];
-    // ponytail: projected Gauss-Seidel, O(n^2) per sweep with n ~ 400 UBE sliders; warm-start from the last
+    // ponytail: projected Gauss-Seidel, O(n^2) per sweep with n ≈ 196 UBE sliders (measured); warm-start from the last
     // result if a figure mod that changes morphs every frame makes this show up.
     std::vector<double> x(n, 0.0);
     for (int it = 0; it < iterations; ++it) {

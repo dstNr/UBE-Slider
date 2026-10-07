@@ -148,7 +148,7 @@ but pins over 5 % of the sliders to a bound.
 
 ## 6. Figure on the UBE body
 
-The player's 3BA or CBBE body shape from OBody, RaceMenu presets or BodySlide is converted to UBE morphs in real time and follows every change (including UBE slider adjustments on top). UBE mode off or the feature disabled clears the converted morphs.
+The player's 3BA or CBBE body shape from OBody, RaceMenu presets or BodySlide is converted to UBE morphs within about a second and follows every change (including UBE slider adjustments on top). UBE mode off or the feature disabled clears the converted morphs.
 
 **Prerequisites:** 3BA installed with BodySlide project `CBBE 3BBB Body Amazing`; UBE body built with Zeroed Sliders + Build Morphs; UBE BodySlide conversion references loaded.
 

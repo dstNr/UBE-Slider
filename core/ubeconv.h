@@ -203,15 +203,15 @@ ShapeDistance DistanceOf(const std::string& shape, const std::vector<Vector3>& a
 std::vector<ShapeDistance> Compare(const std::filesystem::path& a, const std::filesystem::path& b);
 
 // ---- Figure: 3BA body morphs -> UBE body morphs (Spec D) ----
-// The 3BA body as the official 3BA package installs it (engine notes ง11.4).
+// The 3BA body as the official 3BA package installs it (engine notes ยง11.4).
 inline constexpr const char* k3BAOsp = "SliderSets/SE 3BBB Amazing.osp";
 inline constexpr const char* k3BASet = "CBBE 3BBB Body Amazing";
 inline constexpr const char* k3BAShape = "3BA";
 
 struct FigureOptions {
     float regularization = 0.01f;  // lambda relative to the mean diagonal of A^T A
-    float lo = 0.0f;               // UBE slider bounds; "n|p" sliders get [-hi, hi] (engine notes ง11.5)
-    float hi = 1.0f;
+    float lo = -2.0f;              // UBE slider bounds, calibrated (plugin [Figure] fMin/fMax); "n|p" sliders get
+    float hi = 2.0f;               // [-hi, hi] (engine notes ยง11.5)
     std::size_t k = 8;             // neighbours for the transfer through the reference
 };
 struct FigureTable {
