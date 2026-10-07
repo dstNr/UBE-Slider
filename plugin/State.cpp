@@ -57,12 +57,16 @@ namespace UBEComp::State {
         g_settings.slot53Rule = ini.GetBoolValue("General", "bSlot53Rule", g_settings.slot53Rule);
         g_settings.autoConvert = ini.GetBoolValue("AutoConvert", "bEnabled", g_settings.autoConvert);
         g_settings.convertUnknown = ini.GetBoolValue("AutoConvert", "bConvertUnknown", g_settings.convertUnknown);
+        g_settings.eyes = ini.GetBoolValue("Eyes", "bEnabled", g_settings.eyes);
+        g_settings.eyesUVDistance = static_cast<float>(ini.GetDoubleValue("Eyes", "fUVDistance", g_settings.eyesUVDistance));
+        g_settings.eyesUVShare = static_cast<float>(ini.GetDoubleValue("Eyes", "fUVShare", g_settings.eyesUVShare));
         g_settings.figure = ini.GetBoolValue("Figure", "bEnabled", g_settings.figure);
         g_settings.figureRegularization = static_cast<float>(ini.GetDoubleValue("Figure", "fRegularization", g_settings.figureRegularization));
         g_settings.figureMin = static_cast<float>(ini.GetDoubleValue("Figure", "fMin", g_settings.figureMin));
         g_settings.figureMax = static_cast<float>(ini.GetDoubleValue("Figure", "fMax", g_settings.figureMax));
-        logger::info("Settings: slot53Rule {}, autoConvert {}, convertUnknown {}, figure {}", g_settings.slot53Rule,
-                     g_settings.autoConvert, g_settings.convertUnknown, g_settings.figure);
+        logger::info("Settings: slot53Rule {}, autoConvert {}, convertUnknown {}, eyes {} ({}, {}), figure {}",
+                     g_settings.slot53Rule, g_settings.autoConvert, g_settings.convertUnknown, g_settings.eyes,
+                     g_settings.eyesUVDistance, g_settings.eyesUVShare, g_settings.figure);
     }
 
     void Install() {

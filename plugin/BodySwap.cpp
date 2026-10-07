@@ -1,6 +1,7 @@
 #include "BodySwap.h"
 
 #include "ArmorSelect.h"
+#include "Eyes.h"
 #include "Figure.h"
 #include "Logic.h"
 #include "Records.h"
@@ -119,7 +120,9 @@ namespace UBEComp::BodySwap {
                 // so "lists the vanilla race" would accept the vanilla defaults RaceMenu installs on a race change.
                 const auto type = part->type.get();
                 const bool ubeOnly = type == RE::BGSHeadPart::HeadPartType::kFace || type == RE::BGSHeadPart::HeadPartType::kEyes;
-                const bool usable = !valid || valid->HasForm(ube) || (!ubeOnly && valid->HasForm(race));
+                // Compatible foreign eyes (Spec C) stay too.
+                const bool usable = !valid || valid->HasForm(ube) || (!ubeOnly && valid->HasForm(race)) ||
+                                    (type == RE::BGSHeadPart::HeadPartType::kEyes && Eyes::UbeCompatible(part));
                 current.push_back({part->type.underlying(), usable});
             }
             std::vector<std::uint32_t> defaultTypes;

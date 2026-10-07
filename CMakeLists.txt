@@ -79,6 +79,7 @@ add_commonlibsse_plugin(
         plugin/RaceEvents.cpp
         plugin/RaceEvents.h
         plugin/Records.cpp
+        plugin/Eyes.cpp
         plugin/Records.h
         plugin/Seh.h
         plugin/Skee.cpp

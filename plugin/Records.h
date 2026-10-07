@@ -8,6 +8,10 @@ namespace UBEComp::Records {
     // RaceMenu shows playable head parts only: UBE on, UBE-made ones (and all hair); UBE off, no UBE-made
     // ones. Touches only parts that were playable at data load; NPCs keep their parts either way.
     void FilterRaceMenu(bool ube);
+    // Spec C: playable eye head parts (at data load) that are not UBE-made and valid for a mapped vanilla race.
+    std::vector<RE::BGSHeadPart*> ForeignEyes();
+    // Model paths (as stored, relative to meshes\) of the default eyes of every UBE race, both sexes, deduplicated.
+    std::vector<std::string> UbeDefaultEyeMeshes();
     // The addon names a UBE race as `race` or in `additionalRaces`.
     bool IsUbeAddon(const RE::TESObjectARMA* addon);
 }

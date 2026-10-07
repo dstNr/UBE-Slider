@@ -2,6 +2,7 @@
 #include "AutoConvert.h"
 #include "BodySwap.h"
 #include "Figure.h"
+#include "Eyes.h"
 #include "RaceEvents.h"
 #include "Records.h"
 #include "Skee.h"
@@ -60,6 +61,7 @@ namespace {
                 });
                 TryInstall("TintSwap", UBEComp::TintSwap::Install);
                 TryInstall("RaceEvents", UBEComp::RaceEvents::Install);
+                TryInstall("Eyes", UBEComp::Eyes::Install);
                 TryInstall("Figure", UBEComp::Figure::Install);
             }
         } else if (m->type == SKSE::MessagingInterface::kPostLoadGame ||

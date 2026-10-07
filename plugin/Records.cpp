@@ -1,6 +1,10 @@
 #include "Records.h"
 
+#include "Eyes.h"
 #include "Logic.h"
+
+#include <algorithm>
+#include <string>
 
 #include <unordered_map>
 #include <unordered_set>
@@ -124,7 +128,7 @@ namespace UBEComp::Records {
     void FilterRaceMenu(bool ube) {
         std::size_t hidden = 0;
         for (const auto& [part, ubeMade] : g_menuParts) {
-            const bool hide = Logic::HideInRaceMenu(ube, part->type.underlying(), ubeMade);
+            const bool hide = Logic::HideInRaceMenu(ube, part->type.underlying(), ubeMade, Eyes::UbeCompatible(part));
             if (hide) {
                 part->flags.reset(RE::BGSHeadPart::Flag::kPlayable);
                 ++hidden;
@@ -139,5 +143,30 @@ namespace UBEComp::Records {
         if (!addon) return false;
         if (g_ubeRaces.contains(addon->race)) return true;
         return std::ranges::any_of(addon->additionalRaces, [](const RE::TESRace* r) { return g_ubeRaces.contains(r); });
+    }
+
+    std::vector<RE::BGSHeadPart*> ForeignEyes() {
+        std::vector<RE::BGSHeadPart*> out;
+        for (const auto& [part, ubeMade] : g_menuParts) {
+            if (ubeMade || part->type.get() != RE::BGSHeadPart::HeadPartType::kEyes || !part->validRaces) continue;
+            const bool vanilla = std::ranges::any_of(g_map, [&](const auto& m) { return part->validRaces->HasForm(m.first); });
+            if (vanilla) out.push_back(part);
+        }
+        return out;
+    }
+
+    std::vector<std::string> UbeDefaultEyeMeshes() {
+        std::vector<std::string> out;
+        for (const auto* ube : g_ubeRaces) {
+            for (const auto* face : ube->faceRelatedData) {
+                if (!face || !face->headParts) continue;
+                for (const auto* part : *face->headParts) {
+                    if (!part || part->type.get() != RE::BGSHeadPart::HeadPartType::kEyes) continue;
+                    const char* model = part->GetModel();
+                    if (model && *model && std::ranges::find(out, std::string(model)) == out.end()) out.emplace_back(model);
+                }
+            }
+        }
+        return out;
     }
 }

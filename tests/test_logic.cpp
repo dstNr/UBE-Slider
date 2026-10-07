@@ -184,14 +184,14 @@ TEST(HeadPartsToReplace_OnlyPartsInvalidForTheNewRace) {
 
 TEST(HideInRaceMenu_OnlyTheActiveHeadInTheLists) {
     constexpr std::uint32_t kEyes = 2, kHair = 3, kBrows = 6;
-    CHECK(HideInRaceMenu(true, kBrows, false));   // UBE on: HPH brows hidden
-    CHECK(!HideInRaceMenu(true, kBrows, true));   // UBE on: UBE brows shown
-    CHECK(HideInRaceMenu(true, kEyes, false));
-    CHECK(!HideInRaceMenu(true, kHair, false));   // UBE on: all hair stays
-    CHECK(!HideInRaceMenu(true, kHair, true));
-    CHECK(HideInRaceMenu(false, kBrows, true));   // UBE off: UBE parts hidden
-    CHECK(HideInRaceMenu(false, kHair, true));
-    CHECK(!HideInRaceMenu(false, kEyes, false));  // UBE off: vanilla/HPH parts shown
+    CHECK(HideInRaceMenu(true, kBrows, false, false));   // UBE on: HPH brows hidden
+    CHECK(!HideInRaceMenu(true, kBrows, true, false));   // UBE on: UBE brows shown
+    CHECK(HideInRaceMenu(true, kEyes, false, false));
+    CHECK(!HideInRaceMenu(true, kHair, false, false));   // UBE on: all hair stays
+    CHECK(!HideInRaceMenu(true, kHair, true, false));
+    CHECK(HideInRaceMenu(false, kBrows, true, false));   // UBE off: UBE parts hidden
+    CHECK(HideInRaceMenu(false, kHair, true, false));
+    CHECK(!HideInRaceMenu(false, kEyes, false, false));  // UBE off: vanilla/HPH parts shown
 }
 
 TEST(ModelCacheKey_SourceAndPath) {

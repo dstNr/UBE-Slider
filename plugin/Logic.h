@@ -110,5 +110,6 @@ namespace UBEComp::Logic {
     // RaceMenu lists playable head parts only. UBE on: every type but hair shows UBE-made parts only
     // (UBE ships 4 hairs and makes vanilla hair valid for its races on purpose). UBE off: UBE-made parts
     // are hidden. `ubeMade`: originally valid for a UBE race and for none of the mapped vanilla races.
-    bool HideInRaceMenu(bool ubeMode, std::uint32_t headPartType, bool ubeMade);
+    // `ubeCompatible`: a foreign part the plugin can show on the UBE head (Spec C, eyes).
+    bool HideInRaceMenu(bool ubeMode, std::uint32_t headPartType, bool ubeMade, bool ubeCompatible);
 }
