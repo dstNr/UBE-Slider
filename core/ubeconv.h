@@ -15,6 +15,12 @@ namespace ubeconv {
 
 using nifly::Vector3;
 
+// UTF-8 text of a path for error messages (path::string() throws outside the ANSI code page).
+inline std::string PathText(const std::filesystem::path& p) {
+    const auto u = p.u8string();
+    return std::string(u.begin(), u.end());
+}
+
 // Sparse per-vertex offsets keyed by vertex index. 32-bit keys so merged point clouds can
 // exceed 65535; the BodySlide file formats themselves are limited to uint16 (checked on IO).
 using SparseDiff = std::unordered_map<std::uint32_t, Vector3>;

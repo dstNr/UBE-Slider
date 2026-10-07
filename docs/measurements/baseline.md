@@ -1,6 +1,6 @@
 # Conversion baseline (Zen pair: Sav'Har Life Hunter 3BA vs ZEN UBE)
 
-Converter: a79000a. Reference: "3BA to UBE 2.0" (UBE Conversion references, U 0.7).
+Converter: 1285a32 (code; measured at 0d5f420). Reference: "3BA to UBE 2.0" (UBE Conversion references, U 0.7).
 Defaults: k = 8, cutDistance = 1.0. All values in game units.
 
 ## Reference direction (B1)
@@ -117,6 +117,8 @@ the gloves unchanged, and moves the boots by about 1 unit. Closeness to it is th
 
 Vertex-weighted means: Helmet 0.060 (helmet shell only 0.175), Hood 0.043, Mask 0.140.
 
+The numeric rule (mean < 0.1) was not met (Mask 0.140, helmet shell up to 0.25; only Hood is below) and the user deferred a head reference.
+
 Decision: head items stay unconverted in v1 (measurement distorted by hand edits in the comparison mod; revisit if
 clipping is visible in game).
 
@@ -124,12 +126,4 @@ clipping is visible in game).
 
 cutDistance = 1.0, provisional: visual check in Outfit Studio pending (see docs/TESTING-pending.md).
 
-## Visual check pending
-
-Open each converted part in Outfit Studio: cuirass, boots, gloves, pants and shirt (`.nif` with its `.tri`).
-Look closest at Cuirass / Neck guard 2 (passes only through the improvement rule) and Boots / Boots_-_Heel_Blade
-(passes only through the relative rule). For each part:
-1. Does the file load?
-2. Does the armor sit on the UBE body?
-3. Is the body cut cleanly where the 3BA body was cut (B7)?
-4. Are bones and weights present?
+Visual check checklist: see docs/TESTING-pending.md.

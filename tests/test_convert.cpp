@@ -90,7 +90,7 @@ TEST(DistanceOf_ByIndexAndNearest) {
     CHECK_NEAR(n.max, 1.118034f, 1e-4f);  // (1,0,0) -> (0,0,0.5)
 }
 
-// Runs only where the (non-redistributable) test data is unpacked; see docs/measurements/baseline.md.
+// Runs only where the (non-redistributable) test data is unpacked; see docs/TESTING-pending.md (test-data layout).
 TEST(Integration_CuirassKeepsClearance) {
     const char* root = std::getenv("UBECOMP_TESTDATA");
     if (!root) {
@@ -102,7 +102,32 @@ TEST(Integration_CuirassKeepsClearance) {
     const auto src = d / "shlh3ba/Sav'Har Life Hunter 2K/CalienteTools/BodySlide/ShapeData/[Zen] - SHLH Cuirass v2/[Zen] - SHLH Cuirass v2.nif";
     const auto out = std::filesystem::temp_directory_path() / "ubeconv_it_cuirass.nif";
     const auto assets = LoadAssets(roots);
-    Convert(*assets, src, out, std::filesystem::path(out).replace_extension(".tri"), ConvertOptions{});
+    const auto outTri = std::filesystem::path(out).replace_extension(".tri");
+    ConvertOptions opt;
+    opt.bodyTriPath = "armor\\test\\cuirass.tri";
+    const auto r = Convert(*assets, src, out, outTri, opt);
+    CHECK(!r.replacedBody.empty());
+    {
+        const auto tri = ReadTri(outTri);
+        for (const char* name : {"BaseShape", "Cuirass"}) {
+            const TriShape* t = nullptr;
+            for (const auto& ts : tri) if (ts.name == name) t = &ts;
+            CHECK(t && !t->morphs.empty());
+        }
+        nifly::NifFile nif;
+        CHECK(nif.Load(out) == 0);
+        const auto* base = nif.FindBlockByName<nifly::NiShape>("BaseShape");
+        CHECK(base && base->GetNumVertices() > 0 && base->GetNumVertices() < assets->torso.base.size());
+        std::string bodyTri;
+        auto* root = nif.GetRootNode();
+        if (root) {
+            for (auto& ref : root->extraDataRefs) {
+                auto* e = nif.GetHeader().GetBlock<nifly::NiStringExtraData>(ref);
+                if (e && e->name.get() == "BODYTRI") bodyTri = e->stringData.get();
+            }
+        }
+        CHECK(bodyTri == opt.bodyTriPath);
+    }
     const auto before = Clearance(src, assets->ref);
     const auto after = Clearance(out, assets->ube);
     const auto find = [](const std::vector<ShapeClearance>& v) -> const ShapeClearance* {
@@ -123,4 +148,7 @@ TEST(Integration_CuirassKeepsClearance) {
     const std::size_t slack = std::max<std::size_t>(5, a->distances.size() / 100);
     CHECK(insideB <= insideA + slack);
     CHECK(change / static_cast<double>(a->distances.size()) < 0.1);
+    std::error_code ec;
+    std::filesystem::remove(out, ec);
+    std::filesystem::remove(outTri, ec);
 }

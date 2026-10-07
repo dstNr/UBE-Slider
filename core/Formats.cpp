@@ -59,9 +59,9 @@ namespace {
 
 std::map<std::string, SparseDiff> ReadOsd(const std::filesystem::path& file) {
     std::ifstream in(file, std::ios::binary);
-    if (!in) throw std::runtime_error("cannot open " + file.string());
-    if (Read<std::uint32_t>(in) != kOsdMagic) throw std::runtime_error("not an OSD file: " + file.string());
-    if (Read<std::uint32_t>(in) != kOsdVersion) throw std::runtime_error("unsupported OSD version: " + file.string());
+    if (!in) throw std::runtime_error("cannot open " + PathText(file));
+    if (Read<std::uint32_t>(in) != kOsdMagic) throw std::runtime_error("not an OSD file: " + PathText(file));
+    if (Read<std::uint32_t>(in) != kOsdVersion) throw std::runtime_error("unsupported OSD version: " + PathText(file));
     const auto count = Read<std::uint32_t>(in);
     std::map<std::string, SparseDiff> result;
     for (std::uint32_t i = 0; i < count; ++i) {
@@ -78,7 +78,7 @@ std::map<std::string, SparseDiff> ReadOsd(const std::filesystem::path& file) {
 
 void WriteOsd(const std::filesystem::path& file, const std::map<std::string, SparseDiff>& data) {
     std::ofstream out(file, std::ios::binary);
-    if (!out) throw std::runtime_error("cannot write " + file.string());
+    if (!out) throw std::runtime_error("cannot write " + PathText(file));
     Write(out, kOsdMagic);
     Write(out, kOsdVersion);
     Write<std::uint32_t>(out, static_cast<std::uint32_t>(data.size()));
@@ -92,18 +92,20 @@ void WriteOsd(const std::filesystem::path& file, const std::map<std::string, Spa
             Write(out, v.z);
         }
     }
+    out.close();
+    if (!out) throw std::runtime_error("write failed: " + PathText(file));
 }
 
 std::vector<OspSet> ReadOsp(const std::filesystem::path& file) {
     // _wfopen so non-ASCII project paths load; tinyxml2 strips the UTF-8 BOM itself.
     FILE* fp = _wfopen(file.c_str(), L"rb");
-    if (!fp) throw std::runtime_error("cannot open " + file.string());
+    if (!fp) throw std::runtime_error("cannot open " + PathText(file));
     tinyxml2::XMLDocument doc;
     const auto err = doc.LoadFile(fp);
     std::fclose(fp);
-    if (err != tinyxml2::XML_SUCCESS) throw std::runtime_error("invalid XML: " + file.string());
+    if (err != tinyxml2::XML_SUCCESS) throw std::runtime_error("invalid XML: " + PathText(file));
     const auto* root = doc.FirstChildElement("SliderSetInfo");
-    if (!root) throw std::runtime_error("no SliderSetInfo: " + file.string());
+    if (!root) throw std::runtime_error("no SliderSetInfo: " + PathText(file));
 
     std::vector<OspSet> sets;
     for (auto* e = root->FirstChildElement("SliderSet"); e; e = e->NextSiblingElement("SliderSet")) {
@@ -144,7 +146,7 @@ std::vector<OspSet> ReadOsp(const std::filesystem::path& file) {
 
 void WriteTri(const std::filesystem::path& file, const std::vector<TriShape>& shapes) {
     std::ofstream out(file, std::ios::binary);
-    if (!out) throw std::runtime_error("cannot write " + file.string());
+    if (!out) throw std::runtime_error("cannot write " + PathText(file));
     out.write("PIRT", 4);
     Write(out, Checked16(shapes.size(), "TRI shape count"));
     for (const auto& shape : shapes) {
@@ -168,14 +170,16 @@ void WriteTri(const std::filesystem::path& file, const std::vector<TriShape>& sh
         }
     }
     Write<std::uint16_t>(out, 0);  // UV morph count, always 0 here
+    out.close();
+    if (!out) throw std::runtime_error("write failed: " + PathText(file));
 }
 
 std::vector<TriShape> ReadTri(const std::filesystem::path& file) {
     std::ifstream in(file, std::ios::binary);
-    if (!in) throw std::runtime_error("cannot open " + file.string());
+    if (!in) throw std::runtime_error("cannot open " + PathText(file));
     char magic[4]{};
     in.read(magic, 4);
-    if (!in || std::string(magic, 4) != "PIRT") throw std::runtime_error("not a TRI file: " + file.string());
+    if (!in || std::string(magic, 4) != "PIRT") throw std::runtime_error("not a TRI file: " + PathText(file));
     std::vector<TriShape> shapes(Read<std::uint16_t>(in));
     for (auto& shape : shapes) {
         shape.name = ReadName8(in);

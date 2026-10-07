@@ -24,8 +24,8 @@ ShapeDistance DistanceOf(const std::string& shape, const std::vector<Vector3>& a
 
 std::vector<ShapeDistance> Compare(const std::filesystem::path& a, const std::filesystem::path& b) {
     nifly::NifFile na, nb;
-    if (na.Load(a) != 0) throw std::runtime_error("cannot load " + a.string());
-    if (nb.Load(b) != 0) throw std::runtime_error("cannot load " + b.string());
+    if (na.Load(a) != 0) throw std::runtime_error("cannot load " + PathText(a));
+    if (nb.Load(b) != 0) throw std::runtime_error("cannot load " + PathText(b));
     std::vector<ShapeDistance> out;
     for (auto* s : na.GetShapes()) {
         auto* t = FindShape(nb, s->name.get());
@@ -51,7 +51,7 @@ std::vector<float> SignedDistances(const std::vector<Vector3>& points, const std
 
 std::vector<ShapeClearance> Clearance(const std::filesystem::path& path, const SliderBody& body) {
     nifly::NifFile nif;
-    if (nif.Load(path) != 0) throw std::runtime_error("cannot load " + path.string());
+    if (nif.Load(path) != 0) throw std::runtime_error("cannot load " + PathText(path));
     std::vector<ShapeClearance> out;
     for (auto* s : nif.GetShapes()) {
         std::string tex;

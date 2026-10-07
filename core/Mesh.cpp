@@ -62,7 +62,7 @@ std::filesystem::path Resolve(const std::vector<std::filesystem::path>& roots, c
         const auto p = root / rel;
         if (std::filesystem::exists(p)) return p;
     }
-    throw std::runtime_error("not found in any BodySlide root: " + rel.string());
+    throw std::runtime_error("not found in any BodySlide root: " + PathText(rel));
 }
 
 SliderBody LoadSliderBody(const std::vector<std::filesystem::path>& roots, const std::filesystem::path& ospRel,
@@ -78,9 +78,9 @@ SliderBody LoadSliderBody(const std::vector<std::filesystem::path>& roots, const
     body.shape = shapeName;
     body.nif = Resolve(roots, std::filesystem::path("ShapeData") / set->dataFolder / set->sourceFile);
     nifly::NifFile nif;
-    if (nif.Load(body.nif) != 0) throw std::runtime_error("cannot load " + body.nif.string());
+    if (nif.Load(body.nif) != 0) throw std::runtime_error("cannot load " + PathText(body.nif));
     auto* shape = FindShape(nif, shapeName);
-    if (!shape) throw std::runtime_error("shape not found: " + shapeName + " in " + body.nif.string());
+    if (!shape) throw std::runtime_error("shape not found: " + shapeName + " in " + PathText(body.nif));
     body.base = GlobalVerts(nif, shape);
     body.normals = GlobalNormals(nif, shape);
 
@@ -124,7 +124,7 @@ std::vector<Vector3> GlobalNormals(nifly::NifFile& nif, nifly::NiShape* shape) {
         // BodySlide ShapeData nifs ship without normals; derive them (in memory only).
         nif.CalcNormalsForShape(shape, true);
         normals = nif.GetNormalsForShape(shape);
-        if (!normals) return out;
+        if (!normals || normals->size() != shape->GetNumVertices()) throw std::runtime_error("no normals for shape " + shape->name.get());
     }
     const auto t = SkinToGlobal(nif, shape);
     out.reserve(normals->size());

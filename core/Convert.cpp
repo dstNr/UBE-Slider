@@ -1,3 +1,4 @@
+#include <fstream>
 #include "ubeconv.h"
 
 #include <array>
@@ -24,7 +25,7 @@ namespace {
     // Splices the UBE part into `nif`, cut to where the converted 3BA body was, and returns its morphs.
     TriShape SpliceBody(nifly::NifFile& nif, const SliderBody& part, std::vector<Vector3> cutCloud, float cutDistance) {
         nifly::NifFile src;
-        if (src.Load(part.nif) != 0) throw std::runtime_error("cannot load " + part.nif.string());
+        if (src.Load(part.nif) != 0) throw std::runtime_error("cannot load " + PathText(part.nif));
         auto* srcShape = FindShape(src, part.shape);
         if (!srcShape) throw std::runtime_error("UBE shape missing: " + part.shape);
         auto* shape = nif.CloneShape(srcShape, part.shape, &src);
@@ -84,7 +85,7 @@ TriShape MorphsFor(const std::string& shapeName, const std::vector<std::vector<P
 ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const std::filesystem::path& outNif,
                       const std::filesystem::path& outTri, const ConvertOptions& opt) {
     nifly::NifFile nif;
-    if (nif.Load(inNif) != 0) throw std::runtime_error("cannot load " + inNif.string());
+    if (nif.Load(inNif) != 0) throw std::runtime_error("cannot load " + PathText(inNif));
 
     ConvertReport report;
     report.refSign = a.refSign;
@@ -135,9 +136,14 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
     // Step 4: point RaceMenu/OBody at the morphs.
     SetBodyTri(nif, opt.bodyTriPath);
 
-    std::filesystem::create_directories(outNif.parent_path());
-    if (nif.Save(outNif) != 0) throw std::runtime_error("cannot save " + outNif.string());
+    for (const auto& p : {outTri, outNif}) {
+        if (!p.parent_path().empty()) std::filesystem::create_directories(p.parent_path());
+    }
     WriteTri(outTri, tri);
+    std::ofstream f(outNif, std::ios::binary);
+    if (!f || nif.Save(f) != 0) throw std::runtime_error("cannot save " + PathText(outNif));
+    f.close();
+    if (!f) throw std::runtime_error("write failed: " + PathText(outNif));
     return report;
 }
 
