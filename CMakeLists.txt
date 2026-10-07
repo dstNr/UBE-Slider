@@ -46,3 +46,30 @@ if (MSVC)
     # Privacy: keep the build path (which contains the user folder) out of every binary.
     target_link_options(ubeconv-tests PRIVATE /PDBALTPATH:%_PDB%)
 endif()
+
+# CommonLibSSE-NG from source (alandtse fork): the vcpkg port cannot run Skyrim 1.7.
+set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(SKSE_SUPPORT_XBYAK OFF CACHE BOOL "" FORCE)
+add_subdirectory(extern/CommonLibSSE-NG)
+get_target_property(COMMONLIB_SRC_DIR CommonLibSSE SOURCE_DIR)
+include(${COMMONLIB_SRC_DIR}/cmake/CommonLibSSE.cmake)
+find_path(SIMPLEINI_INCLUDE_DIRS "SimpleIni.h" REQUIRED)
+
+add_commonlibsse_plugin(
+    UBEComp
+    AUTHOR "dstNr"
+    SOURCES
+        plugin/main.cpp
+        plugin/PCH.h
+        plugin/State.cpp
+        plugin/State.h
+)
+target_compile_features(UBEComp PRIVATE cxx_std_23)
+target_link_libraries(UBEComp PRIVATE ubeconv)
+target_include_directories(UBEComp PRIVATE plugin ${SIMPLEINI_INCLUDE_DIRS})
+target_precompile_headers(UBEComp PRIVATE plugin/PCH.h)
+target_compile_definitions(UBEComp PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+if (MSVC)
+    target_compile_options(UBEComp PRIVATE /permissive- /Zc:preprocessor /utf-8)
+    target_link_options(UBEComp PRIVATE /PDBALTPATH:%_PDB%)
+endif()

@@ -15,4 +15,38 @@ cmake --build "%~dp0build"
 if errorlevel 1 exit /b 1
 ctest --test-dir "%~dp0build" --output-on-failure
 if errorlevel 1 exit /b 1
+REM Deploy target: a MO2 mod folder, set in the untracked build.local.bat, e.g.
+REM   set "UBECOMP_DEPLOY=<MO2 instance>\mods\UBEComp"
+REM Without it, build and test only (worktrees, CI).
+if exist "%~dp0build.local.bat" call "%~dp0build.local.bat"
+if not defined UBECOMP_DEPLOY (
+  echo deploy skipped: UBECOMP_DEPLOY not set
+  goto :done
+)
+
+REM A running Skyrim holds the DLL open; a silent copy failure would test stale code.
+tasklist /FI "IMAGENAME eq SkyrimSE.exe" 2>nul | find /I "SkyrimSE.exe" >nul
+if not errorlevel 1 goto :game_running
+
+set "PLUGINS=%UBECOMP_DEPLOY%\SKSE\Plugins"
+if not exist "%PLUGINS%" mkdir "%PLUGINS%"
+copy /Y "%~dp0build\UBEComp.dll" "%PLUGINS%\" >nul
+if errorlevel 1 goto :copy_failed
+REM The .pdb is deployed locally for crash logs, never packaged.
+copy /Y "%~dp0build\UBEComp.pdb" "%PLUGINS%\" >nul
+if errorlevel 1 goto :copy_failed
+REM Seed the ini once; the tester edits the deployed copy.
+if not exist "%PLUGINS%\UBEComp.ini" copy "%~dp0data\SKSE\Plugins\UBEComp.ini" "%PLUGINS%\" >nul
+echo Deployed UBEComp.dll -^> %UBECOMP_DEPLOY%
+
+:done
 echo BUILD_OK
+exit /b 0
+
+:game_running
+echo DEPLOY_FAILED: Skyrim is running and holding UBEComp.dll open. Close the game, then build again.
+exit /b 1
+
+:copy_failed
+echo DEPLOY_FAILED: could not copy into %UBECOMP_DEPLOY%
+exit /b 1

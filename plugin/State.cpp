@@ -1,0 +1,71 @@
+#include "State.h"
+
+#include <SimpleIni.h>
+
+#include <atomic>
+
+namespace UBEComp::State {
+
+    namespace {
+        constexpr std::uint32_t kUniqueId = 'UBEC';
+        constexpr std::uint32_t kRecord = 'STAT';
+        constexpr std::uint32_t kVersion = 1;
+
+        // Read on the main thread and by the loader thread that builds biped models.
+        std::atomic<bool> g_ube{false};
+
+        void OnSave(SKSE::SerializationInterface* a) {
+            if (!a->OpenRecord(kRecord, kVersion)) {
+                logger::error("State: cannot open co-save record");
+                return;
+            }
+            const std::uint8_t v = g_ube ? 1 : 0;
+            a->WriteRecordData(v);
+        }
+
+        void OnLoad(SKSE::SerializationInterface* a) {
+            g_ube = false;
+            std::uint32_t type = 0, version = 0, length = 0;
+            while (a->GetNextRecordInfo(type, version, length)) {
+                if (type != kRecord) continue;
+                if (version != kVersion) {
+                    logger::warn("State: unknown co-save version {}, defaulting to off", version);
+                    continue;
+                }
+                std::uint8_t v = 0;
+                if (a->ReadRecordData(v)) g_ube = v != 0;
+            }
+            logger::info("State: loaded, UBE {}", g_ube ? "on" : "off");
+        }
+
+        void OnRevert(SKSE::SerializationInterface*) { g_ube = false; }
+
+        Settings g_settings;
+    }  // namespace
+
+    bool IsUBE() { return g_ube; }
+    void SetUBE(bool on) { g_ube = on; }
+
+    const Settings& GetSettings() { return g_settings; }
+
+    void LoadSettings() {
+        CSimpleIniA ini;
+        // A missing file keeps the defaults; the shipped ini only documents them.
+        if (ini.LoadFile("Data/SKSE/Plugins/UBEComp.ini") < 0) {
+            logger::info("Settings: UBEComp.ini not found, using defaults");
+        }
+        g_settings.slot53Rule = ini.GetBoolValue("General", "bSlot53Rule", g_settings.slot53Rule);
+        g_settings.autoConvert = ini.GetBoolValue("AutoConvert", "bEnabled", g_settings.autoConvert);
+        g_settings.convertUnknown = ini.GetBoolValue("AutoConvert", "bConvertUnknown", g_settings.convertUnknown);
+        logger::info("Settings: slot53Rule {}, autoConvert {}, convertUnknown {}", g_settings.slot53Rule,
+                     g_settings.autoConvert, g_settings.convertUnknown);
+    }
+
+    void Install() {
+        auto* s = SKSE::GetSerializationInterface();
+        s->SetUniqueID(kUniqueId);
+        s->SetSaveCallback(OnSave);
+        s->SetLoadCallback(OnLoad);
+        s->SetRevertCallback(OnRevert);
+    }
+}

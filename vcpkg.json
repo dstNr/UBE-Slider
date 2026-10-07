@@ -1,6 +1,6 @@
 {
   "name": "ube-comp",
   "version-string": "0.1.0",
-  "dependencies": ["nanoflann", "tinyxml2"],
+  "dependencies": ["nanoflann", "tinyxml2", "spdlog", "fmt", "directxtk", "directxmath", "rapidcsv", "simpleini", "xbyak"],
   "builtin-baseline": "cf1c7380e710d5d2b483b0645eaf442704971bac"
 }
