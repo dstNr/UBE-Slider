@@ -25,8 +25,9 @@ Settings in `SKSE\Plugins\UBEComp.ini`:
 - `[AutoConvert] bEnabled` - 1: convert 3BA armor to UBE on first equip.
 - `[AutoConvert] bConvertUnknown` - 1: also convert parts without proof that they are 3BA (assumed 3BA, noted in the log).
 
-Logs: `UBEComp.log` and `UBEComp_Unconverted.txt` in the SKSE log folder (`Documents\My Games\Skyrim.INI\SKSE\`
-or `Documents\My Games\Skyrim Special Edition\SKSE\`).
+Logs: `UBEComp.log` and `UBEComp_Unconverted.txt` in the SKSE log folder,
+`Documents\My Games\Skyrim Special Edition\SKSE\`. Some MO2 lists use a custom profile folder name instead of
+`Skyrim Special Edition` (for example `Skyrim.INI`).
 
 ## Converted-mesh cache
 
@@ -43,7 +44,9 @@ Set the slider to 0 and save before removing the mod. Then remove `UBEComp` and,
 - CBBE family only.
 - Head parts follow the baseline measurement.
 - No CBBE skin textures.
-- RaceMenu sculpt data is kept when toggling.
+- RaceMenu sculpt data is kept when toggling. The toggle resets head parts, vanilla face morphs and warpaints;
+  race changes (vampire, cure, beast forms) keep them and swap only head parts the new race cannot use.
+- On SE 1.5.97 face tints and the RaceMenu head part and tint lists stay vanilla (the face data hook is AE only).
 - Source meshes must be loose files (not in BSAs).
 - Parts without 3BA evidence are assumed 3BA (`bConvertUnknown`).
 - Dynamic Armor Variants works on SE/AE 1.6.x/1.7.x only where its patch is recognised; with Devious Devices NG

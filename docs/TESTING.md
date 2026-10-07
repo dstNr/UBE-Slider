@@ -12,8 +12,9 @@ The open visual check of the offline converter (Outfit Studio) is separate: see 
 | Install the package as MO2 mod `UBEComp` and enable it. | Mod shows in the left pane. | |
 | Enable `UBEComp.esp` in the right pane (it is ESL-flagged, no regular slot used). | Plugin active. | |
 | Enable UBE 2.0 (`UBE_AllRace.esp`), RaceMenu, SKSE, Address Library. | All active. | |
-| Start the game once, quit. Open `UBEComp.log` in `Documents\My Games\Skyrim.INI\SKSE\` (or `Documents\My Games\Skyrim Special Edition\SKSE\`). | Lines: `UBEComp loaded, runtime 1.6.1170.0`, `Settings: ...`, `data loaded`, `State: loaded, UBE off`. | |
+| Start the game once, quit. Open `UBEComp.log` in `Documents\My Games\Skyrim Special Edition\SKSE\` (some MO2 lists use a custom folder name instead of `Skyrim Special Edition`, e.g. `Skyrim.INI`). | Lines: `UBEComp loaded, runtime 1.6.1170.0`, `Settings: ...`, `data loaded`, `State: loaded, UBE off`. | |
 | Check the log for hook lines. | `Hook InitWornArmor/AddArmor2/AddArmor3/Skin: installed`, `ArmorSelect: installed`, `Hook FaceData1: installed`, `Hook FaceData2: installed`. Any `unknown code` / `unknown patch` line: keep the hex dump. | |
+| SE 1.5.97 only: check the log. | `TintSwap: disabled, face data site 1 not installed` once; no `FaceData2` hook line; the UBE toggle still works, tints stay vanilla. | |
 | Check the log for `Records: 16 vanilla races mapped to UBE` and `... head part race entries added` with a number above 0. | Present. | |
 | Disable `UBE_AllRace.esp`, start the game. | Log: `UBE_AllRace.esp not loaded, UBEComp disabled`; no crash; no UBE slider. | |
 | Open `UBEComp.esp` in xEdit. | No errors; quest FormID shows as `xx000800` (own index); script `UBEComp_RaceMenu` attached; quest `UBEComp_RaceMenuQuest` has Start Game Enabled; ESL flag set. | |
@@ -24,6 +25,7 @@ The open visual check of the offline converter (Outfit Studio) is separate: see 
 |---|---|---|---|
 | New game or `showracemenu` with a Nord. Move "UBE Body" to 1. | UBE body and head visible; UBE face sliders present; log `BodySwap: UBE on`. | | |
 | Move the slider back to 0. | Vanilla body and head again. | | |
+| Turn UBE off in RaceMenu (slider to 0 with the menu still open). | The head is vanilla (head mesh, eyes, hair and brow lists); log `RaceMenu face data swap released`. | | P3 |
 | Toggle UBE with RaceMenu open and closed. | Hair, brow and tint lists show the target race's entries. If not: add a "reopen RaceMenu" notification in `UBEComp_RaceMenu.psc` after SetUBE. | | P3 |
 | Compare head mesh, neck seam, skin colour and 1st person after a switch (Update3DModel vs DoReset3D(true)). | Matches the new race everywhere; no seam. | | P-A6 |
 | Equip "Racial Skin Variance - SPID" test: once with and once without its option "Player Vanilla". | UBE skin stays on the player. Otherwise record as known incompatibility in the README. | | P7 |
@@ -49,6 +51,10 @@ The open visual check of the offline converter (Outfit Studio) is separate: see 
 | `player.setrace NordRaceVampire`, then back to `NordRace`. | UBE stays. | | |
 | Werewolf (or Vampire Lord) transformation and back. | Beast form without UBE body; afterwards UBE again. | | |
 | Become a vampire and get cured. | UBE stays through both. | | |
+| Become a vampire with UBE on. | Face (morphs), hair and warpaint stay; only parts the vampire race cannot use change (e.g. eyes). Log `BodySwap: UBE reapplied for ...`. | | |
+| Cure vampirism with UBE on. | Face, hair and warpaint stay. | | |
+| Return from werewolf form with UBE on. | Face, hair and warpaint stay. | | |
+| In one RaceMenu session with UBE on: pick Khajiit, then Nord. | Flag goes off at Khajiit; back on Nord the hair, brow and tint lists are vanilla. | | P3 |
 | Switch race inside RaceMenu with UBE on (Nord to Orc). | UBE stays on the new race; body and head consistent. | | |
 | Switch to an unsupported race in RaceMenu (Khajiit). | Flag goes off; vanilla body. | | |
 | Console `player.setrace KhajiitRace` outside RaceMenu with UBE on. | Known: treated like beast form (UBE paused, restored on return to a supported race). Note behaviour. | | |
@@ -61,6 +67,7 @@ The open visual check of the offline converter (Outfit Studio) is separate: see 
 | Equip armor with only a `!UBE` NIF. | `!UBE` mesh used. | | |
 | Equip armor without conversion (with AutoConvert off, `bEnabled=0`). | Original mesh; one line in `UBEComp_Unconverted.txt` (`Plugin<TAB>FormID<TAB>Name<TAB>Mesh`), no duplicates after re-equipping. | | |
 | NPC wearing the same armors. | Unchanged (vanilla AA). | | P-A1 |
+| UBE on: two armors whose ARMAs share a mesh but set different alternate textures (e.g. colour variants), both redirected. | Each shows its own textures. | | |
 | Toggle 1st/3rd person and reload the save with a redirected armor. | Redirected mesh shows in both views. | | P-A2 |
 | With DAV: equip an armor with a DAV variant; look at an NPC wearing a DAV variant. | Variant still applies for both. Log: hex-dump line, `engine call restored at site 1`, `Hook InitWornArmor (DAV): installed`. `site 1 holds an unknown patch`: send the hex dump. | | P-A1 |
 | Body armor (slot 32) with `bSlot53Rule=0`, then also a revealing outfit. Repeat with `bSlot53Rule=1` if the torso clips through. | No torso clipping, or rule 1 fixes it. | | P1 |
