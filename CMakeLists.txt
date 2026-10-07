@@ -16,8 +16,9 @@ add_library(ubeconv STATIC
     core/Mesh.cpp
     core/Convert.cpp
     core/Compare.cpp
+    plugin/Logic.cpp
 )
-target_include_directories(ubeconv PUBLIC core)
+target_include_directories(ubeconv PUBLIC core plugin)
 target_link_libraries(ubeconv PUBLIC nifly PRIVATE nanoflann::nanoflann tinyxml2::tinyxml2)
 
 enable_testing()
@@ -28,6 +29,7 @@ add_executable(ubeconv-tests
     tests/test_interp.cpp
     tests/test_mesh.cpp
     tests/test_convert.cpp
+    tests/test_logic.cpp
 )
 target_link_libraries(ubeconv-tests PRIVATE ubeconv)
 add_test(NAME ubeconv-tests COMMAND ubeconv-tests)

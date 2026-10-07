@@ -1,0 +1,125 @@
+#include "Logic.h"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <sstream>
+
+namespace UBEComp::Logic {
+
+    namespace {
+        constexpr std::array<std::string_view, 8> kSupported{"Breton", "DarkElf", "HighElf", "Imperial",
+                                                              "Nord",   "Orc",     "Redguard", "WoodElf"};
+        constexpr std::uint32_t kSlot32 = 1u << 2;
+        constexpr std::uint32_t kSlot53 = 1u << 23;
+
+        std::string Lower(std::string_view s) {
+            std::string r(s);
+            std::transform(r.begin(), r.end(), r.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            std::replace(r.begin(), r.end(), '/', '\\');
+            return r;
+        }
+        std::string StripMeshes(std::string s) {
+            if (s.starts_with("meshes\\")) s.erase(0, 7);
+            return s;
+        }
+    }  // namespace
+
+    std::optional<std::string> UbeRaceEditorId(std::string_view edid) {
+        for (auto name : kSupported) {
+            const std::string race = std::string(name) + "Race";
+            if (edid == race || edid == race + "Vampire") return "00UBE_" + std::string(edid);
+        }
+        return std::nullopt;
+    }
+
+    std::string NormalizeMeshPath(std::string_view path) { return StripMeshes(Lower(path)); }
+
+    Redirect PickRedirect(std::string_view normalized, const std::function<bool(const std::string&)>& exists) {
+        if (normalized.starts_with("!ube\\") || normalized.starts_with("!ubegen\\")) return Redirect::None;
+        if (exists("!ube\\" + std::string(normalized))) return Redirect::HandMade;
+        if (exists("!ubegen\\" + std::string(normalized))) return Redirect::Generated;
+        return Redirect::None;
+    }
+
+    std::uint32_t EffectiveSlots(std::uint32_t mask, bool slot53Rule) {
+        return slot53Rule && (mask & kSlot32) ? (mask | kSlot53) : mask;
+    }
+
+    // One entry per line, tab separated: output, source, size, mtime, converterVersion, ok|failed.
+    std::vector<ManifestEntry> ParseManifest(std::string_view text) {
+        std::vector<ManifestEntry> out;
+        std::istringstream in{std::string(text)};
+        std::string line;
+        while (std::getline(in, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            std::vector<std::string> f;
+            std::istringstream ls(line);
+            std::string field;
+            while (std::getline(ls, field, '\t')) f.push_back(field);
+            if (f.size() != 6) continue;
+            try {
+                out.push_back({f[0], f[1], std::stoull(f[2]), std::stoull(f[3]),
+                               static_cast<std::uint32_t>(std::stoul(f[4])), f[5] == "ok"});
+            } catch (const std::exception&) {
+                // malformed line: ignored, the file is rewritten on the next conversion
+            }
+        }
+        return out;
+    }
+
+    std::string FormatManifest(const std::vector<ManifestEntry>& entries) {
+        std::ostringstream out;
+        for (const auto& e : entries) {
+            out << e.output << '\t' << e.source << '\t' << e.size << '\t' << e.mtime << '\t' << e.converterVersion << '\t'
+                << (e.ok ? "ok" : "failed") << '\n';
+        }
+        return out.str();
+    }
+
+    bool NeedsConversion(const ManifestEntry* e, std::uint64_t size, std::uint64_t mtime, std::uint32_t version) {
+        if (!e) return true;
+        const bool sourceChanged = e->size != size || e->mtime != mtime;
+        if (!e->ok) return sourceChanged;
+        return sourceChanged || e->converterVersion != version;
+    }
+
+    std::string ProjectKey(std::string_view outputPath, std::string_view outputFile) {
+        return StripMeshes(Lower(std::string(outputPath) + "\\" + std::string(outputFile)));
+    }
+
+    std::string ProjectKeyForMesh(std::string_view normalizedMesh) {
+        std::string s(normalizedMesh);
+        if (s.ends_with(".nif")) s.resize(s.size() - 4);
+        if (s.ends_with("_0") || s.ends_with("_1")) s.resize(s.size() - 2);
+        return s;
+    }
+
+    bool IsZeroedBuild(const std::vector<ubeconv::Vector3>& built, const std::vector<ubeconv::Vector3>& base, float tol) {
+        if (built.size() != base.size()) return false;
+        for (std::size_t i = 0; i < built.size(); ++i) {
+            if (built[i].DistanceTo(base[i]) > tol) return false;
+        }
+        return true;
+    }
+
+    bool IsHeadItem(std::uint32_t mask) {
+        // slots 30, 31, 41, 42, 43 (bit = slot - 30)
+        constexpr std::uint32_t kHead = (1u << 0) | (1u << 1) | (1u << 11) | (1u << 12) | (1u << 13);
+        return (mask & kHead) && !(mask & kSlot32);
+    }
+
+    bool Has3BAEvidence(const std::vector<ShapeInfo>& shapes, const std::vector<std::string>& sliders) {
+        // 0 % false positives on the 7,073 NYA slider sets (engine notes §9)
+        constexpr std::array<std::string_view, 6> k3baSliders{"Labiaprotrude", "Labiaprotrudeback", "Clit",
+                                                               "ClitSwell_v2",  "AnalTexPos_v2",     "AnalTexPosRe_v2"};
+        constexpr std::size_t k3baBodyVerts = 18436;
+        for (const auto& s : shapes) {
+            if (Lower(s.name).starts_with("3ba") || s.vertexCount == k3baBodyVerts) return true;
+        }
+        for (const auto& name : sliders) {
+            if (std::find(k3baSliders.begin(), k3baSliders.end(), name) != k3baSliders.end()) return true;
+        }
+        return false;
+    }
+}
