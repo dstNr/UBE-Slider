@@ -19,6 +19,8 @@ namespace UBEComp::Logic {
             std::string r(s);
             std::transform(r.begin(), r.end(), r.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
             std::replace(r.begin(), r.end(), '/', '\\');
+            // "a\\b" names the same file as "a\b"; slider sets with a trailing '\' in OutputPath produce it.
+            r.erase(std::unique(r.begin(), r.end(), [](char a, char b) { return a == '\\' && b == '\\'; }), r.end());
             return r;
         }
         std::string StripMeshes(std::string s) {

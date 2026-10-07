@@ -57,6 +57,10 @@ TEST(ProjectKey_MatchesGameMeshPaths) {
     CHECK(ProjectKeyForMesh("armor\\sav'har life hunter\\shlh_cuirass_1.nif") == "armor\\sav'har life hunter\\shlh_cuirass");
     CHECK(ProjectKeyForMesh("armor\\x\\boots_0.nif") == "armor\\x\\boots");
     CHECK(ProjectKeyForMesh("armor\\x\\ring.nif") == "armor\\x\\ring");
+    // Slider sets with a trailing separator in OutputPath (seen in real lists) still match the game path.
+    CHECK(ProjectKey("meshes\\coco\\pandora\\", "necklace") == "coco\\pandora\\necklace");
+    CHECK(ProjectKey("meshes/coco//pandora/", "necklace") == "coco\\pandora\\necklace");
+    CHECK(NormalizeMeshPath("Meshes\\Coco\\\\Pandora\\necklace_1.nif") == "coco\\pandora\\necklace_1.nif");
 }
 
 TEST(IsZeroedBuild_Tolerance) {

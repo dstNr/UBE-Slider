@@ -10,6 +10,8 @@
 
 using namespace ubeconv;
 
+int DryRun(int argc, char** argv);  // dryrun.cpp
+
 namespace {
     const char* KindName(PartKind k) {
         switch (k) {
@@ -47,7 +49,9 @@ namespace {
                      "  ubeconv-cli refsign --root <BodySlide dir> [--root ...]\n"
                      "  ubeconv-cli convert --root <dir> [--root ...] <in.nif> <out.nif> <out.tri> <bodyTriPath> [--cut D]\n"
                      "  ubeconv-cli compare <a.nif> <b.nif>\n"
-                     "  ubeconv-cli clip --root <dir> [--root ...] <a.nif> [<b.nif>]\n");
+                     "  ubeconv-cli clip --root <dir> [--root ...] <a.nif> [<b.nif>]\n"
+                     "  ubeconv-cli dryrun --mo2 <instance> --profile <name> --data <game Data> --out <dir>"
+                     " [--extra <Data-like dir> ...] [--limit N] [--only <path part>]\n");
         return 2;
     }
 
@@ -163,6 +167,7 @@ int main(int argc, char** argv) {
         if (cmd == "convert") return ConvertCmd(args);
         if (cmd == "compare") return CompareCmd(args);
         if (cmd == "clip") return ClipCmd(args);
+        if (cmd == "dryrun") return DryRun(argc, argv);
         return Usage();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "error: %s\n", e.what());
