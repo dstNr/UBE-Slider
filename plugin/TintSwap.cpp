@@ -424,4 +424,6 @@ namespace UBEComp::TintSwap {
             logger::error("TintSwap: unknown exception in ReleaseMenuHold");
         }
     }
+
+    FaceData* RealFaceData(RE::TESRace* race, RE::SEX sex) { return RealFace(race, sex); }
 }

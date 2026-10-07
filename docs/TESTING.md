@@ -5,6 +5,26 @@ Fill the Result column with OK / FAIL plus a short note. Ids (P1, B6, ...) refer
 
 The open visual check of the offline converter (Outfit Studio) is separate: see `docs/TESTING-pending.md`.
 
+## Offline dry run (no game needed)
+
+`ubeconv-cli dryrun` runs the AutoConvert pipeline against an MO2 profile and writes only below `--out`:
+
+```
+build\ubeconv-cli.exe dryrun --mo2 <MO2 instance> --profile "<profile>" --data "<game root>\Data" --out <dir> [--extra <UBE mod folder>] [--limit N]
+```
+
+`--extra` adds a mod folder above all others, e.g. UBE 2.0 before it is installed in the list. Results go to
+`<dir>\dryrun.csv`; `insideBefore`/`insideAfter` count armor vertices inside the 3BA reference and the UBE body.
+
+Result on 2026-10-07, NYA list with UBE 2.0 added via `--extra`, 800 projects spread over all 4876:
+
+- 789 converted, 6 already UBE, 1 hand-made UBE present, 4 without a loose source. No crash, no failure.
+- Armor vertices inside the body: 3BA group 2.87 % before, 2.63 % after; group without 3BA evidence 3.33 % / 3.06 %.
+  Worst single item +1.2 points.
+- 1.1 s per 3BA item on average, 13.6 s at most.
+- UBE 2.0 itself is not yet installed in the NYA list: install it (and build the UBE body with Zeroed Sliders +
+  Build Morphs) before the in-game test.
+
 ## 0. Installation
 
 | Do | Expected | Result |
@@ -12,7 +32,7 @@ The open visual check of the offline converter (Outfit Studio) is separate: see 
 | Install the package as MO2 mod `UBEComp` and enable it. | Mod shows in the left pane. | |
 | Enable `UBEComp.esp` in the right pane (it is ESL-flagged, no regular slot used). | Plugin active. | |
 | Enable UBE 2.0 (`UBE_AllRace.esp`), RaceMenu, SKSE, Address Library. | All active. | |
-| Start the game once, quit. Open `UBEComp.log` in `Documents\My Games\Skyrim Special Edition\SKSE\` (some MO2 lists use a custom folder name instead of `Skyrim Special Edition`, e.g. `Skyrim.INI`). | Lines: `UBEComp loaded, runtime 1.6.1170.0`, `Settings: ...`, `data loaded`, `State: loaded, UBE off`. | |
+| Start the game once, quit. Open `UBEComp.log` in `Documents\My Games\Skyrim Special Edition\SKSE\` (GOG: `Skyrim Special Edition GOG`; not the list's own folder such as `Skyrim.INI`, which other plugins may use). | Lines: `UBEComp loaded, runtime 1.6.1170.0`, `Settings: ...`, `data loaded`, `State: loaded, UBE off`. | |
 | Check the log for hook lines. | `Hook InitWornArmor/AddArmor2/AddArmor3/Skin: installed`, `ArmorSelect: installed`, `Hook FaceData1: installed`, `Hook FaceData2: installed`. Any `unknown code` / `unknown patch` line: keep the hex dump. | |
 | SE 1.5.97 only: check the log. | `TintSwap: disabled, face data site 1 not installed` once; no `FaceData2` hook line; the UBE toggle still works, tints stay vanilla. | |
 | Check the log for `Records: 16 vanilla races mapped to UBE` and `... head part race entries added` with a number above 0. | Present. | |

@@ -61,7 +61,11 @@ namespace UBEComp::Logic {
             std::istringstream ls(line);
             std::string field;
             while (std::getline(ls, field, '\t')) f.push_back(field);
-            if (f.size() != 6) continue;
+            if (f.size() != 6 || std::ranges::any_of(f.begin() + 2, f.begin() + 5, [](const std::string& n) {
+                    return n.empty() || n.find_first_not_of("0123456789") != std::string::npos;
+                })) {
+                continue;  // stoull would wrap "-5" instead of rejecting it
+            }
             try {
                 out.push_back({f[0], f[1], std::stoull(f[2]), std::stoull(f[3]),
                                static_cast<std::uint32_t>(std::stoul(f[4])), f[5] == "ok"});
@@ -83,9 +87,8 @@ namespace UBEComp::Logic {
 
     bool NeedsConversion(const ManifestEntry* e, std::uint64_t size, std::uint64_t mtime, std::uint32_t version) {
         if (!e) return true;
-        const bool sourceChanged = e->size != size || e->mtime != mtime;
-        if (!e->ok) return sourceChanged;
-        return sourceChanged || e->converterVersion != version;
+        // A failed entry is retried only on a change, so a broken source does not loop every session.
+        return e->size != size || e->mtime != mtime || e->converterVersion != version;
     }
 
     std::string ProjectKey(std::string_view outputPath, std::string_view outputFile) {

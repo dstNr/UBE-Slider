@@ -19,4 +19,7 @@ namespace UBEComp::TintSwap {
     // Drops the open menu's hold on the swap, whatever the player's race now is; the menu stays marked open
     // so a later switch to UBE swaps again.
     void ReleaseMenuHold();
+    // The race's own face data, also while it is swapped (a running site-2 call can keep the swap alive
+    // briefly after ReleaseMenuHold).
+    RE::TESRace::FaceRelatedData* RealFaceData(RE::TESRace* race, RE::SEX sex);
 }

@@ -49,7 +49,9 @@ TEST(Manifest_RoundTripAndStaleness) {
     CHECK(NeedsConversion(&back[0], 100, 200, 2));   // converter upgraded
     CHECK(!NeedsConversion(&back[1], 5, 6, 1));      // failed, source unchanged: no retry loop
     CHECK(NeedsConversion(&back[1], 5, 7, 1));       // failed, source changed: retry
+    CHECK(NeedsConversion(&back[1], 5, 6, 2));       // failed, converter upgraded: the new one may succeed
     CHECK(NeedsConversion(nullptr, 1, 1, 1));
+    CHECK(ParseManifest("a\tb\t-5\t6\t1\tok\n").empty());  // negative numbers are malformed, not wrapped
 }
 
 TEST(ProjectKey_MatchesGameMeshPaths) {

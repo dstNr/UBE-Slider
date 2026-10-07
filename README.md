@@ -26,8 +26,8 @@ Settings in `SKSE\Plugins\UBEComp.ini`:
 - `[AutoConvert] bConvertUnknown` - 1: also convert parts without proof that they are 3BA (assumed 3BA, noted in the log).
 
 Logs: `UBEComp.log` and `UBEComp_Unconverted.txt` in the SKSE log folder,
-`Documents\My Games\Skyrim Special Edition\SKSE\`. Some MO2 lists use a custom profile folder name instead of
-`Skyrim Special Edition` (for example `Skyrim.INI`).
+`Documents\My Games\Skyrim Special Edition\SKSE\` (GOG: `Skyrim Special Edition GOG`). This holds under MO2 too,
+even where other plugins log to a list-specific folder such as `Skyrim.INI`.
 
 ## Converted-mesh cache
 

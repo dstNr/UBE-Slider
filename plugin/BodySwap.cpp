@@ -30,7 +30,7 @@ namespace UBEComp::BodySwap {
 
     void SwapHeadParts(RE::TESNPC* npc, RE::TESRace* race) {
         const auto sex = npc->GetSex();
-        auto* face = race ? race->faceRelatedData[sex] : nullptr;
+        auto* face = race && sex < RE::SEX::kTotal ? TintSwap::RealFaceData(race, sex) : nullptr;
         if (!face || !face->headParts) {
             logger::warn("BodySwap: race {} has no default head parts", race ? race->GetFormEditorID() : "?");
             return;

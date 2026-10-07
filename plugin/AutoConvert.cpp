@@ -255,7 +255,9 @@ namespace UBEComp::AutoConvert {
                 logger::info("AutoConvert: source not loose: {} ({})", meshText, PathText(source));
                 return;
             }
-            Logic::ManifestEntry entry{outs->meshes.front(), PathText(source), fs::file_size(source),
+            // Relative to Data: the manifest travels with a shared !UBEGen and must not carry the install path.
+            const auto relSource = source.lexically_relative(g_data);
+            Logic::ManifestEntry entry{outs->meshes.front(), PathText(relSource.empty() ? source : relSource), fs::file_size(source),
                                        static_cast<std::uint64_t>(fs::last_write_time(source).time_since_epoch().count()),
                                        kConverterVersion, false};
             const auto it = std::ranges::find(g_manifest, entry.output, &Logic::ManifestEntry::output);
