@@ -16,6 +16,7 @@ add_library(ubeconv STATIC
     core/Mesh.cpp
     core/Convert.cpp
     core/Compare.cpp
+    core/UVMatch.cpp
     core/Figure.cpp
     plugin/Logic.cpp
 )
@@ -31,6 +32,7 @@ add_executable(ubeconv-tests
     tests/test_mesh.cpp
     tests/test_convert.cpp
     tests/test_logic.cpp
+    tests/test_uvmatch.cpp
     tests/test_figure.cpp
 )
 target_link_libraries(ubeconv-tests PRIVATE ubeconv)

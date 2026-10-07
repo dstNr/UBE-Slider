@@ -238,4 +238,15 @@ struct FigureErrorStat {
 FigureErrorStat FigureError(const FigureTable& table, const SliderBody& ube, const std::map<std::string, float>& input,
                             const std::map<std::string, float>& output);
 
+// ---- UV layout comparison (Spec C, foreign eyes) ----
+// UVs of every shape, concatenated.
+std::vector<nifly::Vector2> ShapeUVs(nifly::NifFile& nif);
+struct UVMatch {
+    float aInB = 0.0f;  // share of a's UVs with a UV of b within the distance
+    float bInA = 0.0f;
+};
+UVMatch MatchUVs(const std::vector<nifly::Vector2>& a, const std::vector<nifly::Vector2>& b, float distance);
+// Both directions: a partial layout (b only half covered) is not compatible. An empty side never is.
+inline bool UVCompatible(const UVMatch& m, float share) { return m.aInB > 0.0f && m.bInA > 0.0f && m.aInB >= share && m.bInA >= share; }
+
 }  // namespace ubeconv
