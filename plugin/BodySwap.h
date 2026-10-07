@@ -4,6 +4,10 @@ namespace UBEComp::BodySwap {
     // Switches the player; false if unsupported race or plugin disabled. Called from the Papyrus VM
     // (like SKSE's own ActorBase natives) or the main thread; the 3D rebuild is queued to the main thread.
     bool Apply(bool on);
+    // Race switch in UBE mode to a supported race (vampire, cure, back from a beast form, RaceMenu race
+    // change): UBE skin, only head parts invalid for the new race, tint pointers remapped. Keeps morphs,
+    // the other head parts and tint alpha; the full reset of Apply stays with the RaceMenu toggle.
+    void ReapplyForRace();
     // After loading a save: put the UBE skin back if the flag is set (idempotent).
     void ReapplySkin();
     void RegisterPapyrus();

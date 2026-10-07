@@ -92,4 +92,18 @@ namespace UBEComp::Logic {
     // valid slot stay untouched.
     std::vector<TintMove> PlanTintMoves(std::span<const TintMaskRef> masks, std::span<const std::uint16_t> fromIndices,
                                         std::span<const std::uint16_t> toIndices, bool clearNonSkin);
+
+    // A player head part: its BGSHeadPart type and whether the new race may use it.
+    struct HeadPartRef {
+        std::uint32_t type = 0;
+        bool valid = true;
+    };
+    // Race switch in UBE mode (vampire, cure, back from a beast form): only parts the new race cannot use
+    // change. Returns the positions in `defaultTypes` (the new race's default parts) to apply: per invalid
+    // part the first default of its type. An invalid part without a default of its type stays.
+    std::vector<std::size_t> HeadPartsToReplace(std::span<const HeadPartRef> current, std::span<const std::uint32_t> defaultTypes);
+
+    // ArmorSelect's model-copy cache: ARMAs sharing a mesh can have different alternate textures, so the
+    // copy belongs to the source model and the new path together.
+    std::string ModelCacheKey(std::uintptr_t sourceModel, std::string_view path);
 }

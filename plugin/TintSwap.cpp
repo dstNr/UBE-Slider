@@ -31,6 +31,10 @@ namespace UBEComp::TintSwap {
         std::mutex g_lock;
         Swap g_swap;
         bool g_menuOpen = false;
+        // Face data site 1 installed (AE only). Without it the engine builds the face from the vanilla data,
+        // so moving masks to UBE assets would leave the player half switched: TintSwap stays off entirely.
+        // Written once at kDataLoaded before any reader runs.
+        bool g_active = false;
 
         // g_lock held. False if another race or sex is swapped.
         bool HoldLocked(RE::TESRace* race, RE::SEX sex, FaceData* ube) {
@@ -316,12 +320,13 @@ namespace UBEComp::TintSwap {
     }  // namespace
 
     void Install() {
-        const bool site1 = InstallSite1();
-        const bool site2 = InstallSite2();
-        if (!site1 || !site2) {
-            logger::error("TintSwap: face data hooks not installed (site 1 {}, site 2 {})", site1 ? "ok" : "missing",
-                          site2 ? "ok" : "missing");
+        if (!InstallSite1()) {
+            logger::error("TintSwap: disabled, face data site 1 not installed (tints, face data and RaceMenu lists "
+                          "stay vanilla)");
+            return;
         }
+        g_active = true;
+        if (!InstallSite2()) logger::error("TintSwap: face data hook site 2 not installed");
         if (auto* ui = RE::UI::GetSingleton()) {
             static MenuSink sink;
             ui->AddEventSink<RE::MenuOpenCloseEvent>(&sink);
@@ -331,6 +336,7 @@ namespace UBEComp::TintSwap {
     }
 
     void RebuildPlayerLayers(RE::TESRace* target) {
+        if (!g_active) return;
         try {
             auto* npc = PlayerBase();
             auto* vanilla = npc ? npc->race : nullptr;
@@ -356,6 +362,7 @@ namespace UBEComp::TintSwap {
     }
 
     void RemapAfterLoad() {
+        if (!g_active) return;
         try {
             auto* npc = PlayerBase();
             auto* vanilla = npc ? npc->race : nullptr;
@@ -365,6 +372,8 @@ namespace UBEComp::TintSwap {
                 return;
             }
             MoveMasks(vanilla, ube, npc->GetSex(), false);
+            // A race switch inside RaceMenu: the swap follows the new race. No-op while the menu is closed.
+            SwapForMenu();
         } catch (const std::exception& e) {
             logger::error("TintSwap: exception in RemapAfterLoad: {}", e.what());
         } catch (...) {
@@ -373,6 +382,7 @@ namespace UBEComp::TintSwap {
     }
 
     void RegenerateFace() {
+        if (!g_active) return;
         try {
             auto* vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
             if (!vm) {
@@ -402,6 +412,16 @@ namespace UBEComp::TintSwap {
             logger::error("TintSwap: exception in RestoreMenuSwap: {}", e.what());
         } catch (...) {
             logger::error("TintSwap: unknown exception in RestoreMenuSwap");
+        }
+    }
+
+    void ReleaseMenuHold() {
+        try {
+            if (ReleaseMenu()) logger::info("TintSwap: RaceMenu face data swap released");
+        } catch (const std::exception& e) {
+            logger::error("TintSwap: exception in ReleaseMenuHold: {}", e.what());
+        } catch (...) {
+            logger::error("TintSwap: unknown exception in ReleaseMenuHold");
         }
     }
 }

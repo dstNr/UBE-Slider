@@ -1,11 +1,13 @@
 #include "BodySwap.h"
 
 #include "ArmorSelect.h"
+#include "Logic.h"
 #include "Records.h"
 #include "State.h"
 #include "TintSwap.h"
 
 #include <algorithm>
+#include <vector>
 
 namespace UBEComp::BodySwap {
 
@@ -17,7 +19,8 @@ namespace UBEComp::BodySwap {
             std::ranges::fill(npc->faceData->parts, 0);
         }
 
-        bool SetUBE(RE::StaticFunctionTag*, bool on) { return Apply(on); }
+        // The RaceMenu slider callback: the full reset only on a real toggle (RaceMenu re-sends the value).
+        bool SetUBE(RE::StaticFunctionTag*, bool on) { return on == State::IsUBE() || Apply(on); }
         bool IsUBE(RE::StaticFunctionTag*) { return State::IsUBE(); }
         bool IsSupported(RE::StaticFunctionTag*) {
             auto* player = RE::PlayerCharacter::GetSingleton();
@@ -65,6 +68,9 @@ namespace UBEComp::BodySwap {
                 return false;
             }
             State::SetUBE(on);
+            // Off: the open menu's swap points the vanilla slot at the UBE face data; drop it before the
+            // vanilla defaults are read, also when the race is unsupported (RebuildPlayerLayers returns early).
+            if (!on) TintSwap::ReleaseMenuHold();
             npc->skin = on ? Records::UbeSkin() : nullptr;  // nullptr: race default skin
             // Off: the NPC's own race, so a save made in beast form gets the vanilla race defaults back.
             SwapHeadParts(npc, on ? ube : npc->race);
@@ -81,6 +87,49 @@ namespace UBEComp::BodySwap {
             logger::error("BodySwap: unknown exception in Apply");
         }
         return false;
+    }
+
+    void ReapplyForRace() {
+        try {
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            auto* npc = player ? player->GetActorBase() : nullptr;
+            auto* race = player ? player->GetRace() : nullptr;
+            auto* ube = Records::UbeFor(race);
+            if (!Records::Enabled() || !npc || !ube) return;
+            npc->skin = Records::UbeSkin();
+
+            // Only parts the new race cannot use (e.g. eyes on becoming a vampire) take the UBE race's
+            // default; a part is usable if it lists the vanilla race or its UBE race. UBE races are never
+            // swapped by TintSwap, so their face data is read directly.
+            auto* face = ube->faceRelatedData[npc->GetSex()];
+            std::vector<RE::BGSHeadPart*> defaults;
+            if (face && face->headParts) {
+                for (auto* part : *face->headParts)
+                    if (part) defaults.push_back(part);
+            }
+            std::vector<Logic::HeadPartRef> current;
+            for (std::int8_t i = 0; npc->headParts && i < npc->numHeadParts; ++i) {
+                auto* part = npc->headParts[i];
+                if (!part) continue;
+                const auto* valid = part->validRaces;
+                current.push_back({part->type.underlying(), !valid || valid->HasForm(race) || valid->HasForm(ube)});
+            }
+            std::vector<std::uint32_t> defaultTypes;
+            for (auto* part : defaults) defaultTypes.push_back(part->type.underlying());
+            const auto replace = Logic::HeadPartsToReplace(current, defaultTypes);
+            for (const auto pos : replace) npc->ChangeHeadPart(defaults[pos]);  // replaces the part of its type
+            if (!replace.empty()) npc->AddChange(RE::TESNPC::ChangeFlags::kFace);
+
+            // Tints keep their alpha; masks the engine put on vanilla assets move to the UBE race.
+            TintSwap::RemapAfterLoad();
+            TintSwap::RegenerateFace();
+            Rebuild3D();
+            logger::info("BodySwap: UBE reapplied for {}, {} head parts replaced", race->GetFormEditorID(), replace.size());
+        } catch (const std::exception& e) {
+            logger::error("BodySwap: exception in ReapplyForRace: {}", e.what());
+        } catch (...) {
+            logger::error("BodySwap: unknown exception in ReapplyForRace");
+        }
     }
 
     void ReapplySkin() {

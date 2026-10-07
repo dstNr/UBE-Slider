@@ -31,7 +31,7 @@ namespace UBEComp::ArmorSelect {
         std::unordered_map<std::string, bool> g_exists;  // normalized path -> found
 
         std::mutex g_modelLock;
-        std::unordered_map<std::string, RE::TESModelTextureSwap*> g_models;  // new path -> own model, never freed
+        std::unordered_map<std::string, RE::TESModelTextureSwap*> g_models;  // Logic::ModelCacheKey -> own model, never freed
 
         std::mutex g_logLock;
         std::unordered_set<std::string> g_logged;
@@ -49,11 +49,12 @@ namespace UBEComp::ArmorSelect {
         }
 
         // Own copy of an ARMA model with another path (engine notes §2, variant b). Byte copy keeps the
-        // engine vtable and the alternate-texture pointers; only the path string is new.
-        // ponytail: never freed, one per redirected path (a few hundred at most per session).
+        // engine vtable and the alternate-texture pointers; only the path string is new. One copy per source
+        // model and path: ARMAs sharing a mesh keep their own alternate textures.
+        // ponytail: never freed, one per redirected ARMA model (a few hundred at most per session).
         RE::TESModel* ModelFor(const RE::TESModelTextureSwap* source, const std::string& path) {
             std::lock_guard lock(g_modelLock);
-            auto& slot = g_models[path];
+            auto& slot = g_models[Logic::ModelCacheKey(reinterpret_cast<std::uintptr_t>(source), path)];
             if (!slot) {
                 slot = static_cast<RE::TESModelTextureSwap*>(RE::malloc(sizeof(RE::TESModelTextureSwap)));
                 std::memcpy(static_cast<void*>(slot), source, sizeof(RE::TESModelTextureSwap));

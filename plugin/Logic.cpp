@@ -4,6 +4,7 @@
 #include <array>
 #include <cctype>
 #include <cstring>
+#include <format>
 #include <sstream>
 
 namespace UBEComp::Logic {
@@ -194,5 +195,22 @@ namespace UBEComp::Logic {
             plan[i].clear = clearNonSkin && !mask.skinTone;
         }
         return plan;
+    }
+
+    std::vector<std::size_t> HeadPartsToReplace(std::span<const HeadPartRef> current, std::span<const std::uint32_t> defaultTypes) {
+        std::vector<std::size_t> out;
+        for (const auto& part : current) {
+            if (part.valid) continue;
+            const auto it = std::ranges::find(defaultTypes, part.type);
+            if (it == defaultTypes.end()) continue;
+            const auto pos = static_cast<std::size_t>(it - defaultTypes.begin());
+            if (std::ranges::find(out, pos) == out.end()) out.push_back(pos);
+        }
+        return out;
+    }
+
+    std::string ModelCacheKey(std::uintptr_t sourceModel, std::string_view path) {
+        // Hex has no '|', so the key is unambiguous.
+        return std::format("{:X}|{}", sourceModel, path);
     }
 }

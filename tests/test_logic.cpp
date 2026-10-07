@@ -163,3 +163,21 @@ TEST(GeneratedOutputs_VariantsAndBodyTri) {
     CHECK(!GeneratedOutputs("armor\\x.dds"));
     CHECK(!GeneratedOutputs(""));
 }
+
+TEST(HeadPartsToReplace_OnlyPartsInvalidForTheNewRace) {
+    // Types as BGSHeadPart::HeadPartType: 1 face, 2 eyes, 3 hair, 4 facial hair, 6 brows.
+    const std::array<HeadPartRef, 4> vampire{{{1, true}, {2, false}, {3, true}, {6, true}}};
+    const std::array<std::uint32_t, 5> defaults{1, 2, 3, 6, 2};
+    CHECK(HeadPartsToReplace(vampire, defaults) == std::vector<std::size_t>{1});  // eyes only, first of the type
+    const std::array<HeadPartRef, 3> allValid{{{1, true}, {2, true}, {3, true}}};
+    CHECK(HeadPartsToReplace(allValid, defaults).empty());
+    const std::array<HeadPartRef, 2> noDefault{{{4, false}, {3, false}}};  // invalid beard, no default beard: kept
+    CHECK(HeadPartsToReplace(noDefault, defaults) == std::vector<std::size_t>{2});
+    CHECK(HeadPartsToReplace(vampire, std::span<const std::uint32_t>{}).empty());
+}
+
+TEST(ModelCacheKey_SourceAndPath) {
+    CHECK(ModelCacheKey(0x10, "!ube\\a.nif") == ModelCacheKey(0x10, "!ube\\a.nif"));
+    CHECK(ModelCacheKey(0x10, "!ube\\a.nif") != ModelCacheKey(0x20, "!ube\\a.nif"));  // shared mesh, own textures
+    CHECK(ModelCacheKey(0x10, "!ube\\a.nif") != ModelCacheKey(0x10, "!ubegen\\a.nif"));
+}

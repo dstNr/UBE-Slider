@@ -20,8 +20,8 @@ namespace UBEComp::RaceEvents {
                     auto* ui = RE::UI::GetSingleton();
                     const bool menuOpen = ui && ui->IsMenuOpen(RE::RaceSexMenu::MENU_NAME);
                     if (npc && Records::UbeFor(race)) {
-                        // e.g. Nord -> Nord vampire: UBE again, with the UBE parts of the new race
-                        BodySwap::Apply(true);
+                        // e.g. Nord -> Nord vampire: UBE again; the face stays (user decision, final review F1)
+                        BodySwap::ReapplyForRace();
                     } else if (menuOpen) {
                         // chose an unsupported race in RaceMenu: switch off for good
                         BodySwap::Apply(false);
