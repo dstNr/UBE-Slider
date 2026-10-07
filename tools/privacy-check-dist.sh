@@ -9,12 +9,15 @@ pat="$(printf '%s' "$name" | tr -s ' ' '|')"
 grep -r -a -i -l -E "$pat" "$dir"; rc=$?
 [ "$rc" -eq 1 ] || { echo "REFUSED: name found in package (rc=$rc)"; exit 1; }
 # UTF-16 strings in the DLL (resources, wide literals): dropping the NUL bytes turns them into plain ASCII
-for f in $(find "$dir" -name '*.dll'); do
+list="$(find "$dir" -name '*.dll' -print)" || { echo "REFUSED: find failed"; exit 1; }
+[ -n "$list" ] || { echo "REFUSED: no DLL in package"; exit 1; }
+printf '%s\n' "$list" | while IFS= read -r f; do
+  [ -r "$f" ] || { echo "REFUSED: unreadable $f"; exit 1; }
   for w in $(printf '%s' "$name"); do
     # lowercase by hand: grep -i -F aborts on long binary lines in this grep build
     lw="$(printf '%s' "$w" | tr 'A-Z' 'a-z')"
     tr -d '\000' < "$f" | tr 'A-Z' 'a-z' | grep -a -q -F "$lw"; rc=$?
     [ "$rc" -eq 1 ] || { echo "REFUSED: wide string in $f (rc=$rc)"; exit 1; }
   done
-done
+done || exit 1
 echo CLEAN

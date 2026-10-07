@@ -6,11 +6,11 @@ picked automatically, and unconverted 3BA armor is converted in the background o
 
 ## Requirements
 
-- Skyrim SE/AE (tested target: 1.6.1170; 1.7.104 through Address Library)
+- Skyrim SE/AE (target: 1.6.1170, also 1.7.104 through Address Library; not yet tested in game)
 - SKSE, Address Library for SKSE Plugins
 - UBE 2.0 (`UBE_AllRace.esp`) and the UBE conversion references (BodySlide)
 - RaceMenu, with UBE's own `skee64.dll`. UBE ships a `skee64.dll` that differs from RaceMenu's; load order decides
-  which one wins. UBEComp is tested with the UBE variant (to be confirmed after the first in-game test).
+  which one wins. UBEComp is intended to work with the UBE variant (untested; to be filled in after the first in-game test).
 
 Build the UBE body in BodySlide with **Zeroed Sliders** and **Build Morphs**. UBEComp warns if the body was built
 from a preset.
@@ -49,7 +49,7 @@ Set the slider to 0 and save before removing the mod. Then remove `UBEComp` and,
 - Dynamic Armor Variants works on SE/AE 1.6.x/1.7.x only where its patch is recognised; with Devious Devices NG
   the toggle is disabled and UBE is switched off on load.
 - "Racial Skin Variance - SPID" may conflict (not yet tested).
-- Compatible with Race Compatibility SKSE and RaceMenu.
+- Expected to work with Race Compatibility SKSE and RaceMenu (untested; to be confirmed after the first in-game test).
 
 ## Building
 
