@@ -76,6 +76,8 @@ add_commonlibsse_plugin(
         plugin/RaceEvents.h
         plugin/Records.cpp
         plugin/Records.h
+        plugin/Skee.cpp
+        plugin/Skee.h
         plugin/State.cpp
         plugin/State.h
         plugin/TintSwap.cpp

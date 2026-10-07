@@ -3,6 +3,7 @@
 #include "BodySwap.h"
 #include "RaceEvents.h"
 #include "Records.h"
+#include "Skee.h"
 #include "State.h"
 #include "TintSwap.h"
 
@@ -40,6 +41,10 @@ namespace {
     }
 
     void OnMessage(SKSE::MessagingInterface::Message* m) {
+        if (m->type == SKSE::MessagingInterface::kPostPostLoad) {
+            UBEComp::Skee::Exchange();
+            return;
+        }
         if (m->type == SKSE::MessagingInterface::kDataLoaded) {
             logger::info("data loaded");
             bool enabled = false;
