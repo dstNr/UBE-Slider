@@ -17,7 +17,8 @@ namespace UBEComp::TintSwap {
         // The swap of a vanilla race's faceRelatedData[sex] to the UBE race's pointer. Two holders: the open
         // RaceSexMenu (rule 2) and face-data site 2 while its callee runs (rule 1). The menu sink runs on the
         // UI thread, BodySwap on the Papyrus VM, the listener on the main thread and site 2 possibly on loader
-        // threads, so one record under one lock, never held across an engine call. The slot gets its
+        // threads, so one record under one lock. The lock guards only reads and writes of the record and the
+        // slot; lookups, engine calls and logging happen outside it. The slot gets its
         // original pointer back when no holder is left; the original is recorded once, never re-read from
         // a swapped slot.
         struct Swap {
@@ -69,15 +70,18 @@ namespace UBEComp::TintSwap {
 
         const char* Name(RE::TESRace* race) { return race ? race->GetFormEditorID() : "?"; }
 
-        // PlayerCharacter::GetTintList without VR (CommonLib compiles it out when VR is enabled, as here):
-        // the overlay list if present, else the tint masks (engine notes §4).
-        RE::BSTArray<RE::TintMask*>* TintList(RE::PlayerCharacter* player) {
-            if (REL::Module::IsVR()) return nullptr;
+        // The player's tint lists: the base `tintMasks` and, if present, the overlay that
+        // PlayerCharacter::GetTintList prefers (engine notes §4). Read directly: CommonLib compiles
+        // GetTintList out when VR is enabled, as here. Both are remapped so a toggle survives the engine
+        // dropping the overlay; pointer matching makes the second pass a no-op for shared masks.
+        std::vector<RE::BSTArray<RE::TintMask*>*> TintLists(RE::PlayerCharacter* player) {
+            if (REL::Module::IsVR()) return {};
+            std::vector<RE::BSTArray<RE::TintMask*>*> lists{
+                &REL::RelocateMemberIfNewer<RE::BSTArray<RE::TintMask*>>(SKSE::RUNTIME_SSE_1_6_629, player, 0xB10, 0xB18)};
             auto* overlay = REL::RelocateMemberIfNewer<RE::BSTArray<RE::TintMask*>*>(SKSE::RUNTIME_SSE_1_6_629, player,
                                                                                       0xB28, 0xB30);
-            return overlay ? overlay
-                           : &REL::RelocateMemberIfNewer<RE::BSTArray<RE::TintMask*>>(SKSE::RUNTIME_SSE_1_6_629, player,
-                                                                                    0xB10, 0xB18);
+            if (overlay && overlay != lists.front()) lists.push_back(overlay);
+            return lists;
         }
 
         // Site 1 (RaceSwapper's GetFaceRelatedDataHook): the engine computes
@@ -87,8 +91,13 @@ namespace UBEComp::TintSwap {
             static FaceData* thunk(RE::TESNPC* npc) {
                 const auto sex = getSex(npc);  // the engine's own call: 0, 1, or -1 for a non-NPC form
                 try {
-                    if ((sex == 0 || sex == 1) && npc == PlayerBase()) {
-                        if (auto* ube = UbeFace(npc, static_cast<RE::SEX>(sex))) return ube;
+                    if (sex == 0 || sex == 1) {
+                        if (npc == PlayerBase()) {
+                            if (auto* ube = UbeFace(npc, static_cast<RE::SEX>(sex))) return ube;
+                        } else {
+                            // Other NPCs never see a swapped slot (menu or site 2): the recorded original.
+                            return RealFace(npc->race, static_cast<RE::SEX>(sex));
+                        }
                     }
                 } catch (...) {
                 }
@@ -172,25 +181,47 @@ namespace UBEComp::TintSwap {
             return Hook::WriteCallChecked(site, reinterpret_cast<std::uintptr_t>(&FaceSite2::thunk), "FaceData2") != 0;
         }
 
-        // Rule 2: RaceMenu's lists (tints, hair, brows) read the vanilla race's face data.
-        void SwapForMenu() {
+        // Drops the menu's hold; true if it had one. Does not touch g_menuOpen.
+        bool ReleaseMenu() {
             std::scoped_lock lock(g_lock);
-            g_swap.menu = false;  // restore before every new swap
+            if (!g_swap.menu) return false;
+            g_swap.menu = false;
             ReleaseLocked();
+            return true;
+        }
+
+        // Rule 2: RaceMenu's lists (tints, hair, brows) read the vanilla race's face data. Only while the
+        // menu is open: checked under the lock, so a close in between cannot leave the swap active.
+        void SwapForMenu() {
             auto* npc = PlayerBase();
             if (!npc || !npc->race) return;
             const auto sex = npc->GetSex();
             auto* ube = UbeFace(npc, sex);
-            if (!ube) {
+            enum class Result { Closed, NoUbe, Busy, Swapped } result;
+            RE::TESRace* busy = nullptr;
+            {
+                std::scoped_lock lock(g_lock);
+                g_swap.menu = false;  // restore before every new swap
+                ReleaseLocked();
+                if (!g_menuOpen) {
+                    result = Result::Closed;
+                } else if (!ube) {
+                    result = Result::NoUbe;
+                } else if (!HoldLocked(npc->race, sex, ube)) {
+                    result = Result::Busy;
+                    busy = g_swap.race;
+                } else {
+                    g_swap.menu = true;
+                    result = Result::Swapped;
+                }
+            }
+            if (result == Result::NoUbe) {
                 logger::warn("TintSwap: no UBE face data for {}, RaceMenu lists unchanged", Name(npc->race));
-                return;
+            } else if (result == Result::Busy) {
+                logger::warn("TintSwap: face data of {} still swapped, RaceMenu lists unchanged", Name(busy));
+            } else if (result == Result::Swapped) {
+                logger::info("TintSwap: RaceMenu shows the UBE face data for {}", Name(npc->race));
             }
-            if (!HoldLocked(npc->race, sex, ube)) {
-                logger::warn("TintSwap: face data of {} still swapped, RaceMenu lists unchanged", Name(g_swap.race));
-                return;
-            }
-            g_swap.menu = true;
-            logger::info("TintSwap: RaceMenu shows the UBE face data for {}", Name(npc->race));
         }
 
         struct MenuSink final : RE::BSTEventSink<RE::MenuOpenCloseEvent> {
@@ -198,14 +229,14 @@ namespace UBEComp::TintSwap {
                                                   RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override {
                 try {
                     if (e && e->menuName == RE::RaceSexMenu::MENU_NAME) {
-                        {
-                            std::scoped_lock lock(g_lock);
-                            g_menuOpen = e->opening;
-                        }
                         if (!e->opening) {
-                            RestoreMenuSwap();
-                        } else if (State::IsUBE()) {
-                            SwapForMenu();
+                            RestoreMenuSwap();  // also clears g_menuOpen
+                        } else {
+                            {
+                                std::scoped_lock lock(g_lock);
+                                g_menuOpen = true;
+                            }
+                            if (State::IsUBE()) SwapForMenu();
                         }
                     }
                 } catch (const std::exception& ex) {
@@ -221,10 +252,10 @@ namespace UBEComp::TintSwap {
         // TintLayer index. Unexpected data leaves every mask untouched.
         void MoveMasks(RE::TESRace* from, RE::TESRace* to, RE::SEX sex, bool clearNonSkin) {
             auto* player = RE::PlayerCharacter::GetSingleton();
-            auto* list = player ? TintList(player) : nullptr;
+            const auto lists = player ? TintLists(player) : std::vector<RE::BSTArray<RE::TintMask*>*>{};
             auto* fromFace = RealFace(from, sex);
             auto* toFace = RealFace(to, sex);
-            if (!list || !fromFace || !toFace || !fromFace->tintMasks || !toFace->tintMasks) {
+            if (lists.empty() || !fromFace || !toFace || !fromFace->tintMasks || !toFace->tintMasks) {
                 logger::warn("TintSwap: tint lists missing ({} -> {}), tints untouched", Name(from), Name(to));
                 return;
             }
@@ -246,38 +277,41 @@ namespace UBEComp::TintSwap {
                 toIndices.push_back(asset->texture.index);
             }
 
-            std::vector<Logic::TintMaskRef> refs(list->size());
-            for (std::uint32_t i = 0; i < list->size(); ++i) {
-                auto* mask = (*list)[i];
-                if (!mask) continue;
-                refs[i].skinTone = mask->type == RE::TintMask::Type::kSkinTone;
-                for (std::uint32_t k = 0; k < fromAssets.size(); ++k) {
-                    if (mask->texture == &fromAssets[k]->texture.file) {
-                        refs[i].slot = k;
-                        break;
+            int moved = 0, kept = 0, foreign = 0;
+            for (auto* list : lists) {
+                std::vector<Logic::TintMaskRef> refs(list->size());
+                for (std::uint32_t i = 0; i < list->size(); ++i) {
+                    auto* mask = (*list)[i];
+                    if (!mask) continue;
+                    refs[i].skinTone = mask->type == RE::TintMask::Type::kSkinTone;
+                    for (std::uint32_t k = 0; k < fromAssets.size(); ++k) {
+                        if (mask->texture == &fromAssets[k]->texture.file) {
+                            refs[i].slot = k;
+                            break;
+                        }
                     }
                 }
-            }
 
-            const auto plan = Logic::PlanTintMoves(refs, fromIndices, toIndices, clearNonSkin);
-            int moved = 0, kept = 0, foreign = 0;
-            for (std::uint32_t i = 0; i < list->size(); ++i) {
-                auto* mask = (*list)[i];
-                if (!refs[i].slot) {
-                    ++foreign;
-                    continue;
+                const auto plan = Logic::PlanTintMoves(refs, fromIndices, toIndices, clearNonSkin);
+                for (std::uint32_t i = 0; i < list->size(); ++i) {
+                    auto* mask = (*list)[i];
+                    if (!refs[i].slot) {
+                        ++foreign;
+                        continue;
+                    }
+                    if (plan[i].to) {
+                        mask->texture = &toAssets[static_cast<std::uint32_t>(*plan[i].to)]->texture.file;
+                        ++moved;
+                    } else {
+                        ++kept;
+                        logger::debug("TintSwap: tint index {} has no counterpart in {}", fromIndices[*refs[i].slot],
+                                      Name(to));
+                    }
+                    if (plan[i].clear) mask->alpha = 0.0f;
                 }
-                if (plan[i].to) {
-                    mask->texture = &toAssets[static_cast<std::uint32_t>(*plan[i].to)]->texture.file;
-                    ++moved;
-                } else {
-                    ++kept;
-                    logger::info("TintSwap: tint index {} has no counterpart in {}", fromIndices[*refs[i].slot], Name(to));
-                }
-                if (plan[i].clear) mask->alpha = 0.0f;
             }
-            logger::info("TintSwap: {} -> {}: {} masks moved, {} without counterpart, {} not from {}", Name(from),
-                         Name(to), moved, kept, foreign, Name(from));
+            logger::info("TintSwap: {} -> {} ({} lists): {} masks moved, {} without counterpart, {} not from {}",
+                         Name(from), Name(to), lists.size(), moved, kept, foreign, Name(from));
         }
     }  // namespace
 
@@ -308,17 +342,11 @@ namespace UBEComp::TintSwap {
             }
             const bool on = target == ube;
             MoveMasks(on ? vanilla : ube, target, npc->GetSex(), true);
-            bool menuOpen = false;
-            {
-                std::scoped_lock lock(g_lock);
-                menuOpen = g_menuOpen;
-            }
-            if (menuOpen) {
-                if (on) {
-                    SwapForMenu();
-                } else {
-                    RestoreMenuSwap();
-                }
+            // Match the menu swap to the new state; SwapForMenu does nothing while the menu is closed.
+            if (on) {
+                SwapForMenu();
+            } else if (ReleaseMenu()) {
+                logger::info("TintSwap: RaceMenu face data swap restored");
             }
         } catch (const std::exception& e) {
             logger::error("TintSwap: exception in RebuildPlayerLayers: {}", e.what());
@@ -364,11 +392,12 @@ namespace UBEComp::TintSwap {
 
     void RestoreMenuSwap() {
         try {
-            std::scoped_lock lock(g_lock);
-            if (!g_swap.menu) return;
-            g_swap.menu = false;
-            ReleaseLocked();
-            logger::info("TintSwap: RaceMenu face data swap restored");
+            {
+                // Menu closed, game loading or new game: no later SwapForMenu may swap again.
+                std::scoped_lock lock(g_lock);
+                g_menuOpen = false;
+            }
+            if (ReleaseMenu()) logger::info("TintSwap: RaceMenu face data swap restored");
         } catch (const std::exception& e) {
             logger::error("TintSwap: exception in RestoreMenuSwap: {}", e.what());
         } catch (...) {

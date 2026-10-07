@@ -10,6 +10,7 @@ namespace UBEComp::TintSwap {
     void RemapAfterLoad();
     // Game.UpdateTintMaskColors() through the VM: rebuilds face tint texture and skin colour.
     void RegenerateFace();
-    // Gives the vanilla race its own face data back if the RaceMenu swap is active.
+    // Marks the RaceMenu closed and gives the vanilla race its own face data back if the menu swap is
+    // active (menu close, kPreLoadGame, kNewGame).
     void RestoreMenuSwap();
 }
