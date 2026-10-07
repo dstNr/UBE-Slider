@@ -2,6 +2,10 @@
 
 #include "ubeconv.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+
 using namespace ubeconv;
 
 TEST(MorphsFor_BlendsAndDropsNegligible) {
@@ -84,4 +88,39 @@ TEST(DistanceOf_ByIndexAndNearest) {
     const auto n = DistanceOf("S", a, other);
     CHECK(!n.byIndex);
     CHECK_NEAR(n.max, 1.118034f, 1e-4f);  // (1,0,0) -> (0,0,0.5)
+}
+
+// Runs only where the (non-redistributable) test data is unpacked; see docs/measurements/baseline.md.
+TEST(Integration_CuirassKeepsClearance) {
+    const char* root = std::getenv("UBECOMP_TESTDATA");
+    if (!root) {
+        std::printf("  skipped: UBECOMP_TESTDATA not set\n");
+        return;
+    }
+    const std::filesystem::path d(root);
+    const std::vector<std::filesystem::path> roots{d / "ube/0base/CalienteTools/Bodyslide", d / "refs/CalienteTools/Bodyslide"};
+    const auto src = d / "shlh3ba/Sav'Har Life Hunter 2K/CalienteTools/BodySlide/ShapeData/[Zen] - SHLH Cuirass v2/[Zen] - SHLH Cuirass v2.nif";
+    const auto out = std::filesystem::temp_directory_path() / "ubeconv_it_cuirass.nif";
+    const auto assets = LoadAssets(roots);
+    Convert(*assets, src, out, std::filesystem::path(out).replace_extension(".tri"), ConvertOptions{});
+    const auto before = Clearance(src, assets->ref);
+    const auto after = Clearance(out, assets->ube);
+    const auto find = [](const std::vector<ShapeClearance>& v) -> const ShapeClearance* {
+        for (const auto& c : v) if (c.shape == "Cuirass") return &c;
+        return nullptr;
+    };
+    const auto* a = find(before);
+    const auto* b = find(after);
+    CHECK(a && b && a->distances.size() == b->distances.size() && !a->distances.empty());
+    if (!a || !b || a->distances.size() != b->distances.size()) return;
+    std::size_t insideA = 0, insideB = 0;
+    double change = 0.0;
+    for (std::size_t i = 0; i < a->distances.size(); ++i) {
+        insideA += a->distances[i] < -kInsideTolerance;
+        insideB += b->distances[i] < -kInsideTolerance;
+        change += std::abs(a->distances[i] - b->distances[i]);
+    }
+    const std::size_t slack = std::max<std::size_t>(5, a->distances.size() / 100);
+    CHECK(insideB <= insideA + slack);
+    CHECK(change / static_cast<double>(a->distances.size()) < 0.1);
 }
