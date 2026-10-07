@@ -4,6 +4,8 @@
 #include "Logic.h"
 
 #include <algorithm>
+#include <array>
+#include <cstring>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -148,6 +150,12 @@ namespace UBEComp::Records {
         std::vector<RE::BGSHeadPart*> out;
         for (const auto& [part, ubeMade] : g_menuParts) {
             if (ubeMade || part->type.get() != RE::BGSHeadPart::HeadPartType::kEyes || !part->validRaces) continue;
+            // Base-game eye parts are excluded: UBE has its own versions, and they would hit every NPC without FaceGen.
+            const auto* file = part->GetFile(0);
+            if (file) {
+                static constexpr std::array baseGame{"Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm"};
+                if (std::ranges::any_of(baseGame, [&](const char* f) { return _stricmp(file->fileName, f) == 0; })) continue;
+            }
             const bool vanilla = std::ranges::any_of(g_map, [&](const auto& m) { return part->validRaces->HasForm(m.first); });
             if (vanilla) out.push_back(part);
         }

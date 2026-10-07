@@ -32,6 +32,7 @@ namespace {
             if (!std::isfinite(a.u + a.v + b.u + b.v + c.u + c.v)) continue;
             const float area = (b.u - a.u) * (c.v - a.v) - (b.v - a.v) * (c.u - a.u);
             if (area == 0.0f) continue;
+            // ponytail: float->int of huge finite UVs is UB in theory (MSVC yields INT_MIN, so the loop is empty); clamp if it ever matters.
             const int x0 = std::max(0, static_cast<int>(std::floor(std::min({a.u, b.u, c.u}))));
             const int x1 = std::min(res - 1, static_cast<int>(std::ceil(std::max({a.u, b.u, c.u}))));
             const int y0 = std::max(0, static_cast<int>(std::floor(std::min({a.v, b.v, c.v}))));

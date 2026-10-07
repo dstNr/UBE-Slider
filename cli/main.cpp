@@ -50,7 +50,7 @@ namespace {
                      "  ubeconv-cli refsign --root <BodySlide dir> [--root ...]\n"
                      "  ubeconv-cli convert --root <dir> [--root ...] <in.nif> <out.nif> <out.tri> <bodyTriPath> [--cut D]\n"
                      "  ubeconv-cli compare <a.nif> <b.nif>\n"
-                     "  ubeconv-cli eyes <target.nif> <nif> [<nif> ...]\n"
+                     "  ubeconv-cli eyes <reference.nif> <nif> [<nif> ...]\n"
                      "  ubeconv-cli clip --root <dir> [--root ...] <a.nif> [<b.nif>]\n"
                      "  ubeconv-cli dryrun --mo2 <instance> --profile <name> --data <game Data> --out <dir>"
                      " [--extra <Data-like dir> ...] [--limit N] [--only <path part>]\n"
@@ -110,7 +110,7 @@ namespace {
         return 0;
     }
 
-    // Calibration for Spec C: UV layout overlap (IoU) of each mesh with the reference eye mesh.
+    // Calibration for Spec C: UV layout overlap (IoU) of each mesh with the reference eye mesh (first positional).
     int EyesCmd(const Args& a) {
         if (a.positional.size() < 2) return Usage();
         nifly::NifFile target;
@@ -121,7 +121,7 @@ namespace {
             const auto& path = a.positional[i];
             nifly::NifFile nif;
             if (nif.Load(path) != 0) {
-                std::printf("%s,error,cannot load\n", path.c_str());
+                std::printf("%s,-,-,cannot load\n", path.c_str());
                 continue;
             }
             const auto layout = ShapeLayout(nif);

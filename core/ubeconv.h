@@ -247,7 +247,8 @@ struct UVLayout {
 };
 UVLayout ShapeLayout(nifly::NifFile& nif);
 // Intersection over union of the rasterised UV coverage on [-0.25, 1.25]^2 (res x res cells). Blind to
-// tessellation: a finer mesh of the same layout scores ~1. 0 if either side has no triangles.
+// tessellation: a finer mesh of the same layout scores ~1. Triangles thinner than a cell may vanish
+// (fine for eye meshes). 0 if either side has no triangles.
 float UVLayoutIoU(const UVLayout& a, const UVLayout& b, int res = 128);
 
 }  // namespace ubeconv

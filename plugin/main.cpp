@@ -81,6 +81,12 @@ namespace {
             }
         } else if (m->type == SKSE::MessagingInterface::kPreLoadGame) {
             UBEComp::TintSwap::RestoreMenuSwap();
+            // The load builds with the original eye paths; ReapplySkin swaps them again after the load.
+            try {
+                UBEComp::Eyes::Reset();
+            } catch (...) {
+                logger::error("Eyes: exception in Reset");
+            }
         }
     }
 }

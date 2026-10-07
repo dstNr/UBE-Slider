@@ -36,6 +36,12 @@ TEST(UVLayoutIoU_IdenticalIsOne) {
     CHECK_NEAR(UVLayoutIoU(Square(), Square()), 1.0f, 1e-6f);
 }
 
+TEST(UVLayoutIoU_ReversedWindingCounts) {
+    auto rev = Square();
+    for (auto& t : rev.tris) std::swap(t[1], t[2]);
+    CHECK_NEAR(UVLayoutIoU(rev, Square()), 1.0f, 1e-6f);
+}
+
 TEST(UVLayoutIoU_TessellationDoesNotMatter) {
     CHECK(UVLayoutIoU(Subdivided(Subdivided(Square())), Square()) > 0.98f);
 }

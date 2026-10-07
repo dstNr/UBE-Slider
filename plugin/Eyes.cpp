@@ -8,16 +8,16 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <mutex>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <unordered_map>
-#include <unordered_set>
 
 namespace UBEComp::Eyes {
 
     namespace {
-        std::unordered_set<RE::BGSHeadPart*> g_compatible;
+        std::mutex g_mutex;
 
         // Model plus the three TRI paths: they must change together (foreign eye TRIs have 176/186 vertices,
         // UBE eye TRIs 1892; engine notes §10.2). BSFixedString keeps every string alive while a loader
@@ -34,12 +34,14 @@ namespace UBEComp::Eyes {
         }
 
         // Field writes, not SetModel: the virtual setter of TESModelTextureSwap may touch the alternate textures.
+        // The model and TRI fields are written one after another: a loader thread building a from-parts NPC head in
+        // that microsecond window could pair the new mesh with an old TRI (engine notes §10.2/§10.3); accepted risk of the record swap.
         void Write(RE::BGSHeadPart* part, const Paths& paths) {
             part->model = paths.model;
             for (std::size_t i = 0; i < paths.tris.size(); ++i) part->morphs[i].model = paths.tris[i];
         }
 
-        std::unordered_map<RE::BGSHeadPart*, Paths> g_originals;  // every compatible part, filled by Install
+        std::unordered_map<RE::BGSHeadPart*, Paths> g_originals;  // every compatible part, filled by Classify
         const RE::BGSHeadPart* g_target = nullptr;               // the part whose paths are written now
 
         // The default eyes of the player's UBE race and sex; nullptr outside UBE mode or in beast form.
@@ -68,8 +70,9 @@ namespace UBEComp::Eyes {
 
         // A mesh through the game's file system (loose or BSA); engine notes §10.4. nullopt if missing or unreadable.
         // `binary_read` is protected in CommonLib: `read` reports only success, so the byte count comes from tell().
-        std::optional<ubeconv::UVLayout> ReadLayout(const std::string& model) {
-            RE::BSResourceNiBinaryStream stream("meshes\\" + model);
+        // `key` is the normalized mesh path (Logic::NormalizeMeshPath).
+        std::optional<ubeconv::UVLayout> ReadLayout(const std::string& key) {
+            RE::BSResourceNiBinaryStream stream("meshes\\" + key);
             if (!stream.good()) return std::nullopt;
             std::string bytes;
             std::vector<char> buffer(64 * 1024);
@@ -77,7 +80,11 @@ namespace UBEComp::Eyes {
                 const auto before = stream.tell();
                 stream.read(buffer.data(), static_cast<std::uint32_t>(buffer.size()));
                 const auto n = stream.tell() - before;
-                if (n == 0) break;
+                if (n == 0) break;  // engine notes §10.4 marks "0 at EOF" as inferred
+                if (n > buffer.size() || bytes.size() + n > (16u << 20)) {
+                    logger::warn("Eyes: {}: read size implausible, treated as unreadable", key);
+                    return std::nullopt;
+                }
                 bytes.append(buffer.data(), n);
             }
             ubeconv::UVLayout layout;
@@ -91,7 +98,7 @@ namespace UBEComp::Eyes {
                 },
                 error);
             if (!ok) {
-                logger::warn("Eyes: {}: {}", model, error);
+                logger::warn("Eyes: {}: {}", key, error);
                 return std::nullopt;
             }
             return layout;
@@ -102,7 +109,7 @@ namespace UBEComp::Eyes {
             const auto& s = State::GetSettings();
             std::vector<ubeconv::UVLayout> refs;
             for (const auto& model : Records::VanillaDefaultEyeMeshes()) {
-                auto layout = ReadLayout(model);
+                auto layout = ReadLayout(Logic::NormalizeMeshPath(model));
                 if (!layout || layout->tris.empty()) {
                     logger::warn("Eyes: vanilla eye mesh {} unreadable, skipped as reference", model);
                     continue;
@@ -123,16 +130,17 @@ namespace UBEComp::Eyes {
                 auto it = byMesh.find(key);
                 if (it == byMesh.end()) {
                     bool ok = false;
-                    if (const auto layout = ReadLayout(model)) {
+                    if (const auto layout = ReadLayout(key)) {
                         ok = std::ranges::any_of(refs, [&](const auto& r) {
                             return ubeconv::UVLayoutIoU(*layout, r) >= s.eyesUVIoU;
-                        });                    } else {
+                        });
+                    } else {
                         logger::warn("Eyes: {} unreadable, treated as not compatible", model);
                     }
                     it = byMesh.emplace(key, ok).first;
                 }
                 if (it->second) {
-                    g_compatible.insert(part);
+                    g_originals.emplace(part, PathsOf(part));
                     ++usable;
                 }
             }
@@ -149,16 +157,16 @@ namespace UBEComp::Eyes {
             return;
         }
         Classify();
-        for (auto* part : g_compatible) g_originals.emplace(part, PathsOf(part));
     }
 
     bool UbeCompatible(const RE::BGSHeadPart* part) {
-        return g_compatible.contains(const_cast<RE::BGSHeadPart*>(part));
+        return g_originals.contains(const_cast<RE::BGSHeadPart*>(part));
     }
 
     // ponytail: the target follows the player's sex at the last Sync; a sex change in RaceMenu without a race or UBE switch keeps the other sex's eye mesh until the next load.
     bool Sync() {
         try {
+            const std::lock_guard lock(g_mutex);
             const auto* target = PlayerTarget();
             if (target == g_target || g_originals.empty()) return false;
             if (target) {
@@ -175,5 +183,11 @@ namespace UBEComp::Eyes {
             logger::error("Eyes: exception in Sync");
         }
         return false;
+    }
+
+    void Reset() {
+        const std::lock_guard lock(g_mutex);
+        for (auto& [part, original] : g_originals) Write(part, original);
+        g_target = nullptr;
     }
 }

@@ -11,4 +11,7 @@ namespace UBEComp::Eyes {
     // UBE race and sex while UBE mode is on, else back at its own paths. Call before a 3D rebuild of the player.
     // True if the paths changed and the player wears such a part (the head needs a rebuild).
     bool Sync();
+
+    // Before a save loads: writes every original path back, so the load builds with the originals.
+    void Reset();
 }
