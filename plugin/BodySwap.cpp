@@ -1,0 +1,96 @@
+#include "BodySwap.h"
+
+#include "Records.h"
+#include "State.h"
+
+#include <algorithm>
+
+namespace UBEComp::BodySwap {
+
+    namespace {
+        // Vanilla chargen morphs and presets; RaceMenu's sculpt data has no API and stays (README).
+        void ResetFaceMorphs(RE::TESNPC* npc) {
+            if (!npc->faceData) return;
+            std::ranges::fill(npc->faceData->morphs, 0.0f);
+            std::ranges::fill(npc->faceData->parts, 0);
+        }
+
+        bool SetUBE(RE::StaticFunctionTag*, bool on) { return Apply(on); }
+        bool IsUBE(RE::StaticFunctionTag*) { return State::IsUBE(); }
+        bool IsSupported(RE::StaticFunctionTag*) {
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            return Records::Enabled() && player && Records::UbeFor(player->GetRace());
+        }
+    }  // namespace
+
+    void SwapHeadParts(RE::TESNPC* npc, RE::TESRace* race) {
+        const auto sex = npc->GetSex();
+        auto* face = race ? race->faceRelatedData[sex] : nullptr;
+        if (!face || !face->headParts) {
+            logger::warn("BodySwap: race {} has no default head parts", race ? race->GetFormEditorID() : "?");
+            return;
+        }
+        // ChangeHeadPart replaces the part of the same type. Extra parts (scars, beards) stay;
+        // Records::PatchHeadParts made the UBE parts valid for the vanilla race.
+        for (auto* part : *face->headParts) {
+            if (part) npc->ChangeHeadPart(part);
+        }
+    }
+
+    void Rebuild3D() {
+        SKSE::GetTaskInterface()->AddTask([] {
+            try {
+                if (auto* player = RE::PlayerCharacter::GetSingleton()) player->DoReset3D(true);
+            } catch (...) {
+                logger::error("BodySwap: exception in 3D rebuild");
+            }
+        });
+    }
+
+    bool Apply(bool on) {
+        try {
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            auto* npc = player ? player->GetActorBase() : nullptr;
+            if (!Records::Enabled() || !npc) return false;
+            auto* race = player->GetRace();
+            auto* ube = Records::UbeFor(race);
+            if (on && !ube) {
+                logger::info("BodySwap: race {} has no UBE counterpart", race ? race->GetFormEditorID() : "?");
+                return false;
+            }
+            State::SetUBE(on);
+            npc->skin = on ? Records::UbeSkin() : nullptr;  // nullptr: race default skin
+            SwapHeadParts(npc, on ? ube : race);
+            ResetFaceMorphs(npc);
+            npc->AddChange(RE::TESNPC::ChangeFlags::kFace);  // RaceMenu: MarkChanged(0x800), saves head parts
+            Rebuild3D();
+            logger::info("BodySwap: UBE {}", on ? "on" : "off");
+            return true;
+        } catch (const std::exception& e) {
+            logger::error("BodySwap: exception in Apply: {}", e.what());
+        } catch (...) {
+            logger::error("BodySwap: unknown exception in Apply");
+        }
+        return false;
+    }
+
+    void ReapplySkin() {
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        auto* npc = player ? player->GetActorBase() : nullptr;
+        if (!npc || !State::IsUBE() || !Records::Enabled()) return;
+        if (!Records::UbeFor(player->GetRace())) return;  // beast form: RaceEvents handles it
+        if (npc->skin != Records::UbeSkin()) {
+            npc->skin = Records::UbeSkin();
+            Rebuild3D();
+        }
+    }
+
+    void RegisterPapyrus() {
+        SKSE::GetPapyrusInterface()->Register([](RE::BSScript::IVirtualMachine* vm) {
+            vm->RegisterFunction("SetUBE"sv, "UBEComp"sv, SetUBE);
+            vm->RegisterFunction("IsUBE"sv, "UBEComp"sv, IsUBE);
+            vm->RegisterFunction("IsSupported"sv, "UBEComp"sv, IsSupported);
+            return true;
+        });
+    }
+}

@@ -1,3 +1,4 @@
+#include "BodySwap.h"
 #include "Records.h"
 #include "State.h"
 
@@ -24,6 +25,14 @@ namespace {
             } catch (...) {
                 logger::error("Records: unknown exception during init");
             }
+        } else if (m->type == SKSE::MessagingInterface::kPostLoadGame) {
+            try {
+                UBEComp::BodySwap::ReapplySkin();
+            } catch (const std::exception& e) {
+                logger::error("BodySwap: exception in ReapplySkin: {}", e.what());
+            } catch (...) {
+                logger::error("BodySwap: unknown exception in ReapplySkin");
+            }
         }
     }
 }
@@ -34,6 +43,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse) {
     logger::info("UBEComp loaded, runtime {}", a_skse->RuntimeVersion().string());
     UBEComp::State::LoadSettings();
     UBEComp::State::Install();
+    UBEComp::BodySwap::RegisterPapyrus();
     SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
     return true;
 }

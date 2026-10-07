@@ -61,6 +61,8 @@ add_commonlibsse_plugin(
     UBEComp
     AUTHOR "dstNr"
     SOURCES
+        plugin/BodySwap.cpp
+        plugin/BodySwap.h
         plugin/main.cpp
         plugin/PCH.h
         plugin/Records.cpp
