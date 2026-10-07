@@ -419,6 +419,83 @@ Other counts were rare. CBBE body shapes for comparison: 13,554, 1,760, and a La
 
 ---
 
+## §11 Figure conversion: morph values and the SKEE body morph interface (plan 4)
+
+Extra sources for this section:
+
+| Short | Repo / location | Revision |
+|---|---|---|
+| SKEE-1170 | github.com/expired6978/SKSE64Plugins, `skee64/` at the commit "Update to 1.6.1170" | 348607e9 (2025-04-14). Installed RaceMenu is 0.4.19.16 (file version of `skee64.dll`); that this commit is the source of that exact build is [I], see check F1 at the end |
+| OB | github.com/Aietos/OBody-NG | a7340edfda6ee4337fb31ddf42dfd272f279f98a |
+
+Paths below are relative to the repo root. `SKEE` without a suffix means revision 9ebcb733 from the table at the top (RM 1.7.99, the newest public one). Where the two differ, the text says so.
+
+### §11.1 BodySlide slider to RaceMenu morph [V]
+
+- **What a TRI morph holds.** `OutfitProject::WriteMorphTRI` (BS `src/program/OutfitProject.cpp:1550-1629`) writes one morph per slider (`morph->name = activeSet[s].name`, line 1567) and per shape. Sliders with `bClamp` or `bZap` are skipped (line 1565). Hidden sliders are NOT skipped. Offsets are `baseDiffData.ApplyDiff(dn, target, 1.0f, &verts)` (line 1606): the slider's OSD record applied at scale **1.0**, stored sparse (zero offsets dropped, lines 1611-1616). `uv="true"` sliders get `MORPHTYPE_UV` and the same record is read as (u, v) in x, y (`ApplyUVDiff`, `src/components/DiffData.cpp:458-487`; the position version is at `:489-520`).
+- **Morph value 1.0 = exactly the OSD record of that slider.** Confirmed. SKEE applies `vertex += delta * factor`, `factor` being the sum over all keys of that morph name (SKEE-1170 `skee64/BodyMorphInterface.cpp:359-376` for the vertex loop, `:212-244` for `GetBodyMorphs`). Nothing is clamped in `SetMorph` (`:150-154`), so any float works and negative values extrapolate linearly. Summing is the default mode; `iBodyMorphMode` in `skee64.ini` can switch to average (1) or max (2) (`:224-237`; the installed ini has 0).
+- **Small/big are not two data sets.** A slider has one `<Data>` per target shape in the .osp, i.e. one OSD record. `small` and `big` are only the slider's default percentages for the `_0` and `_1` mesh (`src/components/SliderData.cpp:39-47`; `SliderData.h:39-40`). At build time the `_1` mesh gets `ApplyDiff(dn, target, vbig)` and the `_0` mesh `ApplyDiff(dn, target, vsmall)` (BS `src/program/BodySlideApp.cpp:5186-5236`, `vbig`/`vsmall` = percent / 100). The game blends `_0` and `_1` by weight; the TRI morph is added on top. So per slider there is one offset set, and the morph value is a plain factor.
+- **Invert.** `invert="true"` flips the build value to `1 - v` (`BodySlideApp.cpp:5204-5208`, also `:1373`). The TRI stores the unflipped record (`WriteMorphTRI` ignores `bInvert`). So for an inverted slider RaceMenu's factor is NOT the BodySlide percentage. Neither 3BA (0 of 159 sliders in the Body set) nor the UBE body has any, so this does not affect plan 4; `OspSlider::invert` just must not be applied to morph values.
+- **`LoadSliderBody` (`core/Mesh.cpp:68-109`) check.**
+  - It reads the raw OSD record per `<Data>` whose `target` equals the shape and ignores the slider's small/big. That is right: it yields the offsets of one morph unit.
+  - BodySlide picks only the FIRST `<Data>` per target (`SliderData.h:52-58`, `TargetDataName`); `LoadSliderBody` merges all matching entries into one map (later entries overwrite earlier indices). The two differ only if a slider had two `<Data>` for the same target. Checked: none in the 3BA Body set. Multiple `<Data>` per slider normally are different targets (3BA, 3BA_Vagina, 3BA_Anus) and the `target` filter separates them. No change needed; a first-wins guard would match BodySlide exactly and is cheap.
+  - **Gap found:** `uv="true"` sliders are read as position offsets. The 3BA Body set has 3 (`AreolaSize`, `AnalTexPos_v2`, `AnalTexPosRe_v2`), the UBE Body set 6 (names ending `_UV_fix`). Their records hold (u, v, 0), so they become bogus vertex offsets. The conversion must skip `uv="true"` sliders on both sides, or `OspSlider` gets a `uv` flag first. (`ReadOsp` has no `uv`, `zap` or `clamp` handling today; `zap` and `clamp` do not occur in these two sets.)
+- **How OBody NG turns preset values into morphs.** OB `src/PresetManager/PresetManager.cpp:258-282`: `val = value / 100`; the `size="big"` entry goes to `max`, `size="small"` to `min`. For UNP-type bodies only, ten default sliders (`Breasts`, `BreastsSmall`, `NippleDistance`, `NippleSize`, `ButtCrack`, `Butt`, `ButtSmall`, `Legs`, `Arms`, `ShoulderWidth`) are inverted (`1 - val`, lines 260-262); CBBE and 3BA are not. `src/Body/Body.cpp:366-370`: `morph = (max - min) * weight + min` with `weight = ActorBase::GetWeight() / 100` (`:474`). The key is the string `"OBody"` (`:306`, `:418`; clothes use `"OClothe"`), the name is the slider name, and `ApplyBodyMorphs(actor, true)` follows (`:52`). So with OBody the morph value is percentage / 100 interpolated by weight: **value 1.0 = 100 % slider = the OSD record**, as the plan assumes. The plan's `small + (big - small) * weight` is correct. The spec's calibration with `big` values matches weight 100; at other weights the in-game value lies between small and big.
+- Morph keys seen in the sources: `"RSMBodyGen"` (BodyGen, SKEE `BodyMorphInterface.cpp:1838`), `"OBody"`, `"OClothe"`; RaceMenu's own sliders and scripts use their own keys (UBE: `rsm_bodymorph_UBE*`, §7). Since all keys are summed, an extra key `UBEComp` adds on top and replaces nothing.
+- **Useful consequence.** The body TRI contains only the names of its own sliders. A 3BA morph name that the UBE TRI lacks (nearly all of them) has no effect on a UBE mesh, so leaving the 3BA values in place is harmless. Names present in both (`ForearmSize`, `NippleLength`, `PregnancyBelly`) act directly on UBE, as the spec already says.
+
+### §11.2 SKEE interface (layout for 0.4.19.16 / SKEE-1170) [V]
+
+`skee64/IPluginInterface.h` at SKEE-1170. The plan's `Skee.h` declaration (Task 4, Step 1) matches it line for line; nothing to change.
+
+| Item | Order / value | Lines |
+|---|---|---|
+| `IPluginInterface` | virtual dtor (first slot), `GetVersion()` -> `skee_u32`, `Revert()` | 21-29 |
+| `IInterfaceMap` (no base, no dtor) | `QueryInterface(const char*)`, `AddInterface(const char*, IPluginInterface*)`, `RemoveInterface(const char*)` | 31-37 |
+| `InterfaceExchangeMessage` | enum `kMessage_ExchangeInterface = 0x9E3779B9`; one member `IInterfaceMap* interfaceMap` | 39-47 |
+| `IBodyMorphInterface : IPluginInterface` | enum `kPluginVersion1..4`, `kCurrentPluginVersion = kPluginVersion4` | 55-64 |
+| visitors (nested) | `MorphKeyVisitor::Visit(const char*, float)`, `StringVisitor::Visit(const char*)`, `ActorVisitor::Visit(TESObjectREFR*)`, `MorphValueVisitor::Visit(TESObjectREFR*, const char* name, const char* key, float)`, `MorphVisitor::Visit(TESObjectREFR*, const char* name)`. All pure virtual, no virtual dtor | 70-98 |
+| methods, vtable order after `Revert` | `SetMorph(ref, name, key, float)`, `GetMorph(ref, name, key)`, `ClearMorph(ref, name, key)`, `GetBodyMorphs(ref, name)` -> float (sum over keys), `ClearBodyMorphNames(ref, name)`, `VisitMorphs(ref, MorphVisitor&)`, `VisitKeys(ref, name, MorphKeyVisitor&)`, `VisitMorphValues(ref, MorphValueVisitor&)`, `ClearMorphs(ref)`, `ApplyVertexDiff(ref, NiAVObject*, bool erase=false)`, `ApplyBodyMorphs(ref, bool deferUpdate=true)`, `UpdateModelWeight(ref, bool immediate=false)`, `SetCacheLimit(skee_u64)`, `HasMorphs(ref)`, `EvaluateBodyMorphs(ref)` -> `skee_u32`, `HasBodyMorph(ref, name, key)`, `HasBodyMorphName(ref, name)`, `HasBodyMorphKey(ref, key)`, `ClearBodyMorphKeys(ref, key)`, `VisitStrings(StringVisitor&)`, `VisitActors(ActorVisitor&)`, `ClearMorphCache()` -> `skee_u64` | 100-128 |
+
+- All morph methods take `TESObjectREFR*` and key the data by `actor->formID` (`BodyMorphInterface.cpp:153`). The `MorphValueVisitor` gets the morph NAME as its second string and the KEY as its third (`BodyMorphInterface.h:344-350`, wrapper calls `visitor.Visit(actor, name, key, value)`).
+- **Version.** `BodyMorphInterface::GetVersion()` returns `kCurrentPluginVersion` (`BodyMorphInterface.cpp:50-53`) = 4 in SKEE-1170. `VisitMorphValues` and `ClearBodyMorphKeys` are already in the oldest revision I could read (de08d7d9, 2022-10-15: `skee64/IPluginInterface.h:89` and `:105`; its `BodyMorphInterface.h:328` has `kCurrentPluginVersion = 4`). Which of versions 1-3 introduced them is not recorded in any source I found, so **require version >= 4**, as the plan has it. The newest revision (SKEE, RM 1.7.99) is version 5: it appends `AddMorphShapeCallback(MorphShapeCallback, skee_u64 order = 0)` at the END of the vtable (`IPluginInterface.h:134-137` there). The 22-method layout stays valid; do not call anything beyond `ClearMorphCache` and accept `GetVersion() >= 4`.
+- `ClearBodyMorphKeys(ref, key)` removes `key` from every morph name of the actor (`BodyMorphInterface.cpp:265-280`); the now-empty name entries stay (harmless: the sum of nothing is 0, but `HasBodyMorphName` still returns true, so do not use it to detect "no morphs").
+
+### §11.3 Exchange, timing, threads [V unless marked]
+
+- **Receiver and message.** `SKSEPlugin_Version` names the plugin `"skee"` (SKEE-1170 `skee64/main.cpp:723`), so `Dispatch(0x9E3779B9, &msg, sizeof(void*), "skee")` reaches it. The listener `InterfaceExchangeMessageHandler` (`main.cpp:555-566`) writes `exchangeMessage->interfaceMap = &g_interfaceMap` into the message data. The data is the `InterfaceExchangeMessage` struct itself, just the one pointer, initialised to `nullptr` by the caller; an unanswered message leaves it null. OBody NG dispatches `sizeof(SKEE::InterfaceExchangeMessage*)` as the length (OB `src/main.cpp:109-120`); skee does not read the length.
+- **Timing.** skee registers that listener on its SKSE `kMessage_PostLoad` (`main.cpp:572-577`), or directly in `SKSEPlugin_Load` if `bEnableEarlyRegistration=1` (`:928-931`; ini default 0, as installed). Either way it exists before `kPostPostLoad`, which is when OBody NG asks (OB `src/main.cpp:108-113`). **`kPostPostLoad` is right.**
+- **Interface name.** `g_interfaceMap.AddInterface("BodyMorph", &g_bodyMorphInterface)` (`main.cpp:946`): the name is `"BodyMorph"` and the cast target is `IBodyMorphInterface*`. Other names (not needed): `Override`, `Overlay`, `NiTransform`, `ItemData`, `TintMask`, `FaceMorph`, `ActorUpdateManager`, `Attachment`, `Command`, `FormTag`. The pointer lives as long as the process.
+- **Threads.**
+  - `SetMorph`, `GetMorph`, `ClearMorph`, `GetBodyMorphs`, `HasBodyMorph*`, `ClearBodyMorphKeys` take `actorMorphs.m_lock` (`SimpleLocker`). They are safe from any thread.
+  - `VisitMorphs`, `VisitMorphValues`, `VisitKeys` do NOT lock (`BodyMorphInterface.cpp:1254-1280`; wrappers at `BodyMorphInterface.h:344-356`). A Papyrus VM thread can call `SetBodyMorph` at the same moment and rehash the map under the visit. For Tasks 4 and 5: collect inside the visitor into a local vector, never call `SetMorph` or `Clear*` from inside a visitor (that would invalidate the iterators on the same thread), and run the visit on the main thread from an SKSE task. A rare torn read is possible and is tolerated because the observer re-runs every second [I].
+  - `ApplyBodyMorphs(ref, deferUpdate)`: on the main thread it applies the vertex work and uploads synchronously (`BodyMorphInterface.cpp:669-680`: `defer` is recomputed as "not on the main thread", so the argument is effectively ignored); from another thread the GPU-side update is queued through the SKSE task interface. `UpdateModelWeight(ref, immediate)` queues a task unless `immediate` (`:1296-1310`) and then calls `ApplyBodyMorphs(actor, false)`.
+  - So `VisitMorphValues`, `SetMorph`, `ClearBodyMorphKeys` and `ApplyBodyMorphs` called from an SKSE task (main thread) are safe. `ApplyBodyMorphs` needs the actor's 3D to be loaded; without it nothing happens [I].
+- skee saves and restores its morph storage with the save (`'MRPH'` record, `main.cpp:427`; `g_bodyMorphInterface.Save(...)` at `:396`) and clears it on revert (`Revert()`, `BodyMorphInterface.cpp:144-148`). Morphs under the key `UBEComp` therefore persist, as the spec assumes.
+
+### §11.4 3BA project [V for the installed copy, [I] for the official package]
+
+- The file in the installed 3BA mod is `CalienteTools\BodySlide\SliderSets\SE 3BBB Amazing.osp` and holds four sets: `CBBE 3BBB Body Amazing` (159 sliders), `CBBE 3BBB Feet` (2), `CBBE 3BBB Hands` (1), `CBBE 3BBB Hands Beast` (1), 163 sliders in the file in total (that is where the 163 comes from). The body set has the shapes `3BA`, `3BA_Anus`, `3BA_Vagina`, source `SE 3BBB Body Amazing v2.nif`, data folder `SE 3BBB Amazing`, output `femalebody` with `GenWeights="true"`; the data is in `ShapeData\SE 3BBB Amazing\SE 3BBB Body Amazing v2.osd`. 0 sliders have `invert="true"`, 3 have `uv="true"`, 3 have small != big (`AnkleSize`, `NeckSeam`, `WristSize`, all 100/0), and none has zap or clamp.
+- Shared names with the UBE body set (`UBE SE 2.0 Release Body`, 202 sliders, 55 of them `n|p`, 6 UV): `ForearmSize`, `NippleLength`, `PregnancyBelly` [V by name comparison].
+- That this is the file layout of the official package (Nexus mod 30174, "CBBE 3BA (3BBB)") fits the Nexus page and the set name `CBBE 3BBB Body Amazing`, which is the buildable body there [V for the page text through a web search; the package's file list itself was not read]. Variants exist as separate mods: one swaps in a different anus and ships `SE 3BBB Body Amazing UBE Anus.osp` with the set `CBBE 3BBB Body Amazing UBE Anus` (178 sliders, same three shapes). The installed package also has `CBBE 3BA 1st person.osp` with the sets `CBBE 3BBB Arm (1st person)` (39 sliders) and two hands sets. So the lookup must not assume the project file name: search all `SliderSets\*.osp` in the Data view for a set that has a shape named `3BA` (prefer the name `CBBE 3BBB Body Amazing`, the "UBE Anus" variant second) and skip the `1st person` sets (arm only).
+- Vertex counts of the shape `3BA`: see §9.
+
+### §11.5 UBE sliders ending `n|p` [V for the data, [I] for the name]
+
+- They are two-sided in practice. Each has a single OSD record (one `<Data>`, `small=0 big=0`, no invert); BodySlide applies it linearly with the signed slider value (`ApplyDiff` has no sign test, `DiffData.cpp:489-520`), so a negative value moves the vertices the opposite way. BodySlide allows negative slider values when `Input/SliderMinimum` is negative (`BodySlideApp.cpp:6087`).
+- UBE's own presets use it: in the shipped `SliderPresets\*.xml`, 416 of 1,058 values on `n|p` sliders are negative (e.g. `BackDepth n|p` -35, `BellyLowerDepth n|p` -71). Reading "n|p" as "negative/positive" is mine [I].
+- **Not only `n|p`:** 231 values on sliders without `|` are negative as well (e.g. `RectusOuterDepth`, `Arms_width`, `LatsSize`), so the name is no reliable discriminator. The plan's `[-fMax, fMax]` for `n|p` is right; for the other sliders the lower bound (`fMin`, spec section 4) should be set by the calibration against the real presets rather than assumed to be 0. RaceMenu itself does not clamp (§11.1).
+
+### Open in-game checks added by §11
+
+| ID | What | Test |
+|---|---|---|
+| F1 | SKEE-1170 is the source of the installed 0.4.19.16 and `GetVersion()` is >= 4 | log the BodyMorph `GetVersion()` at `kPostPostLoad`; expect 4 |
+| F2 | `ApplyBodyMorphs` from the SKSE task refreshes the player body without a visible hitch | set a `UBEComp` morph on the player from a console-triggered task and watch the body change |
+| F3 | torn read from the unlocked `Visit*` while a script sets morphs | run OBody's re-roll in a loop while the observer visits; expect no crash |
+
+---
+
 ## Open in-game checks (summary for the gate)
 
 | ID | What | Test |

@@ -52,12 +52,14 @@ Nicht in v1:
   (Matrix `B`, Spalten = 3BA-Slider). Die UBE-Slider-Offsets bilden Matrix `A`.
 - Gelöst wird `w = argmin ||A·w − B·v||² + λ·||w||²` mit Grenzen `lo ≤ w ≤ hi`.
 - Ohne Grenzen ist das eine feste Matrix `M = (AᵀA + λI)⁻¹ AᵀB`. Sie wird vorab berechnet.
-- Mit Grenzen: `M·v` als Startwert, danach wenige Schritte projizierter Gradient auf dem
-  kleinen System `AᵀA`. Eine Umrechnung kostet damit Mikrosekunden.
+- Mit Grenzen: projiziertes Gauss-Seidel auf `AᵀA + λI` (Startwert `M·v`). Eine Umrechnung
+  kostet einige Millisekunden.
 - Gleichnamige Slider, die 3BA und UBE beide haben, wirken auf dem UBE-Körper schon direkt.
   Ihr Anteil `A_s·v_s` wird vom Ziel `B·v` abgezogen, damit nichts doppelt wirkt.
-- Wie BodySlide die Datensätze "small" und "big" und das Gewicht in Morph-Werte übersetzt,
-  klärt die Recherche (Abschnitt 6). Die Matrizen folgen dieser Abbildung.
+- Recherche (engine-notes §11.1): Ein Slider hat einen einzigen OSD-Datensatz. Morph-Wert 1.0 ist
+  genau dieser Datensatz (Prozent/100). `small`/`big` sind nur Vorgaben für die Meshes `_0`/`_1`;
+  OBody setzt `min + (max − min)·Gewicht`. Slider mit `uv="true"` (3BA 3, UBE 6) bleiben
+  außen vor, ihre Datensätze sind UV-Offsets.
 - Log: `Figure: conversion table ready, N 3BA sliders -> M UBE sliders, T s`.
 
 ### 2. Beobachten
@@ -67,8 +69,8 @@ Nicht in v1:
 - Zeitpunkte:
   - Einschalten von UBE
   - Laden eines Spielstands
-  - Schließen von RaceMenu
-  - etwa einmal pro Sekunde, solange UBE an ist
+  - etwa einmal pro Sekunde, solange UBE an ist (fängt auch das Schließen von RaceMenu ab,
+    ein eigener Auslöser dafür ist nicht nötig)
 - Damit sind OBody, RaceMenu und Skript-Mods erfasst, ohne sie zu kennen.
 - Neu gerechnet wird nur, wenn sich die Werte geändert haben. Neu angewendet wird höchstens
   einmal pro Sekunde.
@@ -95,6 +97,7 @@ Nicht in v1:
   3BA- oder CBBE-Slidern um.
 - Ausgabe pro Preset: mittlere und maximale Rest-Abweichung pro Vertex in Spieleinheiten,
   Anteil der Werte an den Grenzen. Geschrieben wird `morphs.csv`.
+- Bewertet wird mit den `big`-Werten der Presets (Gewicht 100, `size="big"`).
 - Damit werden `λ`, `lo` und `hi` festgelegt. Sie stehen in `UBEComp.ini` unter
   `[Figure] fRegularization`, `fMin`, `fMax`. Ergebnis kommt nach `docs/TESTING.md`.
 
