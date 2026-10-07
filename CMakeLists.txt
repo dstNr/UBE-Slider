@@ -68,6 +68,8 @@ add_commonlibsse_plugin(
         plugin/Hook.h
         plugin/main.cpp
         plugin/PCH.h
+        plugin/RaceEvents.cpp
+        plugin/RaceEvents.h
         plugin/Records.cpp
         plugin/Records.h
         plugin/State.cpp

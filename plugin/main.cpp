@@ -1,5 +1,6 @@
 #include "ArmorSelect.h"
 #include "BodySwap.h"
+#include "RaceEvents.h"
 #include "Records.h"
 #include "State.h"
 #include "TintSwap.h"
@@ -26,6 +27,7 @@ namespace {
                     const bool hooks = UBEComp::ArmorSelect::Install();
                     logger::info("ArmorSelect: {}", hooks ? "installed" : "not installed");
                     UBEComp::TintSwap::Install();
+                    UBEComp::RaceEvents::Install();
                 }
             } catch (const std::exception& e) {
                 logger::error("Records: exception during init: {}", e.what());
