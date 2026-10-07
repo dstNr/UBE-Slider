@@ -21,6 +21,8 @@ if exist "%~dp0build.local.bat" call "%~dp0build.local.bat"
 REM ESP and Papyrus. Without PAPYRUS_COMPILER only the ESP is built.
 python "%~dp0tools\make_esp.py" "%~dp0build\UBEComp.esp"
 if errorlevel 1 exit /b 1
+REM No stale scripts: a skipped or failed compile must not leave old .pex files for the deploy.
+del /Q "%~dp0build\scripts\*.pex" 2>nul
 if not defined PAPYRUS_COMPILER (
   echo papyrus skipped: PAPYRUS_COMPILER not set
   goto :papyrus_done

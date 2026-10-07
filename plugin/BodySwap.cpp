@@ -77,7 +77,15 @@ namespace UBEComp::BodySwap {
     void ReapplySkin() {
         auto* player = RE::PlayerCharacter::GetSingleton();
         auto* npc = player ? player->GetActorBase() : nullptr;
-        if (!npc || !State::IsUBE() || !Records::Enabled()) return;
+        if (!npc || !Records::Enabled()) return;
+        if (!State::IsUBE()) {
+            // npc->skin is not saved: clear a UBE skin left over from a previous save or game.
+            if (npc->skin == Records::UbeSkin()) {
+                npc->skin = nullptr;
+                Rebuild3D();
+            }
+            return;
+        }
         if (!Records::UbeFor(player->GetRace())) return;  // beast form: RaceEvents handles it
         if (npc->skin != Records::UbeSkin()) {
             npc->skin = Records::UbeSkin();
@@ -86,11 +94,12 @@ namespace UBEComp::BodySwap {
     }
 
     void RegisterPapyrus() {
-        SKSE::GetPapyrusInterface()->Register([](RE::BSScript::IVirtualMachine* vm) {
+        const bool ok = SKSE::GetPapyrusInterface()->Register([](RE::BSScript::IVirtualMachine* vm) {
             vm->RegisterFunction("SetUBE"sv, "UBEComp"sv, SetUBE);
             vm->RegisterFunction("IsUBE"sv, "UBEComp"sv, IsUBE);
             vm->RegisterFunction("IsSupported"sv, "UBEComp"sv, IsSupported);
             return true;
         });
+        if (!ok) logger::error("BodySwap: Papyrus registration failed");
     }
 }

@@ -11,7 +11,7 @@ import sys
 PREFIX = "scripts\\source\\"
 
 
-def lz4_block(src: bytes, pos: int, end: int, out: bytearray) -> None:
+def lz4_block(src: bytes, pos: int, end: int, out: bytearray, limit: int) -> None:
     while pos < end:
         token = src[pos]
         pos += 1
@@ -23,6 +23,8 @@ def lz4_block(src: bytes, pos: int, end: int, out: bytearray) -> None:
                 n += b
                 if b != 255:
                     break
+        if pos + n > end or len(out) + n > limit:
+            raise ValueError("LZ4 literal run overshoots")
         out += src[pos:pos + n]
         pos += n
         if pos >= end:
@@ -40,12 +42,14 @@ def lz4_block(src: bytes, pos: int, end: int, out: bytearray) -> None:
         m += 4
         if offset == 0 or offset > len(out):
             raise ValueError("bad LZ4 offset")
+        if len(out) + m > limit:
+            raise ValueError("LZ4 match overshoots")
         start = len(out) - offset
         for i in range(m):  # byte-wise: matches may overlap their own output
             out.append(out[start + i])
 
 
-def lz4_frame(src: bytes) -> bytes:
+def lz4_frame(src: bytes, limit: int) -> bytes:
     if struct.unpack_from("<I", src, 0)[0] != 0x184D2204:
         raise ValueError("not an LZ4 frame")
     flg, bd = src[4], src[5]
@@ -61,10 +65,12 @@ def lz4_frame(src: bytes) -> bytes:
             break
         raw = bsize & 0x80000000
         bsize &= 0x7FFFFFFF
+        if pos + bsize > len(src) or len(out) + (bsize if raw else 0) > limit:
+            raise ValueError("LZ4 block overshoots")
         if raw:
             out += src[pos:pos + bsize]
         else:
-            lz4_block(src, pos, pos + bsize, out)
+            lz4_block(src, pos, pos + bsize, out, limit)
         pos += bsize + (4 if block_checksum else 0)
     del content_checksum
     return bytes(out)
@@ -103,11 +109,13 @@ def extract(bsa: str, outdir: str) -> int:
         compressed = default_compressed != bool(size & 0x40000000)
         size &= 0x3FFFFFFF
         chunk = data[off:off + size]
+        if len(chunk) != size:
+            raise ValueError(f"{path}: file data beyond end of archive")
         if embed_names:
             chunk = chunk[1 + chunk[0]:]
         if compressed:
             (orig,) = struct.unpack_from("<I", chunk, 0)
-            chunk = lz4_frame(chunk[4:])
+            chunk = lz4_frame(chunk[4:], orig)
             if len(chunk) != orig:
                 raise ValueError(f"{path}: size {len(chunk)} != {orig}")
         dest = os.path.join(outdir, path[len(PREFIX):])
@@ -124,8 +132,10 @@ if __name__ == "__main__":
     outdir = sys.argv[2]
     count = extract(sys.argv[1], outdir)
     base = os.path.join(outdir, "RaceMenuBase.psc")
+    first = ""
     if os.path.exists(base):
         with open(base, "rb") as f:
             first = f.readline().decode("latin-1").strip().lower()
-        assert first.startswith("scriptname racemenubase extends quest"), first
+    if not first.startswith("scriptname racemenubase extends quest"):
+        sys.exit(f"RaceMenuBase.psc missing or wrong first line: {first!r}")
     print(f"extracted {count} files to {outdir}")

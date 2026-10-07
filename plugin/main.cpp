@@ -25,7 +25,8 @@ namespace {
             } catch (...) {
                 logger::error("Records: unknown exception during init");
             }
-        } else if (m->type == SKSE::MessagingInterface::kPostLoadGame) {
+        } else if (m->type == SKSE::MessagingInterface::kPostLoadGame ||
+                   m->type == SKSE::MessagingInterface::kNewGame) {
             try {
                 UBEComp::BodySwap::ReapplySkin();
             } catch (const std::exception& e) {
