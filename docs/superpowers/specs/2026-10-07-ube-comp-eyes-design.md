@@ -21,8 +21,10 @@ Nicht in v1: Brauen (UBE-Brauen haben ein eigenes UV-Layout), Narben, NPCs.
 
 ## Befunde
 
-- UBE-Augen-Mesh `!UBE\eyes\eyesfemale.nif` nutzt das Vanilla-UV-Layout;
-  `eyesfemale_8_1.nif` bringt eigene Texturen mit.
+- Das UBE-Augen-Mesh `!UBE\eyes\eyesfemale.nif` hat ein eigenes UV-Layout (polare Scheibe),
+  zeigt Vanilla-Augen-Texturen aber korrekt (Iris mittig und rund). UBE selbst kombiniert
+  es mit Vanilla-Texturen. `eyesfemale_8_1.nif` hat ein drittes Layout mit eigenen
+  Texturen. (Korrigiert nach der Kalibrierung, Plan 3 Task 7.)
 - Umfrage in einer großen Liste (NYA): 4731 spielbare Augen-Kopfteile (mit Overrides).
   Die meisten nutzen `eyesmale.nif` / `eyesfemale.nif` (1391 / 1340), dazu
   `eyeballsmale/female` (je 318), Beast-Meshes und wenige Mod-eigene Meshes.
@@ -47,17 +49,20 @@ Augen-Meshes sind klein und wenige, die Einstufung dauert Millisekunden.
 
 - Kandidaten: spielbare Augen-Kopfteile, die nicht UBE-gemacht sind (Regel aus
   `Records::RecordMenuParts`) und für mindestens eine gemappte Vanilla-Rasse gelten.
-- Ziel-Mesh: Standard-Augen der UBE-Rasse pro Geschlecht, gelesen aus den Face-Daten der
-  UBE-Rasse (`faceRelatedData[sex]->headParts`, Typ Augen). Nicht fest verdrahtet.
-- Pro einmaligem Mesh-Pfad wird das Mesh einmal gelesen (lose Datei oder BSA) und seine
-  UV-Koordinaten mit denen des Ziel-Meshes verglichen.
-- Vergleich in beide Richtungen: Anteil der UV-Punkte des einen Meshes, die einen
-  UV-Punkt des anderen in Abstand `d` haben. Passend, wenn beide Anteile über der Schwelle
-  `p` liegen. Ein Mesh, das nur einen Teil des Layouts abdeckt, gilt damit nicht als
-  passend.
-- `d` und `p` werden offline kalibriert (Abschnitt 4) und in `UBEComp.ini` als
-  `[Eyes] fUVDistance`, `fUVShare` abgelegt.
-- Ergebnis: Menge passender Kopfteile pro Geschlecht des Ziel-Meshes. Log:
+- Passend heißt: Die Texturen des Kopfteils sind für das Vanilla-Augen-Layout gemacht.
+  Erkennbar daran, dass sein Mesh das Vanilla-Layout hat.
+- Referenz: die Standard-Augen der gemappten Vanilla-Rassen (beide Geschlechter), gelesen
+  aus ihren Face-Daten (`faceRelatedData[sex]->headParts`, Typ Augen). Nicht fest
+  verdrahtet.
+- Pro einmaligem Mesh-Pfad wird das Mesh einmal gelesen (lose Datei oder BSA).
+- Maß: Überdeckung der gerasterten UV-Dreiecksflächen (IoU) mit einer Referenz. Das Maß
+  hängt nicht von der Vertex-Dichte ab. Passend, wenn die IoU mit mindestens einer
+  Referenz die Schwelle erreicht.
+- Die Schwelle wird offline kalibriert (Abschnitt 4) und in `UBEComp.ini` als
+  `[Eyes] fUVIoU` abgelegt (0.6; Vanilla-Layout ab 0.81, UBE-Mesh 0.42, Beast 0.27).
+- Getauscht wird gegen die Standard-Augen der UBE-Rasse (Abschnitt 3), nicht gegen die
+  Referenz.
+- Ergebnis: Menge passender Kopfteile. Log:
   `Eyes: N meshes checked, M compatible, K eye head parts usable in UBE mode`.
 
 ### 2. RaceMenu-Filter
@@ -95,12 +100,12 @@ Augen-Meshes sind klein und wenige, die Einstufung dauert Millisekunden.
 - CLI-Kommando `ubeconv-cli eyes <target.nif> <nif>...`. Die Mesh-Liste einer Modliste
   stellt der Kalibrierschritt bereit.
 - Wendet denselben UV-Vergleich (gemeinsamer Code mit dem Plugin) auf die Meshes an. Gibt je
-  Mesh die beiden Anteile für mehrere Abstände aus und schreibt `eyes.csv`.
+  Mesh UVs, Dreiecke und die IoU mit dem ersten Mesh (der Referenz) aus.
 - Ergebnis und gewählte Werte kommen nach `docs/TESTING.md`.
 
 ## Fehlerfälle
 
-- Ziel-Mesh fehlt oder ist unlesbar: Funktion aus, fremde Augen bleiben im UBE-Modus
+- Kein Vanilla-Referenz-Mesh lesbar: Funktion aus, fremde Augen bleiben im UBE-Modus
   ausgeblendet, ein Log-Eintrag.
 - Einzelnes Mesh unlesbar oder kaputt: gilt als unpassend, ein Log-Eintrag pro Mesh. Das
   Lesen mit nifly läuft unter dem Absturzschutz (`Seh.h`).
@@ -110,15 +115,14 @@ Augen-Meshes sind klein und wenige, die Einstufung dauert Millisekunden.
 - `plugin/Eyes.{h,cpp}`: Einstufung, Abfrage `bool Eyes::UbeCompatible(RE::BGSHeadPart*)`,
   Abgleich der Pfade `bool Eyes::Sync()`.
 - `core/UVMatch.cpp` (Deklaration in `core/ubeconv.h`): UV-Vergleich ohne
-  Engine-Abhängigkeit, in der Bibliothek `ubeconv` für Plugin, CLI und Tests. nanoflann
-  liegt dort schon.
-- `cli/eyes.cpp`: Kalibrierungskommando.
+  Engine-Abhängigkeit, in der Bibliothek `ubeconv` für Plugin, CLI und Tests.
+- `cli/main.cpp` (`EyesCmd`): Kalibrierungskommando.
 - Änderungen in `Logic`, `Records`, `BodySwap` wie oben.
 
 ## Tests
 
-- Unit-Tests `UVMatch` mit synthetischen Punktwolken: identisch, leicht verschoben,
-  Teilmenge, gespiegelt, leer.
+- Unit-Tests `UVLayoutIoU` mit synthetischen Layouts: identisch, feiner unterteilt,
+  getrennt, halbes Layout, leer, ungültige Indizes.
 - Unit-Test `HideInRaceMenu` mit `ubeCompatible`.
 - Kalibrierlauf auf einer großen Liste.
 - Prüfpunkte im Spiel in `docs/TESTING.md`: Augen-Mod im UBE-Modus wählen, Speichern und
