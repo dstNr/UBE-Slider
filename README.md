@@ -24,11 +24,19 @@ Settings in `SKSE\Plugins\UBEComp.ini`:
 - `[General] bSlot53Rule` - 1: body armor (slot 32) also hides slot 53. Needed only if the UBE torso clips.
 - `[AutoConvert] bEnabled` - 1: convert 3BA armor to UBE on first equip.
 - `[AutoConvert] bConvertUnknown` - 1: also convert parts without proof that they are 3BA (assumed 3BA, noted in the log).
+- `[Eyes] bEnabled` - 1: eye mods with the UBE eye UV layout are selectable in UBE mode (default: 1).
 - `[Figure] bEnabled` - 1: transfer the player's 3BA/CBBE body shape to UBE within about a second (default: 1).
 
 Logs: `UBEComp.log` and `UBEComp_Unconverted.txt` in the SKSE log folder,
 `Documents\My Games\Skyrim Special Edition\SKSE\` (GOG: `Skyrim Special Edition GOG`). This holds under MO2 too,
 even where other plugins log to a list-specific folder such as `Skyrim.INI`.
+
+## Eyes
+
+In UBE mode RaceMenu lists the eyes of eye mods whose meshes share the UBE eye UV layout. While UBE mode is on they use
+the UBE eye mesh and TRIs with the mod's textures. Other eye mods stay hidden. The layout is compared with
+`[Eyes] fUVDistance` and `fUVShare`; turn the feature off with `[Eyes] bEnabled=0`. Side effect: NPCs without a FaceGen
+file that wear the same eyes also get the UBE eye mesh in UBE mode.
 
 ## Figure transfer
 

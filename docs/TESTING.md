@@ -56,6 +56,40 @@ Selection rule: the setting with the smallest mean error whose average atBound s
 negative values helps most (0.559 to 0.496); a wider range lowers atBound. Lower regularization fits slightly better
 but pins over 5 % of the sliders to a bound.
 
+## Offline eye calibration (no game needed)
+
+`ubeconv-cli eyes` compares the UV layout of eye meshes with a target mesh and prints one CSV row per mesh: the share of
+its UVs that lie within a distance of a target UV (`aInB`) and the reverse (`bInA`), at distances 0.0005, 0.001, 0.002
+and 0.005. The plugin checks this for the default eye meshes of the UBE races (`[Eyes] fUVDistance`, `fUVShare`).
+
+```
+build\ubeconv-cli.exe eyes <UBE eyesfemale.nif> <eye mesh>...
+```
+
+Run on 2026-10-07 on a large mod list: 5679 eye head part records (4731 playable) with 36 distinct playable meshes, none
+of them UBE-made, all 36 found (31 loose, 5 in BSAs). Targets: the UBE eye meshes `eyesfemale.nif` and
+`eyesfemale_8_1.nif` (UBE has no male eye mesh). Each UBE mesh is one shape with 1892 UVs.
+
+Best match of any of the 36 meshes with the UBE target `eyesfemale.nif`:
+
+| Distance | best aInB | best bInA | meshes with both >= 0.98 |
+|---|---|---|---|
+| 0.0005 | 0.0000 | 0.0000 | 0 |
+| 0.001 | 0.0108 | 0.0011 | 0 |
+| 0.002 | 0.0114 | 0.0011 | 0 |
+| 0.005 | 0.0800 | 0.0074 | 0 |
+
+The meshes have 25 to 186 UVs (vanilla female 176, vanilla male 186, Khajiit and Argonian 50 or 25) and sit at the same
+low level against `eyesfemale_8_1.nif` (best 0.15 at 0.005). Not a single mesh is near the threshold: the best share
+is 8 %, the threshold 98 %. So there is no gap to centre the values in, only an empty class of compatible meshes. The
+UBE eye mesh does not use the vanilla UV layout, so a mod's eyes qualify only if they ship the UBE layout. As a control
+(vanilla `eyesfemale.nif` as target) vanilla-layout meshes reach 1.0 or 0.68 at 0.002 and 0.82 at 0.005; the other sex
+and the creature layouts stay at 0.5 or below.
+
+Chosen: the defaults stay at `fUVDistance=0.002` and `fUVShare=0.98`. The data cannot move them: every share between
+0.1 and 1.0 gives the same result on this list, and the strict values keep out any mesh with a different layout. The
+first mod with UBE-layout eyes should be run through `eyes` (note how close it comes) before loosening them.
+
 ## 0. Installation
 
 | Do | Expected | Result |
@@ -165,3 +199,22 @@ The player's 3BA or CBBE body shape from OBody, RaceMenu presets or BodySlide is
 | Transform to werewolf and back. | Converted figure returns after the transformation. | | |
 | Without RaceMenu or SKEE installed, start the game. | Log: `Figure: SKEE body morph interface unavailable, figure conversion off`. No figure conversion. | | |
 | Save with UBE on and figure applied. Disable the feature (`[Figure] bEnabled=0`). Load the save. | Converted figure gone (3BA/CBBE sliders untouched). Log: `Figure: off (bEnabled=0)` and `Figure: UBE morphs removed`. | | |
+
+## 7. Foreign eyes in UBE mode
+
+Eye mods whose meshes share the UBE eye UV layout are listed in RaceMenu in UBE mode and, while UBE mode is on, use the
+UBE eye mesh and TRIs (`[Eyes] bEnabled`). On the calibration list no eye mod matched (see "Offline eye calibration"),
+so these checks need a mod whose eyes use the UBE UV layout.
+
+| Do | Expected | Result | Id |
+|---|---|---|---|
+| Start the game, read the log. After loading with UBE on, read it again. | At start `Eyes: N meshes checked, M compatible, K eye head parts usable in UBE mode`; after the load with UBE on `Eyes: K foreign eye head parts use the UBE eye mesh`. | | E1 |
+| UBE on, RaceMenu: pick the eyes of an eye mod with a compatible mesh. | Listed, sit on the UBE head, iris texture of the mod. | | E2 |
+| With the swapped eyes: blink, talk (dialogue expressions), move the RaceMenu eye sliders. | No distorted or torn eyes (the TRIs match the mesh). | | E3 |
+| Then look at a UBE NPC with the UBE default eyes. | Eyes unchanged (cache clean). | | E3 |
+| An NPC without FaceGen data wearing the same foreign eyes (e.g. a leveled NPC via `placeatme`). | In UBE mode: UBE eye mesh with the mod's textures, no crash. Known side effect, see README. | | E4 |
+| Save and load. | The eyes stay. | | E5 |
+| UBE off, then on again. | Off: the same eyes with their own mesh on the vanilla head. On: as before. | | E5 |
+| Become a vampire with compatible foreign eyes. | Eyes stay if the head part is valid for the vampire race; otherwise the UBE default eyes. | | E6 |
+| An eye mod with its own mesh (e.g. with an eyelash shape). | Not listed in UBE mode. | | E7 |
+| NPCs with the same eyes. | Unchanged. | | E7 |
