@@ -81,6 +81,7 @@ namespace UBEComp::BodySwap {
             TintSwap::RegenerateFace();
             ResetFaceMorphs(npc);
             npc->AddChange(RE::TESNPC::ChangeFlags::kFace);  // RaceMenu: MarkChanged(0x800), saves head parts
+            Eyes::Sync();
             Rebuild3D();
             on ? Figure::Refresh() : Figure::Clear();
             logger::info("BodySwap: UBE {}", on ? "on" : "off");
@@ -134,6 +135,7 @@ namespace UBEComp::BodySwap {
             // Tints keep their alpha; masks the engine put on vanilla assets move to the UBE race.
             TintSwap::RemapAfterLoad();
             TintSwap::RegenerateFace();
+            Eyes::Sync();
             Rebuild3D();
             logger::info("BodySwap: UBE reapplied for {}, {} head parts replaced", race->GetFormEditorID(), replace.size());
         } catch (const std::exception& e) {
@@ -154,6 +156,7 @@ namespace UBEComp::BodySwap {
             return;
         }
         Records::FilterRaceMenu(State::IsUBE());  // the loaded save or new game decides the lists
+        if (Eyes::Sync()) Rebuild3D();  // the loaded save decides which eye mesh compatible parts use
         State::IsUBE() ? Figure::Refresh() : Figure::Clear();  // a save made in the other state carries the other morphs
         if (State::IsUBE() && !ArmorSelect::Installed()) {
             // Saved with UBE on, but the armor hooks are unavailable now (e.g. DDNG added): the slider
