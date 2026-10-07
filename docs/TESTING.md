@@ -34,8 +34,8 @@ CSV row per preset (`file,preset,set,inputs,meanError,maxError,atBound`):
 build\ubeconv-cli.exe morphs --mo2 <MO2 instance> --profile "<profile>" --data "<game root>\Data" --out <csv> --extra <UBE mod folder> --extra <folder with the 3BA to UBE 2.0 reference> [--reg R] [--min L] [--max H]
 ```
 
-Result on 2026-10-07, NYA list with UBE 2.0 and the reference added via `--extra`: table of 154 3BA sliders to 196
-UBE sliders in 3.6 to 4.1 s, 268 presets with at least one known slider. Error is the mean vertex distance per
+Result on 2026-10-07, the test modlist with UBE 2.0 and the reference added via `--extra`: table of 154 3BA sliders to
+196 UBE sliders in 3.4 to 4.1 s, 268 presets with at least one known slider. Error is the mean vertex distance per
 preset between the 3BA body and the converted UBE body, atBound the average number of UBE sliders (of 196) that sit
 on a bound.
 
@@ -51,9 +51,10 @@ on a bound.
 | --min -1 --max 1.5 --reg 0.1 | 0.5484 | 5.015 | 0.1 / 4 |
 | --min -2 --max 2 | 0.4882 | 4.949 | 0.6 / 10 |
 
-Chosen: `fRegularization=0.01`, `fMin=-1.0`, `fMax=1.5`. Allowing negative values helps most (0.559 to 0.496); a
-higher upper bound lowers atBound. Lower regularization fits slightly better but pins over 5 % of the sliders to a
-bound (limit 9.8 of 196); `--min -2 --max 2` is only 0.004 better, so the tighter range stays.
+Selection rule: the setting with the smallest mean error whose average atBound stays under 5 % of the UBE sliders
+(9.8 of 196). Chosen: `fRegularization=0.01`, `fMin=-2.0`, `fMax=2.0` (mean error 0.4882, atBound 0.6). Allowing
+negative values helps most (0.559 to 0.496); a wider range lowers atBound. Lower regularization fits slightly better
+but pins over 5 % of the sliders to a bound.
 
 ## 0. Installation
 
