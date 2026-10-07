@@ -6,7 +6,7 @@ Stand: 2026-10-07 · Status: Entwurf zur Freigabe · Baut auf
 ## Ziel
 
 Im UBE-Modus zeigt RaceMenu nur UBE-Kopfteile (Playable-Filter aus Spec A). Augen-Mods
-(Eyes of Aber, Nouveaux Eyes of Beauty usw.) sind damit für den UBE-Kopf nicht wählbar,
+sind damit für den UBE-Kopf nicht wählbar,
 obwohl ihre Texturen meist auf das Vanilla-UV-Layout passen. UBE-Comp macht diese Augen im
 UBE-Modus wählbar: Der Spieler bekommt das UBE-Augen-Mesh mit den Texturen des Mods.
 
@@ -25,7 +25,7 @@ Nicht in v1: Brauen (UBE-Brauen haben ein eigenes UV-Layout), Narben, NPCs.
   zeigt Vanilla-Augen-Texturen aber korrekt (Iris mittig und rund). UBE selbst kombiniert
   es mit Vanilla-Texturen. `eyesfemale_8_1.nif` hat ein drittes Layout mit eigenen
   Texturen. (Korrigiert nach der Kalibrierung, Plan 3 Task 7.)
-- Umfrage in einer großen Liste (NYA): 4731 spielbare Augen-Kopfteile (mit Overrides).
+- Umfrage in einer großen Modliste: 4731 spielbare Augen-Kopfteile (mit Overrides).
   Die meisten nutzen `eyesmale.nif` / `eyesfemale.nif` (1391 / 1340), dazu
   `eyeballsmale/female` (je 318), Beast-Meshes und wenige Mod-eigene Meshes.
   Insgesamt etwa 20 bis 30 verschiedene Meshes.
@@ -48,7 +48,8 @@ Nicht in v1: Brauen (UBE-Brauen haben ein eigenes UV-Layout), Narben, NPCs.
 Augen-Meshes sind klein und wenige, die Einstufung dauert Millisekunden.
 
 - Kandidaten: spielbare Augen-Kopfteile, die nicht UBE-gemacht sind (Regel aus
-  `Records::RecordMenuParts`) und für mindestens eine gemappte Vanilla-Rasse gelten.
+  `Records::RecordMenuParts`) und für mindestens eine gemappte Vanilla-Rasse gelten, ohne Augen-Kopfteile des
+  Basisspiels (Skyrim.esm, Update.esm, DLC-Masters); für diese hat UBE eigene Augen.
 - Passend heißt: Die Texturen des Kopfteils sind für das Vanilla-Augen-Layout gemacht.
   Erkennbar daran, dass sein Mesh das Vanilla-Layout hat.
 - Referenz: die Standard-Augen der gemappten Vanilla-Rassen (beide Geschlechter), gelesen
@@ -70,12 +71,12 @@ Augen-Meshes sind klein und wenige, die Einstufung dauert Millisekunden.
 - Passende Augen zählen im UBE-Modus als UBE-Version und bleiben sichtbar.
 - Im Vanilla-Modus ändert sich nichts.
 - Unpassende fremde Augen bleiben im UBE-Modus ausgeblendet.
-- Ist die Einstufung fertig, ruft sie `Records::FilterRaceMenu(State::IsUBE())` erneut auf
-  (über die Task-Queue im Hauptthread).
+- Die Einstufung läuft synchron bei Data Loaded, vor jedem Filter-Aufruf (der Filter läuft
+  beim Laden und beim Umschalten).
 - `Logic::HideInRaceMenu` bekommt einen Parameter `ubeCompatible`. Die Regel bleibt eine
   reine Funktion mit Unit-Test.
 - `BodySwap::ReapplyForRace` akzeptiert passende Augen ebenfalls als gültig für die
-  UBE-Rasse. Ein Vampirwechsel tauscht sie dann nicht aus.
+  UBE-Rasse. Bei einem Rassenwechsel bleiben sie, wenn das Kopfteil für die neue Rasse gilt.
 
 ### 3. Mesh-Tausch am Datensatz
 
@@ -90,8 +91,14 @@ Augen-Meshes sind klein und wenige, die Einstufung dauert Millisekunden.
   lesen danach die getauschten Pfade ohne eigenen Eingriff.
 - Gespeichert wird weiter das Original-Kopfteil.
 - Kein Engine-Hook, keine Adresse.
-- Nebenwirkung: NPCs ohne FaceGen-Datei, die dasselbe Kopfteil tragen, bekommen im
-  UBE-Modus ebenfalls das UBE-Augen-Mesh. NPCs mit FaceGen-Datei sind nicht betroffen.
+- Nebenwirkung: Nur NPCs ohne FaceGen-Datei, die dasselbe Augen-Mod-Kopfteil tragen,
+  bekommen im UBE-Modus ebenfalls das UBE-Augen-Mesh (Basisspiel-Augen sind ausgenommen).
+  NPCs mit FaceGen-Datei sind nicht betroffen.
+- Vor dem Laden eines Spielstands (`kPreLoadGame`) schreibt `Eyes::Reset` alle Original-Pfade
+  zurück; das Laden baut also mit den Originalen, danach tauscht der Abgleich erneut.
+- Ein Mutex schützt Abgleich und Reset. Modell- und TRI-Felder werden nacheinander
+  geschrieben; ein Loader-Thread, der gerade einen Kopf aus Teilen baut, könnte in diesem
+  Moment neues Mesh mit altem TRI paaren (engine-notes §10.2/§10.3). Akzeptiertes Risiko.
 - Grenze: Das Ziel folgt dem Geschlecht beim letzten Abgleich. Ein Geschlechtswechsel in
   RaceMenu ohne Rassen- oder UBE-Wechsel greift erst nach dem nächsten Laden.
 

@@ -75,7 +75,9 @@ with the UBE mesh. That measured the vertex density instead of the layout (vanil
 vanilla subdivided once 0.094) and could never match.
 
 Run on 2026-10-07 on the same large mod list as before: 36 distinct playable eye meshes, none UBE-made, plus the UBE
-meshes `eyesfemale.nif` and `eyesfemale_8_1.nif` (3264 triangles each). Reference: vanilla `eyesfemale.nif`.
+meshes `eyesfemale.nif` and `eyesfemale_8_1.nif` (3264 triangles each). Reference: vanilla `eyesfemale.nif`. The run used the vanilla
+female eye mesh as the only reference; the plugin takes the best IoU over all vanilla default eye meshes (male scored 0.95
+against female in the research).
 
 | Class | Meshes | IoU range |
 |---|---|---|
@@ -209,9 +211,12 @@ layouts stay hidden. See "Offline eye calibration".
 | Look at those eyes from the front and from above and below. | Iris centred and round, no black edges visible (the UBE mesh has areas at the top and bottom without vanilla texture; the eyelids should cover them). | | E2 |
 | With the swapped eyes: blink, talk (dialogue expressions), move the RaceMenu eye sliders. | No distorted or torn eyes (the TRIs match the mesh). | | E3 |
 | Then look at a UBE NPC with the UBE default eyes. | Eyes unchanged (cache clean). | | E3 |
-| An NPC without FaceGen data wearing the same foreign eyes (e.g. a leveled NPC via `placeatme`). | In UBE mode: UBE eye mesh with the mod's textures, no crash. Known side effect, see README. | | E4 |
+| An NPC without FaceGen data wearing vanilla eyes (e.g. a leveled NPC via `placeatme`). | Unchanged. | | E4 |
+| An NPC without FaceGen data wearing the same eye-mod head part. | In UBE mode: UBE eye mesh with the mod's textures, no crash. Known side effect, see README. | | E4 |
 | Save and load. | The eyes stay. | | E5 |
-| UBE off, then on again. | Off: the same eyes with their own mesh on the vanilla head. On: as before. | | E5 |
-| Become a vampire with compatible foreign eyes. | Eyes stay if the head part is valid for the vampire race; otherwise the UBE default eyes. | | E6 |
+| UBE off, then on again. | UBE off: vanilla default eyes (the toggle resets head parts). Pick the same eye mod in RaceMenu: listed, own mesh on the vanilla head. UBE on again: UBE default eyes; pick it again: UBE mesh with the mod's textures. | | E5 |
+| Become a vampire with compatible foreign eyes, then cure. | Eyes stay if the part is valid for the vampire race, else UBE default eyes; cure: same rule back. | | E6 |
 | An eye mod with beast or its own layout (e.g. Khajiit eyes, or eyes with an eyelash shape). | Not listed in UBE mode. | | E7 |
 | NPCs with the same eyes. | Unchanged. | | E7 |
+| RaceMenu sculpt of swapped eyes in UBE mode, save, load with UBE off and on. | No broken eyes (SKEE may key sculpt data by the chargen TRI path, which is the swapped path in UBE mode). | | E8 |
+| `[Eyes] bEnabled=0` with a save wearing compatible eyes in UBE mode. | The eye mod's own mesh on the UBE head until other eyes are picked (documented limit). | | E9 |

@@ -511,6 +511,8 @@ If the swap writes to the shared `BGSHeadPart`, a second thread reading the same
 - queue the UBE mesh instead of the original (harmless), or
 - give an NPC without a FaceGen file the UBE eye mesh (cosmetic, only for NPCs that share the foreign eye record).
 
+The record swap writes the model and the three TRI paths one after another (not atomically): a concurrent from-parts NPC build can see a mixed pair (accepted, see `Eyes.cpp`).
+
 Memory safety then depends on the old `BSFixedString` staying alive. Restore from a held `RE::BSFixedString` copy, not from a `std::string`, so the old pool entry cannot be freed while another thread holds its pointer. [I]
 
 ### §10.4 Engine stream
@@ -521,7 +523,7 @@ Memory safety then depends on the old `BSFixedString` staying alive. Restore fro
   - The ctor (AE 71014+0x51) installs AE 71027 as `_readFn`. AE 71027 calls `Stream::DoRead` (vfunc 0x30, CL `include/RE/S/Stream.h:34`), adds its `a_read` to `streamPos` (+0x30) and returns it. The component sizes are ignored, so `size1 = 1` is irrelevant.
   - 0 at end of file is [I], as the normal `DoRead` contract.
   - **But `binary_read` is `protected`** (CL `include/RE/N/NiBinaryStream.h:52`), so `stream.binary_read(...)` does not compile. Use the public `read(buf, n)` and take the count from `tell()` (returns `streamPos`, the field AE 71027 advances) before and after the call. Alternatively, read `stream.stream->totalSize` bytes (CL `include/RE/S/StreamBase.h:77`).
-- **Paths relative to `meshes\`.** `TESModel::GetModel()` paths are relative to `meshes\` [V by data]. UBE's eye parts store `!UBE\Eyes\eyesfemale.nif` (string scan of `UBE_AllRace.esp`); the Plan 3 survey of NYA found `eyesfemale.nif` etc. AE 26836 passes the string unchanged to the FaceGen model loader. `BSResourceNiBinaryStream` needs the `meshes\` prefix (§2).
+- **Paths relative to `meshes\`.** `TESModel::GetModel()` paths are relative to `meshes\` [V by data]. UBE's eye parts store `!UBE\Eyes\eyesfemale.nif` (string scan of `UBE_AllRace.esp`); the Plan 3 survey of a large mod list found `eyesfemale.nif` etc. AE 26836 passes the string unchanged to the FaceGen model loader. `BSResourceNiBinaryStream` needs the `meshes\` prefix (§2).
 
 ### §10.5 Result
 
