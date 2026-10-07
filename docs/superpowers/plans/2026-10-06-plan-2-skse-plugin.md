@@ -4,9 +4,9 @@
 
 **Goal:** Das SKSE-Plugin `UBEComp.dll`. Es macht UBE zu einer Body-Option der Vanilla-Rasse (Toggle in RaceMenu, Skin-, Headpart- und Tint-Tausch, Rüstungs-Weiche über vier Stufen) und konvertiert fehlende Rüstungen im Hintergrund mit `ubeconv` aus Plan 1.
 
-**Architecture:** CommonLibSSE-NG (Fork alandtse, v7.5.4) als Submodul, MinHook für Detours. Das Build-Muster stammt aus dem bestehenden Projekt `isekai-hero-skyrim` des Nutzers. Die Spiel-Logik ist in reine, ohne Spiel testbare Funktionen (`plugin/Logic.*`) und dünne Engine-Schichten getrennt.
+**Architecture:** CommonLibSSE-NG (Fork alandtse, v7.5.4) als Submodul. Hooks sind ausschließlich Call-Site-Thunks über den SKSE-Trampolin (`SKSE::GetTrampoline().write_call<5>`), keine Detours am Funktionsanfang (Engine-Notizen §1: RCS und SKEE patchen dort). Das Build-Muster stammt aus dem bestehenden Projekt des Nutzers `%USERPROFILE%\Documents\GitHub\isekai-hero-skyrim` (nur lesen). Die Spiel-Logik ist in reine, ohne Spiel testbare Funktionen (`plugin/Logic.*`) und dünne Engine-Schichten getrennt.
 
-**Tech Stack:** wie Plan 1, zusätzlich CommonLibSSE-NG, MinHook, spdlog (über CommonLib), Papyrus-Compiler aus dem Creation Kit, Python 3 (ESP-Generator).
+**Tech Stack:** wie Plan 1, zusätzlich CommonLibSSE-NG, spdlog (über CommonLib), SimpleIni, Papyrus-Compiler aus dem Creation Kit, Python 3 (ESP-Generator, BSA-Extraktor).
 
 **Voraussetzung:** Plan 1 ist abgeschlossen. Insbesondere stehen in `docs/measurements/baseline.md` die Entscheidungen zu B1, B2 und B7.
 
@@ -15,7 +15,13 @@
 ## Global Constraints
 
 - Alle Global Constraints aus Plan 1 gelten (GPL-3, Englisch für Persistentes, `dstNr`-Identität, Privacy-Check vor jedem Commit und Push, keine Testdaten im Repo).
-- Zielversion: Skyrim **1.7.104** (Testsystem des Nutzers) und 1.6.1170 über Address Library. Keine festen Adressen, nur `REL::RelocationID`/`REL::VariantID`.
+- Zielversion: Skyrim **1.6.1170** (Testsystem des Nutzers: MO2-Liste NYA) und 1.7.104 über Address Library. Keine festen Adressen, nur `REL::RelocationID`/`REL::VariantID`.
+- **Jeder Call-Site-Hook prüft zur Laufzeit, dass an der Stelle ein `0xE8` steht, bevor er schreibt.** Sonst gibt es einen Log-Eintrag, und das Feature bleibt aus. Die Stellen sind nur auf 1.7.104 statisch geprüft, denn 1.6.1170 ist auf der Platte verschlüsselt (Engine-Notizen §1).
+- Engine-Fakten (IDs, Offsets, Membernamen) stehen in `docs/research/engine-notes.md`. Weicht ein CommonLib-Name ab, wird er in `extern/CommonLibSSE-NG/include/RE/` nachgeschlagen und im Report festgehalten.
+- Fremder Quellcode (RaceSwapper, DAV, RCS, SKEE) wird gelesen, nie kopiert. Die Lizenz von RaceSwapper ist ungeprüft.
+- **Tests im Spiel werden in diesem Durchgang nicht ausgeführt.** Der Nutzer kann gerade nicht testen. Jeder Schritt „Test im Spiel“ bzw. „im Spiel prüfen lassen“ wird stattdessen als Checkliste in `docs/TESTING.md` übernommen (Task 10). Ein Task gilt als fertig, wenn `BUILD_OK` erreicht ist, die Tests grün sind und die Review besteht.
+- Einstellungen liegen in `SKSE\Plugins\UBEComp.ini` (Task 2).
+- Das Deploy-Ziel kommt aus der Umgebungsvariable `UBECOMP_DEPLOY` (MO2-Mod-Ordner). Sie wird in der ungetrackten `build.local.bat` gesetzt. Ohne sie wird nur gebaut und getestet, nicht deployt.
 - **Privacy in Binärdateien:** `/PDBALTPATH:%_PDB%` an jedem Target. Die `.pdb` wird nie ausgeliefert. Vor jedem Paketbau sucht `tools/privacy-check-dist.sh` (Task 10) im gebauten Paket nach dem Namen.
 - Das Spiel darf nie wegen UBEComp abstürzen. Jede Engine-Schicht fängt Ausnahmen ab und protokolliert sie, jeder Hook hat einen Rückfall auf das Originalverhalten.
 - Logs: `UBEComp.log` und `UBEComp_Unconverted.txt` in `SKSE::log::log_directory()`.
@@ -31,17 +37,21 @@
 | `plugin/PCH.h` | CommonLib-Setup (Muster aus isekai) |
 | `plugin/main.cpp` | `SKSEPluginLoad`, Logger, Messaging, Registrierung |
 | `plugin/Logic.h`, `plugin/Logic.cpp` | reine Funktionen: Rassen-EDID, Pfad-Normalisierung, Weiche, Slot-Regel, Manifest, Projekt-Schlüssel, Zeroed-Check |
-| `plugin/State.h`, `plugin/State.cpp` | Flag „Spieler ist UBE“ und Co-Save |
+| `plugin/State.h`, `plugin/State.cpp` | Flag „Spieler ist UBE“, Co-Save und Einstellungen aus `UBEComp.ini` |
+| `plugin/Hook.h` | `WriteCallChecked`: Call-Site-Thunk mit `0xE8`-Prüfung (Task 6, auch von Task 7 genutzt) |
+| `data/SKSE/Plugins/UBEComp.ini` | Standard-Einstellungen |
+| `build.local.bat` | ungetrackt (`.gitignore`), setzt `UBECOMP_DEPLOY` |
+| `tools/extract_bsa.py` | zieht `RaceMenuBase.psc` für den Papyrus-Compiler aus `RaceMenu.bsa` (nur Build-Hilfe, nichts davon geht ins Repo oder Paket) |
 | `plugin/Records.h`, `plugin/Records.cpp` | RaceMap und RecordPatch nach dem Laden der Daten |
 | `plugin/BodySwap.h`, `plugin/BodySwap.cpp` | Skin- und Headpart-Tausch, 3D neu aufbauen, Papyrus-API |
-| `plugin/ArmorSelect.h`, `plugin/ArmorSelect.cpp` | Hooks für AA-Auswahl und Mesh-Pfad, Slot 53, Unconverted-Log |
-| `plugin/TintSwap.h`, `plugin/TintSwap.cpp` | Tint-Liste tauschen (RaceMenu offen), Layer neu aufbauen |
+| `plugin/ArmorSelect.h`, `plugin/ArmorSelect.cpp` | Call-Site-Hooks für AA-Auswahl (inkl. DAV-Fall), Pfad-Umleitung über eigene Modelle, Slot 53, Unconverted-Log |
+| `plugin/TintSwap.h`, `plugin/TintSwap.cpp` | FaceRelatedData des Spielers auf die UBE-Rasse umleiten, Tint-Layer neu aufbauen, Gesicht neu erzeugen |
 | `plugin/RaceEvents.h`, `plugin/RaceEvents.cpp` | Reaktion auf Rassenwechsel |
 | `plugin/AutoConvert.h`, `plugin/AutoConvert.cpp` | ProjectIndex, Manifest-Datei, ConvertQueue, 3D-Refresh |
 | `tests/test_logic.cpp` | Tests für `plugin/Logic.cpp` (laufen in `ubeconv-tests`) |
 | `papyrus/UBEComp.psc`, `papyrus/UBEComp_RaceMenu.psc` | native API, RaceMenu-Slider |
 | `tools/make_esp.py` | erzeugt `UBEComp.esp` (Quest + Script, ESL-Flag) |
-| `data/meshes/actors/character/facegenmorphs/UBEComp.esp/races.ini` | Gesichts-Slider für Vanilla-Rassen (Form nach Recherche P4) |
+| `data/meshes/actors/character/facegenmorphs/UBEComp.esp/races.ini` | Gesichts-Slider für Vanilla-Rassen, verweist auf UBEs `JohnWick.ini` (P4 gelöst) |
 | `docs/research/engine-notes.md` | Ergebnis von Task 1 |
 | `package.ps1`, `tools/privacy-check-dist.sh` | Paketbau und Binär-Privacy-Check |
 
@@ -63,7 +73,7 @@ Quellen (nur lesen, nichts kopieren außer den Fakten):
 - BodySlide/Outfit Studio: github.com/ousnius/BodySlide-and-Outfit-Studio (`BODYTRI`)
 - Champollion (Papyrus-Decompiler) für die `.pex` aus UBE
 
-- [ ] **Step 1: Fragen beantworten und in `docs/research/engine-notes.md` festhalten**
+- [x] **Step 1: Fragen beantworten und in `docs/research/engine-notes.md` festhalten**
 
 ```markdown
 # Engine notes (research for plan 2)
@@ -107,13 +117,16 @@ Quellen (nur lesen, nichts kopieren außer den Fakten):
 - Vertex count of the 3BA body shape in those projects (cut bodies differ, so only a hint).
 ```
 
-- [ ] **Step 2: Gate. Dem Nutzer die Antworten zusammenfassen und Plan 2 überarbeiten**
+- [x] **Step 2: Gate. Dem Nutzer die Antworten zusammenfassen und Plan 2 überarbeiten**
 
-Mit den Ergebnissen aus §1–§9 werden Task 6 (ArmorSelect), Task 7 (TintSwap) und die markierten Stellen in Task 5 mit exaktem Code nachgetragen (`superpowers:writing-plans`, gleiche Datei). Erst danach geht es mit Task 5 weiter. Task 2 bis 4 hängen nicht davon ab und dürfen parallel laufen.
+Erledigt am 2026-10-07. Die Entscheidungen des Nutzers am Gate:
+- **3BA-Beleg (B4):** Teile ohne Beleg werden trotzdem als 3BA konvertiert. Ein INI-Schalter (`bConvertUnknown`) stellt das ab. Jede Konvertierung ohne Beleg steht im Log.
+- **TintSwap:** wird jetzt nach dem RaceSwapper-Muster gebaut (Umleitung der FaceRelatedData), auf Verdacht und vor den Tests P2/P3.
+- **Testsystem:** NYA über MO2, Skyrim 1.6.1170. Das Deploy geht in einen eigenen MO2-Mod-Ordner.
 
-Offene Prüfpunkte, die einen Test im Spiel brauchen (P1, P2, P7, B6), werden dem Nutzer als Testanleitung übergeben. Sie blockieren das Schreiben, aber nicht das Bauen.
+Offene Prüfpunkte, die einen Test im Spiel brauchen, sind P1, P2, P3, P-A1, P-A2, P-A6, P7 und B6. Sie gehen gesammelt in `docs/TESTING.md` (Task 10). Sie blockieren das Bauen nicht.
 
-- [ ] **Step 3: Commit** (Privacy-Check, Message `docs: engine research notes for the SKSE plugin`)
+- [x] **Step 3: Commit** (Privacy-Check, Message `docs: engine research notes for the SKSE plugin`)
 
 ---
 
@@ -122,10 +135,11 @@ Offene Prüfpunkte, die einen Test im Spiel brauchen (P1, P2, P7, B6), werden de
 **Files:**
 - Submodule: `extern/CommonLibSSE-NG`
 - Create: `plugin/PCH.h`, `plugin/main.cpp`, `plugin/State.h`, `plugin/State.cpp`
-- Modify: `CMakeLists.txt`, `vcpkg.json`, `build.bat`
+- Create: `data/SKSE/Plugins/UBEComp.ini`
+- Modify: `CMakeLists.txt`, `vcpkg.json`, `build.bat` (`build.local.bat` steht schon in `.gitignore`)
 
 **Interfaces:**
-- Produces: Target `UBEComp` (DLL). `namespace UBEComp::State { bool IsUBE(); void SetUBE(bool); void Install(); }`. Co-Save-ID `'UBEC'`, Record `'STAT'` Version 1 mit einem Byte.
+- Produces: Target `UBEComp` (DLL). `namespace UBEComp::State { bool IsUBE(); void SetUBE(bool); void Install(); struct Settings; const Settings& GetSettings(); void LoadSettings(); }`. Co-Save-ID `'UBEC'`, Record `'STAT'` Version 1 mit einem Byte. `Settings { bool slot53Rule = false; bool autoConvert = true; bool convertUnknown = true; }`.
 
 - [ ] **Step 1: Submodul und Abhängigkeiten**
 
@@ -138,10 +152,10 @@ git -C extern/CommonLibSSE-NG checkout v7.5.4
 `vcpkg.json`, `dependencies` ersetzen durch:
 
 ```json
-["nanoflann", "tinyxml2", "minhook", "spdlog", "fmt", "directxtk", "directxmath", "rapidcsv", "simpleini", "xbyak"]
+["nanoflann", "tinyxml2", "spdlog", "fmt", "directxtk", "directxmath", "rapidcsv", "simpleini", "xbyak"]
 ```
 
-Die Liste übernimmt die CommonLib-relevanten Pakete aus `isekai-hero-skyrim/vcpkg.json`. Meldet CMake beim Configure ein fehlendes Paket, ergänzt man genau dieses.
+Die Liste übernimmt die CommonLib-relevanten Pakete aus `isekai-hero-skyrim/vcpkg.json`, ohne MinHook. Meldet CMake beim Configure ein fehlendes Paket, ergänzt man genau dieses.
 
 - [ ] **Step 2: `CMakeLists.txt` erweitern** (nach den ubeconv-Targets)
 
@@ -152,7 +166,7 @@ set(SKSE_SUPPORT_XBYAK OFF CACHE BOOL "" FORCE)
 add_subdirectory(extern/CommonLibSSE-NG)
 get_target_property(COMMONLIB_SRC_DIR CommonLibSSE SOURCE_DIR)
 include(${COMMONLIB_SRC_DIR}/cmake/CommonLibSSE.cmake)
-find_package(minhook CONFIG REQUIRED)
+find_path(SIMPLEINI_INCLUDE_DIRS "SimpleIni.h" REQUIRED)
 
 add_commonlibsse_plugin(
     UBEComp
@@ -164,8 +178,8 @@ add_commonlibsse_plugin(
         plugin/State.h
 )
 target_compile_features(UBEComp PRIVATE cxx_std_23)
-target_link_libraries(UBEComp PRIVATE ubeconv minhook::minhook)
-target_include_directories(UBEComp PRIVATE plugin)
+target_link_libraries(UBEComp PRIVATE ubeconv)
+target_include_directories(UBEComp PRIVATE plugin ${SIMPLEINI_INCLUDE_DIRS})
 target_precompile_headers(UBEComp PRIVATE plugin/PCH.h)
 target_compile_definitions(UBEComp PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 if (MSVC)
@@ -200,11 +214,22 @@ namespace UBEComp::State {
     bool IsUBE();
     void SetUBE(bool on);  // flag only; BodySwap applies it
     void Install();        // registers the co-save callbacks
+
+    // Data\SKSE\Plugins\UBEComp.ini, read once at plugin load.
+    struct Settings {
+        bool slot53Rule = false;     // [General] bSlot53Rule: body armor also hides slot 53 (fallback for P1)
+        bool autoConvert = true;     // [AutoConvert] bEnabled
+        bool convertUnknown = true;  // [AutoConvert] bConvertUnknown: convert parts without 3BA evidence
+    };
+    const Settings& GetSettings();
+    void LoadSettings();
 }
 ```
 
 ```cpp
 #include "State.h"
+
+#include <SimpleIni.h>
 
 #include <atomic>
 
@@ -243,10 +268,27 @@ namespace UBEComp::State {
         }
 
         void OnRevert(SKSE::SerializationInterface*) { g_ube = false; }
+
+        Settings g_settings;
     }  // namespace
 
     bool IsUBE() { return g_ube; }
     void SetUBE(bool on) { g_ube = on; }
+
+    const Settings& GetSettings() { return g_settings; }
+
+    void LoadSettings() {
+        CSimpleIniA ini;
+        // A missing file keeps the defaults; the shipped ini only documents them.
+        if (ini.LoadFile("Data/SKSE/Plugins/UBEComp.ini") < 0) {
+            logger::info("Settings: UBEComp.ini not found, using defaults");
+        }
+        g_settings.slot53Rule = ini.GetBoolValue("General", "bSlot53Rule", g_settings.slot53Rule);
+        g_settings.autoConvert = ini.GetBoolValue("AutoConvert", "bEnabled", g_settings.autoConvert);
+        g_settings.convertUnknown = ini.GetBoolValue("AutoConvert", "bConvertUnknown", g_settings.convertUnknown);
+        logger::info("Settings: slot53Rule {}, autoConvert {}, convertUnknown {}", g_settings.slot53Rule,
+                     g_settings.autoConvert, g_settings.convertUnknown);
+    }
 
     void Install() {
         auto* s = SKSE::GetSerializationInterface();
@@ -287,34 +329,86 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse) {
     SKSE::Init(a_skse);
     InitLogger();
     logger::info("UBEComp loaded, runtime {}", a_skse->RuntimeVersion().string());
+    UBEComp::State::LoadSettings();
     UBEComp::State::Install();
     SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
     return true;
 }
 ```
 
-- [ ] **Step 6: `build.bat` um das Deploy erweitern**
+- [ ] **Step 6: `data/SKSE/Plugins/UBEComp.ini`**
 
-Den Deploy-Block aus `isekai-hero-skyrim/build.bat` übernehmen und anpassen:
-- Abbruch bei laufendem `SkyrimSE.exe` (`DEPLOY_FAILED`)
-- Kopie von `build\UBEComp.dll` und `.pdb` nach `%SKYRIM_DATA%\SKSE\Plugins`
-- `SKYRIM_DATA` mit dem Steam-Standardpfad als Rückfall
+```ini
+; UBEComp settings. Delete a line to get its default.
+[General]
+; 1 = body armor (slot 32) also hides slot 53. Only needed if the UBE torso clips through armor.
+bSlot53Rule=0
 
-Die `.pdb` nur lokal deployen, nie paketieren. `ctest` bleibt vor dem Deploy.
+[AutoConvert]
+; 1 = convert 3BA armor to UBE on first equip (cached in meshes\!UBEGen).
+bEnabled=1
+; 1 = also convert parts without proof that they are 3BA (assumed 3BA, noted in UBEComp.log).
+bConvertUnknown=1
+```
 
-- [ ] **Step 7: Bauen und im Spiel prüfen lassen**
+- [ ] **Step 7: `build.bat` um das Deploy erweitern**
+
+Hinter `ctest` und vor `echo BUILD_OK` einfügen. Das Muster stammt aus `isekai-hero-skyrim/build.bat`: lautes Scheitern bei laufendem Spiel, die INI nur beim ersten Mal kopieren. Das Ziel ist ein MO2-Mod-Ordner, den der Nutzer einmal aktiviert.
+
+```bat
+REM Deploy target: a MO2 mod folder, set in the untracked build.local.bat, e.g.
+REM   set "UBECOMP_DEPLOY=<MO2 instance>\mods\UBEComp"
+REM Without it, build and test only (worktrees, CI).
+if exist "%~dp0build.local.bat" call "%~dp0build.local.bat"
+if not defined UBECOMP_DEPLOY (
+  echo deploy skipped: UBECOMP_DEPLOY not set
+  goto :done
+)
+
+REM A running Skyrim holds the DLL open; a silent copy failure would test stale code.
+tasklist /FI "IMAGENAME eq SkyrimSE.exe" 2>nul | find /I "SkyrimSE.exe" >nul
+if not errorlevel 1 goto :game_running
+
+set "PLUGINS=%UBECOMP_DEPLOY%\SKSE\Plugins"
+if not exist "%PLUGINS%" mkdir "%PLUGINS%"
+copy /Y "%~dp0build\UBEComp.dll" "%PLUGINS%\" >nul
+if errorlevel 1 goto :copy_failed
+REM The .pdb is deployed locally for crash logs, never packaged.
+copy /Y "%~dp0build\UBEComp.pdb" "%PLUGINS%\" >nul
+if errorlevel 1 goto :copy_failed
+REM Seed the ini once; the tester edits the deployed copy.
+if not exist "%PLUGINS%\UBEComp.ini" copy "%~dp0data\SKSE\Plugins\UBEComp.ini" "%PLUGINS%\" >nul
+echo Deployed UBEComp.dll -^> %UBECOMP_DEPLOY%
+
+:done
+echo BUILD_OK
+exit /b 0
+
+:game_running
+echo DEPLOY_FAILED: Skyrim is running and holding UBEComp.dll open. Close the game, then build again.
+exit /b 1
+
+:copy_failed
+echo DEPLOY_FAILED: could not copy into %UBECOMP_DEPLOY%
+exit /b 1
+```
+
+Die bisherige letzte Zeile `echo BUILD_OK` entfällt (sie steht jetzt unter `:done`). `build.local.bat` liegt nur im Haupt-Checkout und ist ignoriert. Spätere Tasks (5, 10) ergänzen den Deploy-Block um ESP, Skripte und `races.ini`.
+
+- [ ] **Step 8: Bauen und im Spiel prüfen lassen**
 
 Run: `cmd //c build.bat`
-Expected: `BUILD_OK`, die DLL liegt im Plugins-Ordner.
+Expected: `BUILD_OK`. Im Worktree erscheint zusätzlich `deploy skipped`.
 
-Dann den Nutzer bitten, das Spiel zu starten und einen Spielstand zu laden. Erwartet in `UBEComp.log`:
-- `UBEComp loaded, runtime 1.7.104.0`
+Der Test im Spiel ist gesammelt in `docs/TESTING.md` (Task 10). Erwartet in `UBEComp.log`:
+- `UBEComp loaded, runtime 1.6.1170.0`
+- `Settings: …`
 - `data loaded`
 - `State: loaded, UBE off`
 
-Falls der Nutzer über MO2 startet, liegt das Log laut isekai-Erfahrung unter `Documents\My Games\Skyrim.INI\SKSE\`. Dort zuerst nachsehen.
+Unter MO2 liegt das Log laut isekai-Erfahrung unter `Documents\My Games\Skyrim.INI\SKSE\`, sonst unter `Documents\My Games\Skyrim Special Edition\SKSE\`.
 
-- [ ] **Step 8: Commit** (Privacy-Check, Message `feat(plugin): SKSE plugin scaffold with co-save state`)
+- [ ] **Step 9: Commit** (Privacy-Check, Message `feat(plugin): SKSE plugin scaffold with co-save state and settings`)
 
 ---
 
@@ -335,6 +429,8 @@ Falls der Nutzer über MO2 startet, liegt das Log laut isekai-Erfahrung unter `D
   - `bool NeedsConversion(const ManifestEntry* existing, std::uint64_t size, std::uint64_t mtime, std::uint32_t converterVersion)`
   - `std::string ProjectKey(std::string_view outputPath, std::string_view outputFile)` und `std::string ProjectKeyForMesh(std::string_view normalizedMesh)` (entfernt `_0`/`_1` und `.nif`)
   - `bool IsZeroedBuild(const std::vector<ubeconv::Vector3>& built, const std::vector<ubeconv::Vector3>& base, float tolerance)`
+  - `bool IsHeadItem(std::uint32_t armorSlotMask)`: Kopf-Teil laut B2-Entscheidung (Slots 30, 31, 41, 42, 43 ohne Slot 32), wird nicht konvertiert
+  - `struct ShapeInfo { std::string name; std::size_t vertexCount; }` und `bool Has3BAEvidence(const std::vector<ShapeInfo>& shapes, const std::vector<std::string>& projectSliders)` (Engine-Notizen §9)
 
 - [ ] **Step 1: Failing Tests**
 
@@ -405,6 +501,22 @@ TEST(IsZeroedBuild_Tolerance) {
     CHECK(!IsZeroedBuild({{0, 0, 0.5f}, {1, 1, 1}}, base, 0.05f));
     CHECK(!IsZeroedBuild({{0, 0, 0}}, base, 0.05f));  // different vertex count
 }
+
+TEST(IsHeadItem_HeadSlotsWithoutBody) {
+    constexpr std::uint32_t k30 = 1u << 0, k31 = 1u << 1, k32 = 1u << 2, k35 = 1u << 5, k43 = 1u << 13;
+    CHECK(IsHeadItem(k30 | k31));    // helmet
+    CHECK(IsHeadItem(k43));          // ears
+    CHECK(!IsHeadItem(k31 | k32));   // hooded robe: body item
+    CHECK(!IsHeadItem(k35));         // amulet
+}
+
+TEST(Has3BAEvidence_ShapeNameVertexCountOrSlider) {
+    CHECK(Has3BAEvidence({{"3BA_Vagina", 10}}, {}));
+    CHECK(Has3BAEvidence({{"Body", 18436}}, {}));
+    CHECK(Has3BAEvidence({{"Cuirass", 900}}, {"Breasts", "ClitSwell_v2"}));
+    CHECK(!Has3BAEvidence({{"CBBE", 13554}}, {"Breasts", "MuscleBack_v2"}));
+    CHECK(!Has3BAEvidence({}, {}));
+}
 ```
 
 - [ ] **Step 2: Bauen, Fehlschlag prüfen**
@@ -460,6 +572,16 @@ namespace UBEComp::Logic {
 
     // The user's built UBE body equals the zeroed base shape within tolerance (game units).
     bool IsZeroedBuild(const std::vector<ubeconv::Vector3>& built, const std::vector<ubeconv::Vector3>& base, float tolerance);
+
+    // B2 decision (docs/measurements/baseline.md): head items stay unconverted in v1.
+    bool IsHeadItem(std::uint32_t armorSlotMask);
+
+    struct ShapeInfo {
+        std::string name;
+        std::size_t vertexCount = 0;
+    };
+    // Engine notes §9: a shape named "3BA*", the full 3BA body vertex count, or a 3BA-only slider.
+    bool Has3BAEvidence(const std::vector<ShapeInfo>& shapes, const std::vector<std::string>& projectSliders);
 }
 ```
 
@@ -570,6 +692,26 @@ namespace UBEComp::Logic {
         }
         return true;
     }
+
+    bool IsHeadItem(std::uint32_t mask) {
+        // slots 30, 31, 41, 42, 43 (bit = slot - 30)
+        constexpr std::uint32_t kHead = (1u << 0) | (1u << 1) | (1u << 11) | (1u << 12) | (1u << 13);
+        return (mask & kHead) && !(mask & kSlot32);
+    }
+
+    bool Has3BAEvidence(const std::vector<ShapeInfo>& shapes, const std::vector<std::string>& sliders) {
+        // 0 % false positives on the 7,073 NYA slider sets (engine notes §9)
+        constexpr std::array<std::string_view, 6> k3baSliders{"Labiaprotrude", "Labiaprotrudeback", "Clit",
+                                                               "ClitSwell_v2",  "AnalTexPos_v2",     "AnalTexPosRe_v2"};
+        constexpr std::size_t k3baBodyVerts = 18436;
+        for (const auto& s : shapes) {
+            if (Lower(s.name).starts_with("3ba") || s.vertexCount == k3baBodyVerts) return true;
+        }
+        for (const auto& name : sliders) {
+            if (std::find(k3baSliders.begin(), k3baSliders.end(), name) != k3baSliders.end()) return true;
+        }
+        return false;
+    }
 }
 ```
 
@@ -580,7 +722,7 @@ In `CMakeLists.txt`: `target_sources(ubeconv PRIVATE plugin/Logic.cpp)` und `tar
 - [ ] **Step 5: Bauen und testen**
 
 Run: `cmd //c build.bat`
-Expected: sieben neue Tests `PASS`, `BUILD_OK`.
+Expected: neun neue Tests `PASS`, `BUILD_OK`.
 
 - [ ] **Step 6: Commit** (Privacy-Check, Message `feat(plugin): game-independent rules for races, redirects, slots and manifest`)
 
@@ -730,13 +872,13 @@ Ohne UBE (Plugin deaktiviert) erwartet: `UBE_AllRace.esp not loaded, UBEComp dis
 ### Task 5: BodySwap, Papyrus-API, ESP und RaceMenu-Slider
 
 **Files:**
-- Create: `plugin/BodySwap.h`, `plugin/BodySwap.cpp`, `papyrus/UBEComp.psc`, `papyrus/UBEComp_RaceMenu.psc`, `tools/make_esp.py`, `data/meshes/actors/character/facegenmorphs/UBEComp.esp/races.ini`
-- Modify: `plugin/main.cpp`, `CMakeLists.txt`
+- Create: `plugin/BodySwap.h`, `plugin/BodySwap.cpp`, `papyrus/UBEComp.psc`, `papyrus/UBEComp_RaceMenu.psc`, `tools/make_esp.py`, `tools/extract_bsa.py`, `data/meshes/actors/character/facegenmorphs/UBEComp.esp/races.ini`
+- Modify: `plugin/main.cpp`, `CMakeLists.txt`, `build.bat`
 
 **Interfaces:**
 - Consumes: `State`, `Records`, Engine-Notizen §5 und §6.
 - Produces:
-  - `namespace UBEComp::BodySwap { bool Apply(bool on); void ReapplySkin(); }`
+  - `namespace UBEComp::BodySwap { bool Apply(bool on); void ReapplySkin(); void RegisterPapyrus(); void Rebuild3D(); void SwapHeadParts(RE::TESNPC*, RE::TESRace*); }`
   - Papyrus: `Bool Function SetUBE(Bool abOn) global native`, `Bool Function IsUBE() global native`, `Bool Function IsSupported() global native` im Script `UBEComp`.
 
 - [ ] **Step 1: `papyrus/UBEComp.psc`**
@@ -753,7 +895,7 @@ Bool Function IsSupported() global native
 
 - [ ] **Step 2: `papyrus/UBEComp_RaceMenu.psc`**
 
-Die exakten Signaturen von `RaceMenuBase` stehen in Engine-Notizen §5. Das Gerüst unten nutzt die dort zu bestätigenden Namen `OnSliderRequest`, `OnSliderChanged`, `AddSliderEx` und `CATEGORY_BODY`. Weichen die Namen ab, werden die aus §5 übernommen. Die Logik bleibt: ein Slider 0/1, ein Callback-Name, beim Ändern `SetUBE` aufrufen.
+Signaturen laut Engine-Notizen §5 (RaceMenu 0.4.19.16). `AddSliderEx` erwartet als Kategorie einen String-Schlüssel, deshalb nutzt das Skript die ältere Form `AddSlider(name, section, callback, min, max, interval, position)` mit `CATEGORY_BODY` (int 4).
 
 ```papyrus
 Scriptname UBEComp_RaceMenu extends RaceMenuBase
@@ -766,7 +908,7 @@ Event OnSliderRequest(Actor player, ActorBase playerBase, Race actorRace, Bool i
 		If UBEComp.IsUBE()
 			value = 1.0
 		EndIf
-		AddSliderEx("UBE Body", CATEGORY_BODY, CALLBACK, 0.0, 1.0, 1.0, value)
+		AddSlider("UBE Body", CATEGORY_BODY, CALLBACK, 0.0, 1.0, 1.0, value)
 	EndIf
 EndEvent
 
@@ -843,17 +985,29 @@ Vor dem Commit gegen UESP prüfen: Feldreihenfolge von QUST (`EDID`, `VMAD`, `FU
 
 - [ ] **Step 4: BodySwap implementieren**
 
-Die engine-abhängigen Aufrufe aus Engine-Notizen §6 einsetzen: Skin setzen, Standard-Headparts der Rasse, Morph-Reset, 3D neu aufbauen. Feste Logik:
+Die Abfolge spiegelt RaceMenus eigenes Preset-Laden (Engine-Notizen §5, §6):
+1. Skin setzen.
+2. Standard-Headparts der Zielrasse per `ChangeHeadPart`.
+3. Vanilla-Gesichts-Morphs zurücksetzen.
+4. Änderung markieren, damit der Spielstand die Headparts speichert.
+5. 3D im Haupt-Thread mit `DoReset3D(true)` neu aufbauen.
+
+Sculpt-Daten von RaceMenu bleiben bestehen, denn es gibt dafür keine API (bekannte Grenze, README). `SetSkinFromTint` entfällt, weil die Gesichts-Neuerzeugung in Task 7 die Hautfarbe mit aktualisiert.
 
 ```cpp
 #pragma once
 
 namespace UBEComp::BodySwap {
-    // Switches the player; false if unsupported race or plugin disabled. Main thread only.
+    // Switches the player; false if unsupported race or plugin disabled. Called from the Papyrus VM
+    // (like SKSE's own ActorBase natives) or the main thread; the 3D rebuild is queued to the main thread.
     bool Apply(bool on);
     // After loading a save: put the UBE skin back if the flag is set (idempotent).
     void ReapplySkin();
     void RegisterPapyrus();
+    // Full body and head rebuild of the player, queued to the main thread. Also used by AutoConvert.
+    void Rebuild3D();
+    // Default head parts of `race` for the NPC's sex.
+    void SwapHeadParts(RE::TESNPC* npc, RE::TESRace* race);
 }
 ```
 
@@ -863,13 +1017,17 @@ namespace UBEComp::BodySwap {
 #include "Records.h"
 #include "State.h"
 
+#include <algorithm>
+
 namespace UBEComp::BodySwap {
 
     namespace {
-        // Engine notes §6: replace with the confirmed calls for default head parts of
-        // `race` and sex, ChangeHeadPart, face morph reset and the 3D/face rebuild.
-        void SwapHeadParts(RE::TESNPC* npc, RE::TESRace* race);
-        void Rebuild3D(RE::PlayerCharacter* player);
+        // Vanilla chargen morphs and presets; RaceMenu's sculpt data has no API and stays (README).
+        void ResetFaceMorphs(RE::TESNPC* npc) {
+            if (!npc->faceData) return;
+            std::ranges::fill(npc->faceData->morphs, 0.0f);
+            std::ranges::fill(npc->faceData->parts, 0);
+        }
 
         bool SetUBE(RE::StaticFunctionTag*, bool on) { return Apply(on); }
         bool IsUBE(RE::StaticFunctionTag*) { return State::IsUBE(); }
@@ -878,6 +1036,26 @@ namespace UBEComp::BodySwap {
             return Records::Enabled() && player && Records::UbeFor(player->GetRace());
         }
     }  // namespace
+
+    void SwapHeadParts(RE::TESNPC* npc, RE::TESRace* race) {
+        const auto sex = npc->GetSex();
+        auto* face = race ? race->faceRelatedData[sex] : nullptr;
+        if (!face || !face->headParts) {
+            logger::warn("BodySwap: race {} has no default head parts", race ? race->GetFormEditorID() : "?");
+            return;
+        }
+        // ChangeHeadPart replaces the part of the same type. Extra parts (scars, beards) stay;
+        // Records::PatchHeadParts made the UBE parts valid for the vanilla race.
+        for (auto* part : *face->headParts) {
+            if (part) npc->ChangeHeadPart(part);
+        }
+    }
+
+    void Rebuild3D() {
+        SKSE::GetTaskInterface()->AddTask([] {
+            if (auto* player = RE::PlayerCharacter::GetSingleton()) player->DoReset3D(true);
+        });
+    }
 
     bool Apply(bool on) {
         auto* player = RE::PlayerCharacter::GetSingleton();
@@ -892,7 +1070,9 @@ namespace UBEComp::BodySwap {
         State::SetUBE(on);
         npc->skin = on ? Records::UbeSkin() : nullptr;  // nullptr: race default skin
         SwapHeadParts(npc, on ? ube : race);
-        Rebuild3D(player);
+        ResetFaceMorphs(npc);
+        npc->AddChange(RE::TESNPC::ChangeFlags::kFace);  // RaceMenu: MarkChanged(0x800), saves head parts
+        Rebuild3D();
         logger::info("BodySwap: UBE {}", on ? "on" : "off");
         return true;
     }
@@ -904,7 +1084,7 @@ namespace UBEComp::BodySwap {
         if (!Records::UbeFor(player->GetRace())) return;  // beast form: RaceEvents handles it
         if (npc->skin != Records::UbeSkin()) {
             npc->skin = Records::UbeSkin();
-            Rebuild3D(player);
+            Rebuild3D();
         }
     }
 
@@ -919,26 +1099,78 @@ namespace UBEComp::BodySwap {
 }
 ```
 
-`SwapHeadParts` und `Rebuild3D` werden nach dem Gate in Task 1 mit dem Code aus §6 ausgefüllt, ebenso der RaceMenu-Refresh aus §5 (P3) am Ende von `Apply`. `RegisterPapyrus()` gehört in `SKSEPluginLoad`, `ReapplySkin()` in den Messaging-Listener bei `kPostLoadGame`.
+Hinweise zur Umsetzung:
+- Weichen CommonLib-Namen ab (`faceRelatedData`, `headParts`, `ChangeHeadPart`, `faceData->morphs`/`parts`, `AddChange`, `ChangeFlags::kFace`, `DoReset3D`), die vorhandenen aus den Headern nehmen. Gibt es kein `kFace`, gilt der Wert `0x800`.
+- `RegisterPapyrus()` gehört in `SKSEPluginLoad`, `ReapplySkin()` in den Messaging-Listener bei `kPostLoadGame`.
+- **RaceMenu-Refresh (P3):** Es gibt keine API, die RaceMenu zum Neu-Einlesen zwingt (§5). In v1 kommt dafür kein Code. Ob die Listen nach dem Umschalten bei offenem Menü stimmen, prüft der Test P3. Fällt er negativ aus, kommt nach `SetUBE` im Skript ein `Debug.Notification("UBEComp: reopen RaceMenu to refresh the lists")` dazu.
 
 - [ ] **Step 5: Papyrus kompilieren**
 
-Den Compiler aus dem Creation Kit verwenden (`%SKYRIM%\Papyrus Compiler\PapyrusCompiler.exe`). Die Imports sind:
-- `Data\Source\Scripts` (Vanilla)
-- die RaceMenu-Quellen (`RaceMenuBase.psc`, aus der RaceMenu-Installation des Nutzers, Pfad laut §5)
-- `papyrus/`
+**5a. `tools/extract_bsa.py`.** `RaceMenuBase.psc` liegt nur in `RaceMenu.bsa` (BSA v105, LZ4-komprimiert, Archiv-Flags `0x1F`). Das Skript zieht alle Dateien unter `scripts\source\` heraus. Aufruf: `python tools/extract_bsa.py <bsa> <outdir>`.
+- Format laut UESP „Skyrim Mod:Archive File Format“ (Header, Folder-Records, File-Records, Namens-Block). Bit `0x40000000` in der Dateigröße kehrt das Kompressions-Flag des Archivs um. Bei eingebetteten Namen (Archiv-Flag `0x100`) steht ein Namens-Präfix vor den Daten.
+- Komprimierte Dateien: 4 Byte Originalgröße, danach ein LZ4-Frame. Das Modul `lz4` ist nicht installiert und wird nicht nachinstalliert. Das Skript enthält einen eigenen kleinen LZ4-Frame- und Block-Decoder (Frame-Header mit FLG/BD und optionaler Content-Size, Blöcke mit Größen-Wort, oberstes Bit = unkomprimiert, Block-Decoder nach der LZ4-Block-Spezifikation).
+- Prüfung: Die Länge jeder entpackten Datei muss der Originalgröße entsprechen, sonst Abbruch. `RaceMenuBase.psc` muss danach mit `Scriptname RaceMenuBase extends Quest` beginnen.
+- Ziel ist `%USERPROFILE%\ubecomp-testdata\papyrus\racemenu`, also außerhalb des Repos. RaceMenu-Quellen kommen nie ins Repo oder Paket.
 
-Das Flag-File ist `TESV_Papyrus_Flags.flg`. Die Ausgabe `UBEComp.pex` und `UBEComp_RaceMenu.pex` geht nach `build/scripts/`. Den exakten Aufruf in `build.bat` als eigenen Schritt aufnehmen. Fehlt RaceMenu bzw. sein Quellcode, bricht der Schritt mit klarer Meldung ab.
+**5b. Papyrus-Schritt in `build.bat`** (vor dem Deploy-Block). Die Pfade kommen aus Umgebungsvariablen, die `build.local.bat` setzt:
+- `PAPYRUS_COMPILER`: beim Nutzer `PapyrusCompiler.exe` der Steam-Installation, Ordner `Papyrus Compiler`
+- `PAPYRUS_IMPORTS`: in dieser Reihenfolge
+  1. `papyrus`
+  2. die RaceMenu-Quellen aus 5a
+  3. `Scripts\Source` des MO2-Mods „Skyrim Script Extender (SKSE64)“
+  4. `Data\Source\Scripts` der Spielinstallation
+
+```bat
+if not defined PAPYRUS_COMPILER (
+  echo papyrus skipped: PAPYRUS_COMPILER not set
+  goto :papyrus_done
+)
+"%PAPYRUS_COMPILER%" "%~dp0papyrus" -all -q -f="TESV_Papyrus_Flags.flg" -i="%PAPYRUS_IMPORTS%" -o="%~dp0build\scripts"
+if errorlevel 1 (
+  echo PAPYRUS_FAILED
+  exit /b 1
+)
+:papyrus_done
+```
+
+Erwartet: `build\scripts\UBEComp.pex` und `UBEComp_RaceMenu.pex`. Der Deploy-Block kopiert zusätzlich:
+- `build\scripts\*.pex` nach `%UBECOMP_DEPLOY%\Scripts`
+- `papyrus\*.psc` nach `%UBECOMP_DEPLOY%\Scripts\Source`
+- `build\UBEComp.esp` (aus Step 3, `python tools\make_esp.py build\UBEComp.esp` als Build-Schritt) nach `%UBECOMP_DEPLOY%`
+- `data\meshes\...\races.ini` an denselben relativen Ort
+
+Der Implementer setzt die beiden Variablen nur in seiner eigenen Shell, nie in Repo-Dateien. Die Werte stehen im Dispatch.
 
 - [ ] **Step 6: `races.ini`**
 
-Je nach Ergebnis §5/P4 (gilt für `data/meshes/actors/character/facegenmorphs/UBEComp.esp/races.ini`):
-- Fremder Ordner funktioniert: pro unterstützter Rasse und Vampir-Variante eine Zeile `<Rasse> = ..\UBE_AllRace.esp\sliders\JohnWick.ini`.
-- Funktioniert nicht: Den Nutzer fragen, ob die Slider-Datei von UBE mitgeliefert werden darf (UBE-Permissions). Erst nach seiner Antwort weitermachen.
+P4 ist gelöst (Engine-Notizen §5): Ein Eintrag mit führendem `:` wird relativ zu `meshes\actors\character\FaceGenMorphs\` aufgelöst. `data/meshes/actors/character/facegenmorphs/UBEComp.esp/races.ini`:
 
-- [ ] **Step 7: Test im Spiel (mit dem Nutzer)**
+```ini
+# Gives the vanilla races UBE's face sliders (UBEComp toggles the UBE head on these races).
+# The leading ":" makes RaceMenu resolve the path from FaceGenMorphs\, so UBE's own file is used.
+BretonRace          = :UBE_AllRace.esp\sliders\JohnWick.ini
+BretonRaceVampire   = :UBE_AllRace.esp\sliders\JohnWick.ini
+DarkElfRace         = :UBE_AllRace.esp\sliders\JohnWick.ini
+DarkElfRaceVampire  = :UBE_AllRace.esp\sliders\JohnWick.ini
+HighElfRace         = :UBE_AllRace.esp\sliders\JohnWick.ini
+HighElfRaceVampire  = :UBE_AllRace.esp\sliders\JohnWick.ini
+ImperialRace        = :UBE_AllRace.esp\sliders\JohnWick.ini
+ImperialRaceVampire = :UBE_AllRace.esp\sliders\JohnWick.ini
+NordRace            = :UBE_AllRace.esp\sliders\JohnWick.ini
+NordRaceVampire     = :UBE_AllRace.esp\sliders\JohnWick.ini
+OrcRace             = :UBE_AllRace.esp\sliders\JohnWick.ini
+OrcRaceVampire      = :UBE_AllRace.esp\sliders\JohnWick.ini
+RedguardRace        = :UBE_AllRace.esp\sliders\JohnWick.ini
+RedguardRaceVampire = :UBE_AllRace.esp\sliders\JohnWick.ini
+WoodElfRace         = :UBE_AllRace.esp\sliders\JohnWick.ini
+WoodElfRaceVampire  = :UBE_AllRace.esp\sliders\JohnWick.ini
+```
 
-Paket nach Task 10 oder Deploy plus ESP in den Data-Ordner. Der Nutzer:
+Der Dateiname `JohnWick.ini` ist in UBEs eigener `races.ini` belegt.
+
+- [ ] **Step 7: Test im Spiel (geht nach `docs/TESTING.md`)**
+
+Der Nutzer:
 1. Startet ein neues Spiel bzw. öffnet `showracemenu` mit einer Nord.
 2. Schiebt „UBE Body“ auf 1.
 
@@ -956,48 +1188,298 @@ Ergebnis und Screenshots vom Nutzer in `docs/research/engine-notes.md` unter „
 
 ---
 
-### Task 6: ArmorSelect (nach Gate aus Task 1 ausformulieren)
+### Task 6: ArmorSelect
 
 **Files:**
-- Create: `plugin/ArmorSelect.h`, `plugin/ArmorSelect.cpp`
-- Modify: `plugin/main.cpp`, `CMakeLists.txt`
+- Create: `plugin/Hook.h`, `plugin/ArmorSelect.h`, `plugin/ArmorSelect.cpp`
+- Modify: `plugin/main.cpp`, `plugin/Records.h`, `plugin/Records.cpp`, `plugin/BodySwap.cpp`, `CMakeLists.txt`
 
 **Interfaces:**
-- Consumes: `Logic::NormalizeMeshPath`, `Logic::PickRedirect`, `Logic::EffectiveSlots`, `State::IsUBE`, `Records::UbeFor`, Engine-Notizen §1–§3.
-- Produces: `namespace UBEComp::ArmorSelect { bool Install(); bool Installed(); void InvalidatePath(const std::string& normalized); void SetConvertCallback(std::function<void(const std::string& normalizedMesh, RE::TESObjectARMO*)>); }`
+- Consumes: `Logic::NormalizeMeshPath`, `Logic::PickRedirect`, `Logic::EffectiveSlots`, `State::IsUBE`, `State::GetSettings`, `Records::UbeFor`, Engine-Notizen §1–§3.
+- Produces:
+  - `namespace UBEComp::Hook { std::uintptr_t WriteCallChecked(std::uintptr_t site, std::uintptr_t thunk, std::string_view name); }` (0 = nicht installiert)
+  - `namespace UBEComp::ArmorSelect { bool Install(); bool Installed(); void InvalidatePath(const std::string& normalized); using ConvertCallback = std::function<void(const std::string& normalizedMesh, RE::TESObjectARMO*)>; void SetConvertCallback(ConvertCallback); }`
+  - `bool Records::IsUbeAddon(const RE::TESObjectARMA*)`: Die AA nennt eine UBE-Rasse als `race` oder in `additionalRaces`.
 
-Fest vorgegebenes Verhalten (Spec A, Abschnitt ArmorSelect):
-1. Nur wenn der Actor der Spieler ist und `State::IsUBE()` gilt, sonst immer Originalverhalten.
-2. **Stufe 1:** Bei der AA-Auswahl wird `Records::UbeFor(race)` statt `race` eingesetzt (Hook laut §1).
-3. **Stufe 2–3:** Für den Mesh-Pfad des gewählten AA (3rd und 1st Person) wählt `PickRedirect` den Pfad. `exists` prüft lose Dateien und BSAs (§2) und cacht pro normalisiertem Pfad in einer `std::unordered_map<std::string, bool>` hinter einem `std::shared_mutex`, denn Modelle laden auch außerhalb des Haupt-Threads. `InvalidatePath` löscht einen Eintrag, wenn B eine Datei erzeugt hat.
-4. **Stufe 4:** Original-Pfad. Einmal pro Pfad eine Zeile in `UBEComp_Unconverted.txt` (`Plugin\tFormID\tName\tMesh`) und der Aufruf des Convert-Callbacks (Task 9).
-5. Slot 53: nur wenn §3/P1 „Slot-32-Teil blendet UBE-Torso nicht aus“ ergibt. Dann `Logic::EffectiveSlots(mask, true)` an der Stelle aus §3.
-6. Scheitert die Installation eines Hooks: Log-Eintrag und `Install()` gibt `false` zurück. `BodySwap::Apply(true)` verweigert dann (Spec A: ohne ArmorSelect bleibt der Toggle gesperrt). Dazu bekommt `ArmorSelect` ein `bool Installed()`, und in `BodySwap::Apply` kommt direkt nach der Prüfung `on && !ube` die Zeile `if (on && !ArmorSelect::Installed()) { logger::error("BodySwap: armor hooks missing, UBE refused"); return false; }`. `IsSupported` prüft dasselbe, damit der Slider gar nicht erscheint.
+Fest vorgegebenes Verhalten (Spec A, ArmorSelect; Engine-Notizen §1–§3):
+1. Nur wenn der Actor der Spieler ist und `State::IsUBE()` gilt. Sonst geht der Aufruf unverändert an das Original.
+2. **Stufe 1:** Der Thunk ruft das Original mit `Records::UbeFor(race)` statt `race` auf. IsValidRace (und damit die RCS-Proxies) bleibt im Spiel. Eine eigene AA-Schleife gibt es nicht.
+3. **Stufe 2–3:** Nach dem Original-Aufruf prüft der Thunk die belegten `BIPOBJECT`-Slots mit `item == armor`. Für jede AA, die nicht `IsUbeAddon` ist, gilt: Zeigt `part` auf `addon->bipedModels[i]` oder `addon->bipedModel1stPersons[i]`, wählt `PickRedirect` den Pfad. `part` zeigt danach auf ein eigenes, gecachtes Modell mit dem Präfix `!UBE\` bzw. `!UBEGen\` (§2, Variante b). Damit sind 3rd und 1st Person abgedeckt, denn beide Bipeds laufen durch dieselbe Funktion.
+4. **Existenz-Test:** `RE::BSResourceNiBinaryStream("meshes\\" + normalized).good()` findet lose Dateien und BSAs (§2). Das Ergebnis wird pro normalisiertem Pfad gecacht, in einer `std::unordered_map<std::string, bool>` hinter einem `std::shared_mutex`, denn Modelle laden auch außerhalb des Haupt-Threads. `InvalidatePath` löscht einen Eintrag, nachdem B eine Datei erzeugt hat.
+5. **Stufe 4:** Der Original-Pfad bleibt. Einmal pro Pfad wird eine Zeile in `UBEComp_Unconverted.txt` geschrieben (`Plugin\tFormID\tName\tMesh`), und der Convert-Callback (Task 9) wird aufgerufen.
+6. **Slot 53 (P1-Rückfall):** Nur wenn `GetSettings().slot53Rule`. Dann ODER-verknüpft der Thunk um den Original-Aufruf herum `Logic::EffectiveSlots(mask, true)` in `armor->bipedModelData.bipedObjectSlots` und stellt den Wert danach wieder her (§3, Variante 1).
+7. **Installation** bei `kDataLoaded` nach `Records::Init()`. Dann haben DAV und andere Plugins ihre Ladezeit-Patches geschrieben. Ohne Stelle 1 oder ohne die Skin-Stelle gibt `Install()` `false` zurück. Dann verweigert `BodySwap::Apply(true)`, und `IsSupported` ist `false`, sodass der Slider gar nicht erscheint (Spec A).
+8. Jede Ausnahme im Thunk nach dem Original-Aufruf wird abgefangen und protokolliert. Der Original-Aufruf selbst passiert genau einmal.
 
-- [ ] **Step 1: Nach dem Gate:** Code mit den Hook-Adressen aus §1–§3 schreiben (MinHook-Muster wie `isekai-hero-skyrim/src/CraftHooks.cpp`: `MH_Initialize`, `MH_CreateHook` auf `REL::RelocationID(...).address()`, `MH_EnableHook`, bei Fehler `MH_Uninitialize` und `false`).
-- [ ] **Step 2:** Bauen, Test im Spiel mit dem Nutzer: Rüstung mit Conversion-ESP, Rüstung nur mit `!UBE`-NIF, Rüstung ohne Conversion (Eintrag in `UBEComp_Unconverted.txt`), NPC mit derselben Rüstung (unverändert).
-- [ ] **Step 3: Commit** (Privacy-Check, Message `feat(plugin): four-stage armor mesh selection for the UBE player`)
+- [ ] **Step 1: `plugin/Hook.h`**
+
+```cpp
+#pragma once
+
+namespace UBEComp::Hook {
+    // Replaces the 5-byte E8 call at `site` with a call to `thunk` through the SKSE trampoline.
+    // Returns the original callee, or 0 (logged) if the site holds no E8 call: never patch blind
+    // (engine notes §1; 1.6.1170 could not be checked on disk).
+    inline std::uintptr_t WriteCallChecked(std::uintptr_t site, std::uintptr_t thunk, std::string_view name) {
+        if (*reinterpret_cast<const std::uint8_t*>(site) != 0xE8) {
+            logger::error("Hook {}: no call instruction at {:X}, skipped", name, site - REL::Module::get().base());
+            return 0;
+        }
+        const auto original = SKSE::GetTrampoline().write_call<5>(site, thunk);
+        logger::info("Hook {}: installed", name);
+        return original;
+    }
+}
+```
+
+In `SKSEPluginLoad` vor allen Hooks: `SKSE::AllocTrampoline(1 << 8);`. Das reicht für 14 Byte pro Stelle bei bis zu sechs Stellen (Task 6 und 7) mit Reserve.
+
+- [ ] **Step 2: `plugin/ArmorSelect.h`**
+
+```cpp
+#pragma once
+
+#include <functional>
+#include <string>
+
+namespace UBEComp::ArmorSelect {
+    bool Install();    // kDataLoaded, after Records::Init
+    bool Installed();  // stage 1 and the skin site are active
+    void InvalidatePath(const std::string& normalized);
+    using ConvertCallback = std::function<void(const std::string& normalizedMesh, RE::TESObjectARMO* armor)>;
+    void SetConvertCallback(ConvertCallback cb);
+}
+```
+
+- [ ] **Step 3: `plugin/ArmorSelect.cpp`**
+
+```cpp
+#include "ArmorSelect.h"
+
+#include "Hook.h"
+#include "Logic.h"
+#include "Records.h"
+#include "State.h"
+
+#include <fstream>
+#include <mutex>
+#include <shared_mutex>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace UBEComp::ArmorSelect {
+
+    namespace {
+        // Engine notes §1: void(TESObjectARMO*, TESRace*, BipedAnim**, bool isFemale), AE ID 17792.
+        using AddArmorFn = void (*)(RE::TESObjectARMO*, RE::TESRace*, RE::BipedAnim**, bool);
+
+        bool g_installed = false;
+        ConvertCallback g_convert;
+
+        std::shared_mutex g_existsLock;
+        std::unordered_map<std::string, bool> g_exists;  // normalized path -> found
+
+        std::mutex g_modelLock;
+        std::unordered_map<std::string, RE::TESModelTextureSwap*> g_models;  // new path -> own model, never freed
+
+        std::mutex g_logLock;
+        std::unordered_set<std::string> g_logged;
+
+        bool Exists(const std::string& normalized) {
+            {
+                std::shared_lock lock(g_existsLock);
+                if (const auto it = g_exists.find(normalized); it != g_exists.end()) return it->second;
+            }
+            RE::BSResourceNiBinaryStream stream(std::string("meshes\\") + normalized);
+            const bool found = stream.good();
+            std::unique_lock lock(g_existsLock);
+            g_exists[normalized] = found;
+            return found;
+        }
+
+        // Own copy of an ARMA model with another path (engine notes §2, variant b). Byte copy keeps the
+        // engine vtable and the alternate-texture pointers; only the path string is new.
+        // ponytail: never freed, one per redirected path (a few hundred at most per session).
+        RE::TESModel* ModelFor(const RE::TESModelTextureSwap* source, const std::string& path) {
+            std::lock_guard lock(g_modelLock);
+            auto& slot = g_models[path];
+            if (!slot) {
+                slot = static_cast<RE::TESModelTextureSwap*>(RE::malloc(sizeof(RE::TESModelTextureSwap)));
+                std::memcpy(slot, source, sizeof(RE::TESModelTextureSwap));
+                std::construct_at(&slot->model, path.c_str());  // copied handle was not ours; no release
+            }
+            return slot;
+        }
+
+        void LogUnconverted(const std::string& normalized, RE::TESObjectARMO* armor) {
+            {
+                std::lock_guard lock(g_logLock);
+                if (!g_logged.insert(normalized).second) return;
+                auto dir = SKSE::log::log_directory();
+                if (dir) {
+                    std::ofstream out(*dir / "UBEComp_Unconverted.txt", std::ios::app);
+                    const auto* file = armor->GetFile(0);
+                    out << (file ? file->GetFilename() : "?") << '\t' << std::format("{:08X}", armor->GetFormID()) << '\t'
+                        << armor->GetName() << '\t' << normalized << '\n';
+                }
+            }
+            if (g_convert) g_convert(normalized, armor);
+        }
+
+        // Which ARMA model does `part` point at? nullptr if it is none of the addon's four models.
+        const RE::TESModelTextureSwap* AddonModel(const RE::TESObjectARMA* addon, const RE::TESModel* part) {
+            for (const auto& m : addon->bipedModels) if (part == &m) return &m;
+            for (const auto& m : addon->bipedModel1stPersons) if (part == &m) return &m;
+            return nullptr;
+        }
+
+        void Redirect(RE::TESObjectARMO* armor, RE::BipedAnim* biped) {
+            for (auto& obj : biped->objects) {
+                if (obj.item != armor || !obj.addon || !obj.part || Records::IsUbeAddon(obj.addon)) continue;
+                const auto* source = AddonModel(obj.addon, obj.part);
+                if (!source) continue;
+                const std::string original = source->GetModel();
+                const auto normalized = Logic::NormalizeMeshPath(original);
+                switch (Logic::PickRedirect(normalized, Exists)) {
+                    case Logic::Redirect::HandMade: obj.part = ModelFor(source, "!UBE\\" + normalized); break;
+                    case Logic::Redirect::Generated: obj.part = ModelFor(source, "!UBEGen\\" + normalized); break;
+                    case Logic::Redirect::None:
+                        if (!normalized.starts_with("!ube")) LogUnconverted(normalized, armor);
+                        break;
+                }
+            }
+        }
+
+        template <int Site>
+        struct AddArmor {
+            static void thunk(RE::TESObjectARMO* armor, RE::TESRace* race, RE::BipedAnim** biped, bool female) {
+                RE::TESRace* ube = nullptr;
+                if (armor && biped && *biped && State::IsUBE()) {
+                    const auto actor = (*biped)->actorRef.get();
+                    if (actor && actor->IsPlayerRef()) ube = Records::UbeFor(race);
+                }
+                if (!ube) return original(armor, race, biped, female);
+
+                auto& slots = armor->bipedModelData.bipedObjectSlots;
+                const auto saved = slots;
+                if (State::GetSettings().slot53Rule) {
+                    slots = static_cast<RE::BIPED_MODEL::BipedObjectSlot>(
+                        Logic::EffectiveSlots(static_cast<std::uint32_t>(saved.underlying()), true));
+                }
+                original(armor, ube, biped, female);
+                slots = saved;
+
+                try {
+                    Redirect(armor, *biped);
+                } catch (const std::exception& ex) {
+                    logger::error("ArmorSelect: {}", ex.what());
+                }
+            }
+            static inline AddArmorFn original = nullptr;
+        };
+
+        template <int Site>
+        bool Write(REL::RelocationID id, std::size_t offset, std::string_view name) {
+            const auto o = Hook::WriteCallChecked(id.address() + offset, reinterpret_cast<std::uintptr_t>(&AddArmor<Site>::thunk), name);
+            AddArmor<Site>::original = reinterpret_cast<AddArmorFn>(o);
+            return o != 0;
+        }
+
+        bool InstallForDAV();  // Step 4
+    }  // namespace
+
+    bool Install() {
+        // Engine notes §1: four call sites of the same per-armor function.
+        const bool worn = Write<0>(RELOCATION_ID(24232, 24736), 0x302, "InitWornArmor") || InstallForDAV();
+        Write<1>(RELOCATION_ID(24233, 24737), 0x78, "AddArmor2");
+        Write<2>(RELOCATION_ID(24237, 24741), 0xEE, "AddArmor3");
+        const bool skin = Write<3>(RELOCATION_ID(15499, 15676), REL::VariantOffset(0x173, 0x359, 0x173).offset(), "Skin");
+        g_installed = worn && skin;
+        if (!g_installed) logger::error("ArmorSelect: required hooks missing, UBE toggle disabled");
+        return g_installed;
+    }
+
+    bool Installed() { return g_installed; }
+
+    void InvalidatePath(const std::string& normalized) {
+        std::unique_lock lock(g_existsLock);
+        g_exists.erase(normalized);
+    }
+
+    void SetConvertCallback(ConvertCallback cb) { g_convert = std::move(cb); }
+}
+```
+
+- [ ] **Step 4: `InstallForDAV()` (Fall: DAV hat Stelle 1 überschrieben)**
+
+Ist Dynamic Armor Variants geladen, fehlt das `E8` an `24736+0x302`. DAV NOPt dann ab `+0x2F0` 0x17 Bytes und schreibt `mov rdx,r13; mov rcx,rbp; call <DAV-InitWornArmor>` (Engine-Notizen §1, „DAV coexistence“). Das Vorgehen ist eine Nachbildung von RaceSwapper `InstallForDAVAndDDNG` (github.com/Nightfallstorm/RaceSwapper, Commit `ce58ac4d58c19e38dc05a5e10a5a935d88594d3b3`, `src/hooks/LoadTESObjectARMOHook.h`): lesen, verstehen, eigenständig neu schreiben, nichts kopieren.
+1. Den Bytes ab `+0x2F0` das DAV-Muster entnehmen und das Sprungziel von DAVs `call` lesen. Passt das Muster nicht: Log mit Hex-Dump der 0x17 Bytes, Rückgabe `false`.
+2. Die Original-Sequenz wiederherstellen: die 23 Bytes aus Engine-Notizen §1, also `44 8b 49 38 41 83 e1 01 48 8b 91 58 01 00 00 48 8b cd` plus `e8 <rel32>`. Das `rel32` wird aus der Adresse von AE `17792` berechnet; unter SE gibt es keine ID, dann wird DAV-Fall SE nicht unterstützt (Log, `false`). Dafür `REL::safe_write`.
+3. Danach mit einer eigenen Thunk-Variante `AddArmorDAV::thunk` auf `+0x302` schreiben. Die Variante leitet **jeden** Aufruf an DAVs Funktion weiter, sonst wäre DAV für alle Actors aus. Für den Spieler im UBE-Modus tauscht sie dabei die Rasse so, wie RaceSwapper es in `CallAttachToBipedDAV` tut. Danach läuft `Redirect` wie oben.
+4. Jeder Schritt wird protokolliert. Schlägt einer fehl, ist der Rückgabewert `false`. Die Bytes werden nur geschrieben, wenn das Muster vollständig gepasst hat.
+
+Die Signatur von DAVs Funktion steht im DAV-Quellcode (`src/main/Hooks.cpp:14-35`, github.com/Exit-9B/DynamicArmorVariants, Commit `9c805c3b935254a684862f10d5596fc1640409e1`). Das Ergebnis kommt in den Report.
+
+- [ ] **Step 5: Anbindung**
+- `Records::IsUbeAddon`: `true`, wenn `addon->race` oder ein Eintrag in `additionalRaces` ein Wert der RaceMap ist. Dafür ein `std::unordered_set<RE::TESRace*>` der UBE-Rassen, gefüllt in `Init()`.
+- `plugin/main.cpp` bei `kDataLoaded`, nach erfolgreichem `Records::Init()`: `ArmorSelect::Install()`, mit Ergebnis im Log.
+- `BodySwap::Apply`: direkt nach der Prüfung `on && !ube` kommt `if (on && !ArmorSelect::Installed()) { logger::error("BodySwap: armor hooks missing, UBE refused"); return false; }`. `IsSupported` prüft zusätzlich `ArmorSelect::Installed()`.
+- Weichen CommonLib-Namen ab (`BipedAnim::objects`, `actorRef`, `BIPOBJECT::item/addon/part`, `bipedModelData.bipedObjectSlots`, `BIPED_MODEL::BipedObjectSlot`), die vorhandenen nehmen und im Report festhalten.
+
+- [ ] **Step 6: Bauen**
+
+Run: `cmd //c build.bat`
+Expected: `BUILD_OK`.
+
+Test im Spiel, geht nach `docs/TESTING.md` (P-A1, P-A2, P1):
+- Rüstung mit Conversion-ESP
+- Rüstung nur mit `!UBE`-NIF
+- Rüstung ohne Conversion (Eintrag in `UBEComp_Unconverted.txt`)
+- NPC mit derselben Rüstung (unverändert)
+- jeweils 1st und 3rd Person
+- mit DAV-Variante
+- P1 mit `bSlot53Rule=0`, bei Clipping mit `1` wiederholen
+
+- [ ] **Step 7: Commit** (Privacy-Check, Message `feat(plugin): four-stage armor mesh selection for the UBE player`)
 
 ---
 
-### Task 7: TintSwap (nach Gate aus Task 1 ausformulieren)
+### Task 7: TintSwap (auf Verdacht, vor P2/P3)
+
+Der Nutzer hat entschieden, TintSwap jetzt zu bauen, nach dem RaceSwapper-Muster und vor den Tests P2/P3 im Spiel. Das Verhalten im Spiel ist ungeprüft. Darum gilt hier besonders: Jede unerwartete Lage (Null-Zeiger, Listen ungleicher Länge, unbekannter Tint-Index) führt zu einem Log-Eintrag, und die Tints bleiben unangetastet. Lieber ein falsches Warpaint als ein Absturz.
 
 **Files:**
 - Create: `plugin/TintSwap.h`, `plugin/TintSwap.cpp`
-- Modify: `plugin/main.cpp`, `plugin/BodySwap.cpp`
+- Modify: `plugin/main.cpp`, `plugin/BodySwap.cpp`, `plugin/RaceEvents.cpp` (falls Task 8 schon da ist, sonst dort beim Anlegen), `CMakeLists.txt`
 
 **Interfaces:**
-- Consumes: Engine-Notizen §4 und §5, `Records::UbeFor`, `State::IsUBE`.
-- Produces: `namespace UBEComp::TintSwap { void Install(); void RebuildPlayerLayers(bool ube); }`
+- Consumes: `Hook::WriteCallChecked` (Task 6), `Records::UbeFor`, `State::IsUBE`, Engine-Notizen §4 und §5.
+- Produces: `namespace UBEComp::TintSwap { void Install(); void RebuildPlayerLayers(RE::TESRace* target); void RemapAfterLoad(); void RegenerateFace(); void RestoreMenuSwap(); }`
 
-Fest vorgegebenes Verhalten (Spec A, Abschnitt TintSwap):
-1. Ein `RE::BSTEventSink<RE::MenuOpenCloseEvent>` auf `RE::RaceSexMenu::MENU_NAME`. Beim Öffnen im UBE-Modus wird der Tint-Listen-Zeiger der Spieler-Rasse für das Geschlecht des Spielers gegen den der UBE-Rasse getauscht, beim Schließen zurückgetauscht. Ein Flag verhindert doppeltes Tauschen. Das Zurücktauschen geschieht auch dann, wenn das Menü auf anderem Weg endet (beim nächsten Öffnen/Laden prüfen, `kPreLoadGame` und `kNewGame` setzen zurück).
-2. `RebuildPlayerLayers(ube)`, aufgerufen von `BodySwap::Apply`: Die Tint-Layer des Spielers werden aus der Liste der Zielrasse neu aufgebaut. Der Hautton-Layer (Typ Skin Tone) behält Farbe und Deckkraft, alle anderen starten leer. Danach wird die Gesichts-Textur neu erzeugt (§4).
-3. P2: Speichert der Spielstand Rassen-Indizes (§4), läuft derselbe Tausch kurz während des Ladens, bevor die Gesichts-Textur entsteht.
+Fest vorgegebenes Verhalten:
+1. **FaceRelatedData-Weiche (RaceSwapper-Muster, §4).** Call-Site-Thunks an:
+   - `RELOCATION_ID(24226, 24730)` + `REL::VariantOffset(0x8B, 0x5A, 0x8B)`
+   - `RELOCATION_ID(26258, 26837)` + `REL::VariantOffset(0x95, 0x7D, 0x95)`
 
-- [ ] **Step 1: Nach dem Gate:** Code mit Membernamen und Aufrufen aus §4 schreiben.
-- [ ] **Step 2:** Test im Spiel mit dem Nutzer: UBE an, Warpaint wählen, speichern, neu laden. Das Warpaint sitzt richtig, NPCs derselben Rasse sind unverändert.
-- [ ] **Step 3: Commit** (Privacy-Check, Message `feat(plugin): swap race tint masks for the UBE player`)
+   Beide mit `Hook::WriteCallChecked`. Signatur und Rückgabe der aufgerufenen Funktion nimmt der Implementer aus RaceSwapper `src/hooks/GetFaceRelatedDataHook.h` (github.com/Nightfallstorm/RaceSwapper, Commit `ce58ac4d58c19e38dc05a5e10a5a935d88594d3b3`); nachbilden, nicht kopieren. Ist das NPC dieses Aufrufs das ActorBase des Spielers und gilt `State::IsUBE()` sowie `Records::UbeFor(race)`, sieht die Engine die `faceRelatedData[sex]` der UBE-Rasse. Das gilt für Gesichts-Details, Tint-Assets und Standard-Headparts. Andere NPCs bleiben unverändert. Fehlt eine Stelle, läuft der Rest trotzdem (Log, kein Abbruch).
+2. **RaceMenu offen (Spec A).** Ein `RE::BSTEventSink<RE::MenuOpenCloseEvent>` für `RE::RaceSexMenu::MENU_NAME`.
+   - Beim Öffnen im UBE-Modus wird `race->faceRelatedData[sex]` der Vanilla-Spieler-Rasse gegen den Zeiger der UBE-Rasse getauscht, damit RaceMenus Listen (Tints, Haare, Brauen) die UBE-Einträge zeigen. Beim Schließen wird zurückgetauscht.
+   - Ein Merker (Rasse, Geschlecht, Original-Zeiger) verhindert doppeltes Tauschen.
+   - `RestoreMenuSwap()` tauscht zurück, falls noch getauscht ist. Aufgerufen wird es bei `kPreLoadGame`, `kNewGame`, beim Schließen und vor jedem neuen Tausch.
+3. **`RebuildPlayerLayers(target)`**, aufgerufen von `BodySwap::Apply` nach dem Headpart-Tausch (Ziel: UBE-Rasse bzw. Vanilla-Rasse).
+   - Für jede `TintMask` in `PlayerCharacter::GetTintList()` wird das `TintAsset` der *alten* Rasse gesucht, auf dessen `texture.file` ihr `texture`-Zeiger zeigt. In der Zielrasse wird das Asset mit gleichem `TintLayer::index` gesucht, und der `texture`-Zeiger wird darauf umgesetzt.
+   - Der Hautton-Layer (`TintMask::Type::kSkinTone`) behält Farbe und Deckkraft. Alle anderen bekommen `alpha = 0` (Spec A: leer).
+   - Ohne Gegenstück in der Zielrasse bleibt der Zeiger, und `alpha` wird 0.
+   - So entsteht kein Aliasing: Der Spieler zeigt nur noch auf Texturen der Rasse, deren Liste er benutzt, und `SetNthTintMaskTexturePath` von RaceMenu verändert keine fremde Rasse.
+   - Der Schalter sitzt in RaceMenu, also ist der Menü-Tausch aus 2 beim Umschalten meist aktiv. Die Suche benutzt deshalb die echten Listen beider Rassen: den gemerkten Original-Zeiger statt des getauschten. Danach wird der Menü-Tausch an den neuen Zustand angepasst: bei `on` getauscht, bei `off` zurückgetauscht.
+4. **`RemapAfterLoad()`** bei `kPostLoadGame`, wenn `State::IsUBE()`: dieselbe Zeiger-Umsetzung wie in 3, aber ohne `alpha` zu ändern. Das ist für den Fall P2, dass der Spielstand die Masken auf die Vanilla-Rasse zurückführt.
+5. **`RegenerateFace()`** ruft über die VM die SKSE-Funktion `Game.UpdateTintMaskColors()` auf (§4, „simplest safe route“): `RE::BSScript::Internal::VirtualMachine::GetSingleton()->DispatchStaticCall("Game", "UpdateTintMaskColors", args, callback)` mit leeren Argumenten (`RE::MakeFunctionArguments()`) und `nullptr`-Callback. Aufgerufen wird es nach 3 und nach 4. Die Gesichts-Textur und die Hautfarbe entstehen dabei neu.
+6. Alle Thunks und Sinks fangen Ausnahmen ab und fallen auf das Originalverhalten zurück.
+
+- [ ] **Step 1: RaceSwapper- und CommonLib-Quellen lesen.** Ins Report kommen: die Signatur der Funktion an den beiden Stellen, wie RaceSwapper das NPC und das Geschlecht erhält, und die CommonLib-Namen für `TintAsset`, `TintLayer::index`, `TintMask::type` und `GetTintList`. Weicht etwas von Engine-Notizen §4 ab, kommt das als Concern ins Report.
+- [ ] **Step 2: `plugin/TintSwap.h`/`.cpp`** nach den Regeln 1–6 schreiben. `TintSwap::Install()` gehört nach `ArmorSelect::Install()` bei `kDataLoaded`. Aufrufe: `BodySwap::Apply` ruft `TintSwap::RebuildPlayerLayers(on ? ube : race)` und `TintSwap::RegenerateFace()`. Der Messaging-Listener ruft `RestoreMenuSwap()` (bei `kPreLoadGame`/`kNewGame`) sowie `RemapAfterLoad()` und `RegenerateFace()` (bei `kPostLoadGame`).
+- [ ] **Step 3: Bauen**, `BUILD_OK`. Test im Spiel, geht nach `docs/TESTING.md` (P2, P3): UBE an, Warpaint wählen, speichern, neu laden. Das Warpaint sitzt richtig, NPCs derselben Rasse sind unverändert, bei offenem RaceMenu zeigt die Tint-Liste die UBE-Einträge.
+- [ ] **Step 4: Commit** (Privacy-Check, Message `feat(plugin): redirect face data and tint masks to the UBE race for the player`)
 
 ---
 
@@ -1087,28 +1569,55 @@ namespace UBEComp::RaceEvents {
 - Modify: `plugin/main.cpp`, `CMakeLists.txt`
 
 **Interfaces:**
-- Consumes: `ubeconv::LoadAssets`, `ubeconv::Convert`, `ubeconv::ReadOsp`, `Logic::*` (Manifest, ProjectKey, IsZeroedBuild), `ArmorSelect::InvalidatePath`, `ArmorSelect::SetConvertCallback`.
-- Produces: `namespace UBEComp::AutoConvert { void Install(); void Request(const std::string& normalizedMesh); }` sowie die Konstante `kConverterVersion = 1`. Sie wird erhöht, wenn sich Rechnung oder Format ändern.
+- Consumes: `ubeconv::LoadAssets`, `ubeconv::Convert`, `ubeconv::ReadOsp`, `ubeconv::IsBodyTexture`, `ubeconv::ClassifyTexture`, `ubeconv::PathText`, `Logic::*` (Manifest, ProjectKey, IsZeroedBuild, IsHeadItem, Has3BAEvidence), `State::GetSettings`, `ArmorSelect::InvalidatePath`, `ArmorSelect::SetConvertCallback`, `BodySwap::Rebuild3D`.
+- Produces: `namespace UBEComp::AutoConvert { inline constexpr std::uint32_t kConverterVersion = 1; void Install(); void Request(const std::string& normalizedMesh, RE::TESObjectARMO* armor); }`. Die Konstante wird erhöht, wenn sich Rechnung oder Format in `core/` ändern.
 
-Fest vorgegebenes Verhalten (Spec B):
-1. **Datenwurzel:** `std::filesystem::current_path() / "Data"`. Unter MO2 sieht der Prozess über USVFS die virtuelle Data-Ansicht, ebenso `CalienteTools\BodySlide` darin. Die BodySlide-Wurzel ist `Data\CalienteTools\BodySlide`.
-2. **Start bei `kDataLoaded`** in einem Hintergrund-Thread:
-   - `LoadAssets({bodySlideRoot})`. Bei einer Ausnahme ist B aus, mit Log-Eintrag und **einmal** `RE::DebugNotification("UBEComp: UBE conversion references missing - auto conversion off")`.
-   - ProjectIndex: alle `SliderSets\*.osp` lesen und `Logic::ProjectKey(set.outputPath, set.outputFile)` → (osp, set) abbilden.
+Fest vorgegebenes Verhalten (Spec B, Gate-Entscheidungen, Übertrag aus Plan 1 in `.superpowers/sdd/2026-10-06-plan-2-skse-plugin/carry-over-from-plan-1.md`):
+1. **Aus:** Bei `GetSettings().autoConvert == false` tut `Install()` nichts außer einem Log-Eintrag.
+2. **Datenwurzel:** `std::filesystem::current_path() / "Data"`. Unter MO2 sieht der Prozess über USVFS die virtuelle Data-Ansicht, Schreibzugriffe landen in Overwrite. Die BodySlide-Wurzel ist `Data\CalienteTools\BodySlide`.
+3. **`Install()` bei `kDataLoaded`:** registriert `ArmorSelect::SetConvertCallback(Request)` und startet den Worker (`std::jthread`, `THREAD_PRIORITY_BELOW_NORMAL`). Schwere Arbeit läuft **verzögert im Worker beim ersten Auftrag**, nie im Haupt-Thread:
+   - `LoadAssets({bodySlideRoot})`, einmal, etwa 180 MB. Die Größe kommt ins Log. Bei einer Ausnahme ist B aus: Log-Eintrag und **einmal** `RE::DebugNotification("UBEComp: UBE conversion references missing - auto conversion off")` über `SKSE::GetTaskInterface()->AddTask`.
+   - ProjectIndex: alle `SliderSets\*.osp` lesen (in NYA über 7.000 Sets) und `Logic::ProjectKey(set.outputPath, set.outputFile)` auf (osp, set) abbilden. Eine unlesbare .osp wird übersprungen und protokolliert.
    - Manifest `Data\meshes\!UBEGen\UBEComp.manifest` lesen.
-   - Zeroed-Check: `meshes\!UBE\Body\femalebody_tangent_0.nif` und `_1.nif` gegen `assets->torso.base` mit `Logic::IsZeroedBuild(…, 0.05f)` vergleichen. Weichen sie ab, Warnung ins Log und einmal `DebugNotification` mit dem Hinweis auf Zeroed Sliders + Morphs.
-3. **Request(mesh):** Ein Auftrag pro Schlüssel (`std::unordered_set` + `std::mutex` + `std::condition_variable`). Ein Worker-Thread mit `THREAD_PRIORITY_BELOW_NORMAL`. Der Worker fängt jede Ausnahme ab und markiert das Ergebnis im Manifest als `failed`.
-4. **Ablauf pro Auftrag:**
-   - Quelle über `ProjectKeyForMesh` → Projekt-Quell-NIF (`ShapeData\<DataFolder>\<SourceFile>`), sonst `Data\meshes\<mesh>`.
-   - 3BA-Beleg (Spec B): Das Projekt hat Slider-Namen aus `k3baSliders` (Engine-Notizen §9, als `constexpr`-Array in `AutoConvert.cpp`), oder `ClassifyShape` findet in der Quelle eine `Torso`-Shape. Ohne Beleg Manifest `failed`, Log „body unknown“.
-   - Kopf-Teile: ARMO-Slots 30, 31, 41, 42, 43 nach der Entscheidung zu B2 in `docs/measurements/baseline.md` überspringen oder konvertieren.
-   - `NeedsConversion` mit Größe und Änderungszeit der Quelle. Falls nötig: `Convert` in temporäre Dateien `*.tmp`, dann `std::filesystem::rename`. Hat der angefragte Pfad eine Gewichtsvariante, entstehen `meshes\!UBEGen\<mesh ohne _0/_1>_0.nif` und `_1.nif` (identischer Inhalt, Spec B); sonst (z. B. Ringe, Piercings) genau eine Datei `meshes\!UBEGen\<mesh>`. `.tri` daneben. `bodyTriPath` laut §8.
-   - Manifest-Eintrag `ok` schreiben, ebenfalls über temporäre Datei plus `rename`.
-   - Danach `ArmorSelect::InvalidatePath` für `_0` und `_1` und über `SKSE::GetTaskInterface()->AddTask(...)` im Haupt-Thread das 3D des Spielers neu aufbauen (gleicher Aufruf wie in `BodySwap::Rebuild3D`).
+   - Zeroed-Check: `meshes\!UBE\Body\femalebody_tangent_0.nif` und `_1.nif` (lose Dateien) gegen `assets->torso.base` mit `Logic::IsZeroedBuild(…, 0.05f)` vergleichen. Bei Abweichung: Warnung ins Log und einmal `DebugNotification` mit dem Hinweis auf Zeroed Sliders + Morphs.
+4. **`Request(mesh, armor)`** läuft im Thunk von ArmorSelect, also schnell und ohne Datei-Zugriff:
+   - Kopf-Teile laut B2: `Logic::IsHeadItem(armor slot mask)` → kein Auftrag.
+   - Ein Auftrag pro `ProjectKeyForMesh`-Schlüssel (`std::unordered_set` + `std::mutex` + `std::condition_variable`).
+5. **Ablauf pro Auftrag im Worker:**
+   - **Quelle:** über `ProjectKeyForMesh` das Projekt-Quell-NIF (`ShapeData\<dataFolder>\<sourceFile>`), sonst `Data\meshes\<mesh>`. Fehlt die Datei als lose Datei (z. B. nur im BSA), wird der Auftrag `failed`, Log „source not loose“ (v1-Grenze).
+   - **Schon UBE:** Hat eine Shape eine Körper-Textur (`IsBodyTexture`), die `ClassifyTexture` nicht als 3BA-Teil erkennt (`PartKind::Armor`), ist die Quelle schon UBE. Dann `failed`, Log „already UBE“. Die Bibliothek selbst lehnt UBE-Eingaben nicht ab (Übertrag).
+   - **3BA-Beleg (Gate-Entscheidung):** `Logic::Has3BAEvidence(shapes, projectSliders)`. Ohne Beleg und mit `GetSettings().convertUnknown` wird trotzdem konvertiert, Log `AutoConvert: no 3BA evidence, assumed 3BA: <mesh>`. Ohne Beleg und ohne den Schalter: `failed`, Log „body unknown“.
+   - `NeedsConversion` mit Größe und Änderungszeit der Quelle.
+   - **Konvertieren** in temporäre Dateien (`*.nif.tmp`, `*.tri.tmp`). `ConvertOptions::bodyTriPath` ist der finale relative Pfad laut §8 (relativ zu `meshes\`, ohne `meshes\`, Backslashes, ohne `_0`/`_1`, z. B. `!UBEGen\armor\x\cuirass.tri`). Nach erfolgreichem Return per `std::filesystem::rename` ans Ziel. Bei Fehler werden die Temp-Dateien gelöscht.
+   - **Ziele:** Hat der angefragte Pfad eine Gewichtsvariante, entstehen `meshes\!UBEGen\<mesh ohne _0/_1>_0.nif` und `_1.nif` (identischer Inhalt, Spec B). Sonst (z. B. Ringe, Piercings) entsteht genau eine Datei `meshes\!UBEGen\<mesh>`. Die `.tri` liegt daneben.
+   - **Manifest:** Eintrag `ok` bzw. `failed`, ebenfalls über Temp-Datei plus `rename`.
+   - Danach `ArmorSelect::InvalidatePath` für `_0` und `_1` und `BodySwap::Rebuild3D()`.
+6. **Absturzsicherheit (Übertrag):** Der Worker fängt `catch (...)` ab, nicht nur `std::exception`. Zusätzlich läuft `Convert` hinter einem SEH-Schutz, denn kaputte NIFs können in nifly eine Zugriffsverletzung auslösen. „Das Spiel stürzt nie wegen B ab.“ Muster: eine freie Funktion ohne C++-Objekte mit Destruktor.
+   ```cpp
+   // No C++ objects with destructors in this frame: __try cannot coexist with unwinding.
+   bool SehGuard(void (*fn)(void*), void* ctx) {
+       __try {
+           fn(ctx);
+           return true;
+       } __except (EXCEPTION_EXECUTE_HANDLER) {
+           return false;
+       }
+   }
+   ```
+   `fn` ist ein captureloser Lambda-Trampolin, der intern `try { Convert(...) } catch (...) { … }` macht und das Ergebnis in `ctx` schreibt. Bei `false` wird der Auftrag `failed`, Log „crash in converter (SEH)“.
+7. Logs nutzen `ubeconv::PathText(path)` für Pfade (UTF-8-sicher).
 
-- [ ] **Step 1: Implementieren** nach den Regeln oben. Datei-Ein- und -Ausgabe im Worker, nie im Haupt-Thread.
-- [ ] **Step 2:** Bauen, `ctest` grün.
-- [ ] **Step 3: Test im Spiel mit dem Nutzer** (Spec B, manuelle Tests 1–6): ein unkonvertiertes 3BA-Outfit (der Nutzer wählt eines aus seiner Liste), Morph-Folgen mit OBody, Neustart aus dem Cache, Handarbeit schlägt Erzeugtes, Handschuhe, Stiefel und freizügiges Outfit, Warnung bei Preset-Build. Dazu B6: ein 3BA-Piercing.
+- [ ] **Step 1: Implementieren** nach den Regeln oben. Datei-Ein- und -Ausgabe nur im Worker.
+- [ ] **Step 2:** Bauen, `ctest` grün, `BUILD_OK`.
+- [ ] **Step 3: Test im Spiel, geht nach `docs/TESTING.md`** (Spec B, manuelle Tests 1–6):
+  - ein unkonvertiertes 3BA-Outfit, das der Nutzer aus seiner Liste wählt
+  - Morph-Folgen mit OBody
+  - Neustart aus dem Cache
+  - Handarbeit schlägt Erzeugtes
+  - Handschuhe, Stiefel und ein freizügiges Outfit
+  - Warnung bei einem Preset-Build
+  - B6: ein 3BA-Piercing (Kandidaten laut Engine-Notizen: „Sharkish Piercings“, „Ayleid Piercings“)
+  - ein CBBE-Teil ohne Beleg, mit `bConvertUnknown=1` und `0`
 - [ ] **Step 4: Commit** (Privacy-Check, Message `feat(plugin): convert missing UBE armor in the background on first equip`)
 
 ---
@@ -1119,7 +1628,7 @@ Fest vorgegebenes Verhalten (Spec B):
 - Create: `package.ps1`, `tools/privacy-check-dist.sh`, `README.md`, `docs/TESTING.md`
 
 **Interfaces:**
-- Produces: `dist\UBEComp-<version>.7z` mit `SKSE\Plugins\UBEComp.dll`, `UBEComp.esp`, `Scripts\UBEComp.pex`, `Scripts\UBEComp_RaceMenu.pex`, `Scripts\Source\*.psc`, `meshes\actors\character\facegenmorphs\UBEComp.esp\races.ini`, `LICENSE`, `README.md`.
+- Produces: `dist\UBEComp-<version>.7z` mit `SKSE\Plugins\UBEComp.dll`, `SKSE\Plugins\UBEComp.ini`, `UBEComp.esp`, `Scripts\UBEComp.pex`, `Scripts\UBEComp_RaceMenu.pex`, `Scripts\Source\*.psc`, `meshes\actors\character\facegenmorphs\UBEComp.esp\races.ini`, `LICENSE`, `README.md`.
 
 - [ ] **Step 1: `tools/privacy-check-dist.sh`**
 
@@ -1158,11 +1667,15 @@ Staging-Ordner `build\stage` neu anlegen und die Dateien aus „Produces“ hine
   - Benutzung: Slider „UBE Body“
   - Cache `meshes\!UBEGen`: Lage unter MO2 (Overwrite) bzw. Vortex, löschen
   - Deinstallation: vorher den Slider auf 0
-  - Bekannte Grenzen: nur Spieler, nur CBBE-Familie, Kopf-Teile laut Basislinie, keine CBBE-Hauttexturen
-  - Lizenz GPL-3
+  - Bekannte Grenzen: nur Spieler, nur CBBE-Familie, Kopf-Teile laut Basislinie, keine CBBE-Hauttexturen, RaceMenu-Sculpt bleibt beim Umschalten erhalten, Quell-Meshes nur als lose Dateien, Teile ohne 3BA-Beleg werden als 3BA angenommen (`bConvertUnknown`)
+  - Einstellungen: `UBEComp.ini` mit allen drei Schaltern
+  - Kompatibilität: Dynamic Armor Variants, Race Compatibility SKSE, RaceMenu. UBE liefert eine eigene `skee64.dll`, die sich von der RaceMenus unterscheidet; welche gewinnt, regelt die Ladereihenfolge. UBEComp ist mit der UBE-Variante getestet (nach dem Test eintragen).
+  - Lizenz GPL-3, Third-party: nifly (GPL-3), CommonLibSSE-NG (Lizenz am Tag v7.5.4), nanoflann, tinyxml2, SimpleIni
 
-- [ ] **Step 4: `docs/TESTING.md`:** die manuellen Tests aus Spec A und Spec B als Checkliste mit Ergebnis-Spalte.
+- [ ] **Step 4: Lizenz von CommonLibSSE-NG prüfen.** Die Datei `extern/CommonLibSSE-NG/LICENSE` am Tag v7.5.4 lesen. Laut Engine-Notizen wurde die Lizenz im August 2026 auf GPL-3 mit Ausnahmen umgestellt; v7.5.4 kann davor liegen. Das Ergebnis kommt in die README. Ist sie nicht mit GPL-3 vereinbar, wird der Nutzer gefragt, bevor ein Paket entsteht.
 
-- [ ] **Step 5:** Paket bauen und dem Nutzer zur Installation in MO2 übergeben. Gemeinsam `docs/TESTING.md` durchgehen und die Ergebnisse eintragen.
+- [ ] **Step 5: `docs/TESTING.md`.** Eine Checkliste mit Ergebnis-Spalte, gesammelt aus allen Schritten „Test im Spiel“ dieses Plans und den manuellen Tests aus Spec A und Spec B. Die Prüfpunkte aus den Engine-Notizen kommen mit ihrem Testvorschlag dazu: P1, P2, P3, P-A1, P-A2, P-A6, P7 und B6. Vorne steht die Installation: MO2-Mod `UBEComp` aktivieren, `UBEComp.esp` aktivieren, wo das Log liegt. Dazu ein Verweis auf die offene Sichtprüfung in `docs/TESTING-pending.md`.
 
-- [ ] **Step 6: Commit und Push** (Privacy-Check, Message `build: package script with binary privacy gate, README and test checklist`)
+- [ ] **Step 6:** Paket bauen (`package.ps1`), Privacy-Check `CLEAN`. Das Paket liegt bereit, bis der Nutzer testen kann.
+
+- [ ] **Step 7: Commit** (Privacy-Check, Message `build: package script with binary privacy gate, README and test checklist`). Der Push geschieht beim Abschluss des Branches.

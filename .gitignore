@@ -3,3 +3,4 @@ build/
 .vs/
 .claude/worktrees/
 .superpowers/
+build.local.bat
