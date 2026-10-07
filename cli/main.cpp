@@ -110,16 +110,13 @@ namespace {
         return 0;
     }
 
-    // Calibration for Spec C: share of matching UVs in both directions at several distances.
+    // Calibration for Spec C: UV layout overlap (IoU) of each mesh with the reference eye mesh.
     int EyesCmd(const Args& a) {
         if (a.positional.size() < 2) return Usage();
         nifly::NifFile target;
         if (target.Load(a.positional[0]) != 0) throw std::runtime_error("cannot load " + a.positional[0]);
-        const auto ref = ShapeUVs(target);
-        constexpr float kDistances[] = {0.0005f, 0.001f, 0.002f, 0.005f};
-        std::printf("mesh,uvs");
-        for (const float d : kDistances) std::printf(",d%g_aInB,d%g_bInA", d, d);
-        std::printf("\n");
+        const auto ref = ShapeLayout(target);
+        std::printf("mesh,uvs,tris,iou\n");
         for (std::size_t i = 1; i < a.positional.size(); ++i) {
             const auto& path = a.positional[i];
             nifly::NifFile nif;
@@ -127,13 +124,8 @@ namespace {
                 std::printf("%s,error,cannot load\n", path.c_str());
                 continue;
             }
-            const auto uvs = ShapeUVs(nif);
-            std::printf("%s,%zu", path.c_str(), uvs.size());
-            for (const float d : kDistances) {
-                const auto m = MatchUVs(uvs, ref, d);
-                std::printf(",%.4f,%.4f", m.aInB, m.bInA);
-            }
-            std::printf("\n");
+            const auto layout = ShapeLayout(nif);
+            std::printf("%s,%zu,%zu,%.4f\n", path.c_str(), layout.uvs.size(), layout.tris.size(), UVLayoutIoU(layout, ref));
         }
         return 0;
     }

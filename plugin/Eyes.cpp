@@ -68,7 +68,7 @@ namespace UBEComp::Eyes {
 
         // A mesh through the game's file system (loose or BSA); engine notes §10.4. nullopt if missing or unreadable.
         // `binary_read` is protected in CommonLib: `read` reports only success, so the byte count comes from tell().
-        std::optional<std::vector<nifly::Vector2>> ReadUVs(const std::string& model) {
+        std::optional<ubeconv::UVLayout> ReadLayout(const std::string& model) {
             RE::BSResourceNiBinaryStream stream("meshes\\" + model);
             if (!stream.good()) return std::nullopt;
             std::string bytes;
@@ -80,40 +80,40 @@ namespace UBEComp::Eyes {
                 if (n == 0) break;
                 bytes.append(buffer.data(), n);
             }
-            std::vector<nifly::Vector2> uvs;
+            ubeconv::UVLayout layout;
             std::string error;
             const bool ok = Guarded(
                 [&] {
                     std::istringstream in(bytes);
                     nifly::NifFile nif;
                     if (nif.Load(in) != 0) throw std::runtime_error("not a nif");
-                    uvs = ubeconv::ShapeUVs(nif);
+                    layout = ubeconv::ShapeLayout(nif);
                 },
                 error);
             if (!ok) {
                 logger::warn("Eyes: {}: {}", model, error);
                 return std::nullopt;
             }
-            return uvs;
+            return layout;
         }
 
         void Classify() {
             const auto start = std::chrono::steady_clock::now();
             const auto& s = State::GetSettings();
-            std::vector<std::vector<nifly::Vector2>> targets;
-            for (const auto& model : Records::UbeDefaultEyeMeshes()) {
-                auto uvs = ReadUVs(model);
-                if (!uvs || uvs->empty()) {
-                    logger::error("Eyes: UBE eye mesh {} unreadable, foreign eyes stay hidden", model);
-                    return;
+            std::vector<ubeconv::UVLayout> refs;
+            for (const auto& model : Records::VanillaDefaultEyeMeshes()) {
+                auto layout = ReadLayout(model);
+                if (!layout || layout->tris.empty()) {
+                    logger::warn("Eyes: vanilla eye mesh {} unreadable, skipped as reference", model);
+                    continue;
                 }
-                targets.push_back(std::move(*uvs));
+                refs.push_back(std::move(*layout));
             }
-            if (targets.empty()) {
-                logger::error("Eyes: UBE races have no default eyes, foreign eyes stay hidden");
+            if (refs.empty()) {
+                logger::error("Eyes: no readable vanilla eye mesh, foreign eyes stay hidden");
                 return;
             }
-            std::unordered_map<std::string, bool> byMesh;  // normalized path -> compatible with every target
+            std::unordered_map<std::string, bool> byMesh;  // normalized path -> matches a vanilla reference
             std::size_t usable = 0;
             const auto parts = Records::ForeignEyes();
             for (auto* part : parts) {
@@ -123,11 +123,10 @@ namespace UBEComp::Eyes {
                 auto it = byMesh.find(key);
                 if (it == byMesh.end()) {
                     bool ok = false;
-                    if (const auto uvs = ReadUVs(model)) {
-                        ok = std::ranges::all_of(targets, [&](const auto& t) {
-                            return ubeconv::UVCompatible(ubeconv::MatchUVs(*uvs, t, s.eyesUVDistance), s.eyesUVShare);
-                        });
-                    } else {
+                    if (const auto layout = ReadLayout(model)) {
+                        ok = std::ranges::any_of(refs, [&](const auto& r) {
+                            return ubeconv::UVLayoutIoU(*layout, r) >= s.eyesUVIoU;
+                        });                    } else {
                         logger::warn("Eyes: {} unreadable, treated as not compatible", model);
                     }
                     it = byMesh.emplace(key, ok).first;

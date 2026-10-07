@@ -33,9 +33,9 @@ even where other plugins log to a list-specific folder such as `Skyrim.INI`.
 
 ## Eyes
 
-In UBE mode RaceMenu lists the eyes of eye mods whose meshes share the UBE eye UV layout. While UBE mode is on they use
-the UBE eye mesh and TRIs with the mod's textures. Other eye mods stay hidden. The layout is compared with
-`[Eyes] fUVDistance` and `fUVShare`; turn the feature off with `[Eyes] bEnabled=0`. Side effect: NPCs without a FaceGen
+In UBE mode RaceMenu lists the eyes of eye mods whose meshes have the vanilla eye UV layout. While UBE mode is on they use
+the UBE eye mesh and TRIs with the mod's textures. Other eye mods stay hidden. The layout overlap with the vanilla eyes must reach
+`[Eyes] fUVIoU`; turn the feature off with `[Eyes] bEnabled=0`. Side effect: NPCs without a FaceGen
 file that wear the same eyes also get the UBE eye mesh in UBE mode.
 
 ## Figure transfer

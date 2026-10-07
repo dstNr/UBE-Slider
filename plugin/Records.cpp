@@ -154,10 +154,12 @@ namespace UBEComp::Records {
         return out;
     }
 
-    std::vector<std::string> UbeDefaultEyeMeshes() {
+    std::vector<std::string> VanillaDefaultEyeMeshes() {
         std::vector<std::string> out;
-        for (const auto* ube : g_ubeRaces) {
-            for (const auto* face : ube->faceRelatedData) {
+        for (const auto& m : g_map) {
+            const auto* vanilla = m.first;
+            if (!vanilla) continue;
+            for (const auto* face : vanilla->faceRelatedData) {
                 if (!face || !face->headParts) continue;
                 for (const auto* part : *face->headParts) {
                     if (!part || part->type.get() != RE::BGSHeadPart::HeadPartType::kEyes) continue;

@@ -5,47 +5,60 @@ using namespace ubeconv;
 using nifly::Vector2;
 
 namespace {
-    std::vector<Vector2> Grid() {
-        std::vector<Vector2> g;
-        for (int y = 0; y < 10; ++y)
-            for (int x = 0; x < 10; ++x) g.emplace_back(x / 10.0f, y / 10.0f);
-        return g;
+    // Unit square [0.2, 0.8]^2 as two triangles.
+    UVLayout Square(float x0 = 0.2f, float y0 = 0.2f, float size = 0.6f) {
+        UVLayout l;
+        l.uvs = {{x0, y0}, {x0 + size, y0}, {x0 + size, y0 + size}, {x0, y0 + size}};
+        l.tris = {{0, 1, 2}, {0, 2, 3}};
+        return l;
+    }
+
+    // Each triangle split into four (midpoints): same layout, four times the triangles.
+    UVLayout Subdivided(const UVLayout& in) {
+        UVLayout out;
+        out.uvs = in.uvs;
+        auto mid = [&](std::uint32_t a, std::uint32_t b) {
+            out.uvs.emplace_back((out.uvs[a].u + out.uvs[b].u) / 2, (out.uvs[a].v + out.uvs[b].v) / 2);
+            return static_cast<std::uint32_t>(out.uvs.size() - 1);
+        };
+        for (const auto& t : in.tris) {
+            const auto ab = mid(t[0], t[1]), bc = mid(t[1], t[2]), ca = mid(t[2], t[0]);
+            out.tris.push_back({t[0], ab, ca});
+            out.tris.push_back({ab, t[1], bc});
+            out.tris.push_back({ca, bc, t[2]});
+            out.tris.push_back({ab, bc, ca});
+        }
+        return out;
     }
 }
 
-TEST(MatchUVs_IdenticalLayouts) {
-    const auto m = MatchUVs(Grid(), Grid(), 0.001f);
-    CHECK_NEAR(m.aInB, 1.0f, 1e-6f);
-    CHECK_NEAR(m.bInA, 1.0f, 1e-6f);
-    CHECK(UVCompatible(m, 0.98f));
+TEST(UVLayoutIoU_IdenticalIsOne) {
+    CHECK_NEAR(UVLayoutIoU(Square(), Square()), 1.0f, 1e-6f);
 }
 
-TEST(MatchUVs_SmallShiftWithinDistance) {
-    auto shifted = Grid();
-    for (auto& p : shifted) p.u += 0.0005f;
-    CHECK(UVCompatible(MatchUVs(shifted, Grid(), 0.001f), 0.98f));
-    CHECK(!UVCompatible(MatchUVs(shifted, Grid(), 0.0001f), 0.98f));
+TEST(UVLayoutIoU_TessellationDoesNotMatter) {
+    CHECK(UVLayoutIoU(Subdivided(Subdivided(Square())), Square()) > 0.98f);
 }
 
-TEST(MatchUVs_SubsetIsNotCompatible) {
-    auto half = Grid();
-    half.resize(50);
-    const auto m = MatchUVs(half, Grid(), 0.001f);
-    CHECK_NEAR(m.aInB, 1.0f, 1e-6f);  // every point of the subset has a partner
-    CHECK_NEAR(m.bInA, 0.5f, 1e-6f);  // half of the full layout has none
-    CHECK(!UVCompatible(m, 0.98f));
+TEST(UVLayoutIoU_DisjointIsLow) {
+    CHECK(UVLayoutIoU(Square(0.0f, 0.0f, 0.3f), Square(0.6f, 0.6f, 0.3f)) < 0.1f);
 }
 
-TEST(MatchUVs_MirroredIsNotCompatible) {
-    std::vector<Vector2> a{{0.1f, 0.2f}, {0.3f, 0.7f}, {0.15f, 0.9f}};
-    std::vector<Vector2> mirrored;
-    for (const auto& p : a) mirrored.emplace_back(1.0f - p.u, p.v);
-    CHECK(!UVCompatible(MatchUVs(a, mirrored, 0.001f), 0.98f));
+TEST(UVLayoutIoU_HalfLayoutIsRejected) {
+    auto half = Square();
+    half.tris.resize(1);
+    const float iou = UVLayoutIoU(half, Square());
+    CHECK(iou > 0.4f);
+    CHECK(iou < 0.6f);
 }
 
-TEST(MatchUVs_EmptySideIsZero) {
-    const auto m = MatchUVs({}, Grid(), 0.001f);
-    CHECK(m.aInB == 0.0f);
-    CHECK(m.bInA == 0.0f);
-    CHECK(!UVCompatible(m, 0.0f));
+TEST(UVLayoutIoU_EmptySideIsZero) {
+    CHECK(UVLayoutIoU(UVLayout{}, Square()) == 0.0f);
+    CHECK(UVLayoutIoU(Square(), UVLayout{}) == 0.0f);
+}
+
+TEST(UVLayoutIoU_BadIndicesAreSkipped) {
+    auto bad = Square();
+    bad.tris.push_back({0, 1, 99});
+    CHECK_NEAR(UVLayoutIoU(bad, Square()), 1.0f, 1e-6f);
 }
