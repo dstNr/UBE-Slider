@@ -1,3 +1,4 @@
+#include "ArmorSelect.h"
 #include "BodySwap.h"
 #include "Records.h"
 #include "State.h"
@@ -19,7 +20,11 @@ namespace {
         if (m->type == SKSE::MessagingInterface::kDataLoaded) {
             logger::info("data loaded");
             try {
-                if (UBEComp::Records::Init()) logger::info("Records: UBEComp enabled");
+                if (UBEComp::Records::Init()) {
+                    logger::info("Records: UBEComp enabled");
+                    const bool hooks = UBEComp::ArmorSelect::Install();
+                    logger::info("ArmorSelect: {}", hooks ? "installed" : "not installed");
+                }
             } catch (const std::exception& e) {
                 logger::error("Records: exception during init: {}", e.what());
             } catch (...) {
@@ -42,6 +47,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse) {
     SKSE::Init(a_skse);
     InitLogger();
     logger::info("UBEComp loaded, runtime {}", a_skse->RuntimeVersion().string());
+    SKSE::AllocTrampoline(1 << 8);  // 14 bytes per hooked call site (Tasks 6 and 7), with reserve
     UBEComp::State::LoadSettings();
     UBEComp::State::Install();
     UBEComp::BodySwap::RegisterPapyrus();

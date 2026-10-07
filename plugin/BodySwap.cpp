@@ -1,5 +1,6 @@
 #include "BodySwap.h"
 
+#include "ArmorSelect.h"
 #include "Records.h"
 #include "State.h"
 
@@ -19,7 +20,7 @@ namespace UBEComp::BodySwap {
         bool IsUBE(RE::StaticFunctionTag*) { return State::IsUBE(); }
         bool IsSupported(RE::StaticFunctionTag*) {
             auto* player = RE::PlayerCharacter::GetSingleton();
-            return Records::Enabled() && player && Records::UbeFor(player->GetRace());
+            return Records::Enabled() && ArmorSelect::Installed() && player && Records::UbeFor(player->GetRace());
         }
     }  // namespace
 
@@ -56,6 +57,10 @@ namespace UBEComp::BodySwap {
             auto* ube = Records::UbeFor(race);
             if (on && !ube) {
                 logger::info("BodySwap: race {} has no UBE counterpart", race ? race->GetFormEditorID() : "?");
+                return false;
+            }
+            if (on && !ArmorSelect::Installed()) {
+                logger::error("BodySwap: armor hooks missing, UBE refused");
                 return false;
             }
             State::SetUBE(on);

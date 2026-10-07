@@ -3,6 +3,7 @@
 #include "Logic.h"
 
 #include <unordered_map>
+#include <unordered_set>
 
 namespace UBEComp::Records {
 
@@ -13,6 +14,7 @@ namespace UBEComp::Records {
         bool g_enabled = false;
         RE::TESObjectARMO* g_skin = nullptr;
         std::unordered_map<RE::TESRace*, RE::TESRace*> g_map;  // vanilla -> UBE
+        std::unordered_set<const RE::TESRace*> g_ubeRaces;     // values of g_map
 
         bool FromUbePlugin(const RE::TESForm* f) {
             const auto* file = f ? f->GetFile(0) : nullptr;
@@ -75,6 +77,7 @@ namespace UBEComp::Records {
             return false;
         }
         logger::info("Records: {} vanilla races mapped to UBE", g_map.size());
+        for (const auto& [vanilla, ube] : g_map) g_ubeRaces.insert(ube);
         PatchHeadParts();
         PatchSkinAddons();
         g_enabled = true;
@@ -89,4 +92,10 @@ namespace UBEComp::Records {
     }
 
     RE::TESObjectARMO* UbeSkin() { return g_skin; }
+
+    bool IsUbeAddon(const RE::TESObjectARMA* addon) {
+        if (!addon) return false;
+        if (g_ubeRaces.contains(addon->race)) return true;
+        return std::ranges::any_of(addon->additionalRaces, [](const RE::TESRace* r) { return g_ubeRaces.contains(r); });
+    }
 }

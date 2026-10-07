@@ -61,8 +61,11 @@ add_commonlibsse_plugin(
     UBEComp
     AUTHOR "dstNr"
     SOURCES
+        plugin/ArmorSelect.cpp
+        plugin/ArmorSelect.h
         plugin/BodySwap.cpp
         plugin/BodySwap.h
+        plugin/Hook.h
         plugin/main.cpp
         plugin/PCH.h
         plugin/Records.cpp
