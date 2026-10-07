@@ -194,6 +194,14 @@ TEST(HideInRaceMenu_OnlyTheActiveHeadInTheLists) {
     CHECK(!HideInRaceMenu(false, kEyes, false, false));  // UBE off: vanilla/HPH parts shown
 }
 
+TEST(HideInRaceMenu_CompatibleForeignEyesShowInUbeMode) {
+    constexpr std::uint32_t kEyes = 2;
+    CHECK(!HideInRaceMenu(true, kEyes, false, true));   // UBE on: compatible foreign eyes shown
+    CHECK(HideInRaceMenu(true, kEyes, false, false));   // UBE on: other foreign eyes hidden
+    CHECK(!HideInRaceMenu(false, kEyes, false, true));  // UBE off: shown as before
+    CHECK(HideInRaceMenu(false, kEyes, true, false));   // UBE off: UBE eyes hidden as before
+}
+
 TEST(ModelCacheKey_SourceAndPath) {
     CHECK(ModelCacheKey(0x10, "!ube\\a.nif") == ModelCacheKey(0x10, "!ube\\a.nif"));
     CHECK(ModelCacheKey(0x10, "!ube\\a.nif") != ModelCacheKey(0x20, "!ube\\a.nif"));  // shared mesh, own textures

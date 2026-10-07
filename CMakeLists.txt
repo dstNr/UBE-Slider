@@ -71,6 +71,7 @@ add_commonlibsse_plugin(
         plugin/AutoConvert.h
         plugin/BodySwap.cpp
         plugin/BodySwap.h
+        plugin/Eyes.cpp
         plugin/Figure.cpp
         plugin/Figure.h
         plugin/Hook.h
@@ -79,7 +80,6 @@ add_commonlibsse_plugin(
         plugin/RaceEvents.cpp
         plugin/RaceEvents.h
         plugin/Records.cpp
-        plugin/Eyes.cpp
         plugin/Records.h
         plugin/Seh.h
         plugin/Skee.cpp
