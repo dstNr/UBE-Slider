@@ -1,4 +1,5 @@
 #include "ArmorSelect.h"
+#include "AutoConvert.h"
 #include "BodySwap.h"
 #include "RaceEvents.h"
 #include "Records.h"
@@ -26,6 +27,7 @@ namespace {
                     logger::info("Records: UBEComp enabled");
                     const bool hooks = UBEComp::ArmorSelect::Install();
                     logger::info("ArmorSelect: {}", hooks ? "installed" : "not installed");
+                    UBEComp::AutoConvert::Install();
                     UBEComp::TintSwap::Install();
                     UBEComp::RaceEvents::Install();
                 }

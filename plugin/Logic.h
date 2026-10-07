@@ -43,6 +43,15 @@ namespace UBEComp::Logic {
     std::string ProjectKey(std::string_view outputPath, std::string_view outputFile);
     std::string ProjectKeyForMesh(std::string_view normalizedMesh);
 
+    // AutoConvert targets, relative to Data\meshes: both weight variants for a "_0"/"_1" mesh, else the
+    // mesh itself, all under "!UBEGen\". `tri` is also the BODYTRI value (engine notes §8). nullopt for
+    // anything that could leave "!UBEGen\" (absolute, "..") or is not a .nif.
+    struct GenOutputs {
+        std::vector<std::string> meshes;
+        std::string tri;
+    };
+    std::optional<GenOutputs> GeneratedOutputs(std::string_view normalizedMesh);
+
     // The user's built UBE body equals the zeroed base shape within tolerance (game units).
     bool IsZeroedBuild(const std::vector<ubeconv::Vector3>& built, const std::vector<ubeconv::Vector3>& base, float tolerance);
 

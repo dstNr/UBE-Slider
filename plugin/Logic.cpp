@@ -96,6 +96,24 @@ namespace UBEComp::Logic {
         return s;
     }
 
+    std::optional<GenOutputs> GeneratedOutputs(std::string_view mesh) {
+        const std::string m(mesh);
+        if (!m.ends_with(".nif") || m.starts_with("\\") || m.find(':') != std::string::npos ||
+            m.find("..") != std::string::npos) {
+            return std::nullopt;
+        }
+        const std::string prefix = "!UBEGen\\";
+        const auto key = ProjectKeyForMesh(m);
+        GenOutputs out;
+        if (m.ends_with("_0.nif") || m.ends_with("_1.nif")) {
+            out.meshes = {prefix + key + "_0.nif", prefix + key + "_1.nif"};
+        } else {
+            out.meshes = {prefix + m};
+        }
+        out.tri = prefix + key + ".tri";
+        return out;
+    }
+
     bool IsZeroedBuild(const std::vector<ubeconv::Vector3>& built, const std::vector<ubeconv::Vector3>& base, float tol) {
         if (built.size() != base.size()) return false;
         for (std::size_t i = 0; i < built.size(); ++i) {

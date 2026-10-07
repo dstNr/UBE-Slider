@@ -63,6 +63,8 @@ add_commonlibsse_plugin(
     SOURCES
         plugin/ArmorSelect.cpp
         plugin/ArmorSelect.h
+        plugin/AutoConvert.cpp
+        plugin/AutoConvert.h
         plugin/BodySwap.cpp
         plugin/BodySwap.h
         plugin/Hook.h

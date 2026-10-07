@@ -145,3 +145,21 @@ TEST(PlanTintMoves_ByIndexSkinToneKeepsAlpha) {
     CHECK(load[0].to == std::optional<std::size_t>(1) && !load[0].clear);
     CHECK(!load[2].to && !load[2].clear);
 }
+
+TEST(GeneratedOutputs_VariantsAndBodyTri) {
+    const auto v = GeneratedOutputs("armor\\x\\cuirass_1.nif");
+    CHECK(v && v->meshes == (std::vector<std::string>{"!UBEGen\\armor\\x\\cuirass_0.nif", "!UBEGen\\armor\\x\\cuirass_1.nif"}));
+    CHECK(v && v->tri == "!UBEGen\\armor\\x\\cuirass.tri");
+    const auto v0 = GeneratedOutputs("armor\\x\\cuirass_0.nif");
+    CHECK(v && v0 && v0->meshes == v->meshes);
+    const auto ring = GeneratedOutputs("clothes\\ring\\ring.nif");
+    CHECK(ring && ring->meshes == std::vector<std::string>{"!UBEGen\\clothes\\ring\\ring.nif"});
+    CHECK(ring && ring->tri == "!UBEGen\\clothes\\ring\\ring.tri");
+    // Never outside meshes\!UBEGen.
+    CHECK(!GeneratedOutputs("..\\..\\skse\\plugins\\x_1.nif"));
+    CHECK(!GeneratedOutputs("armor\\..\\..\\x.nif"));
+    CHECK(!GeneratedOutputs("c:\\x.nif"));
+    CHECK(!GeneratedOutputs("\\x.nif"));
+    CHECK(!GeneratedOutputs("armor\\x.dds"));
+    CHECK(!GeneratedOutputs(""));
+}
