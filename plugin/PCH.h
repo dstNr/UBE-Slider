@@ -6,7 +6,9 @@
 #include <RE/Skyrim.h>
 #include <SKSE/SKSE.h>
 
-#include <spdlog/sinks/basic_file_sink.h>
+#include <spdlog/sinks/ostream_sink.h>
+
+#include <fstream>
 
 using namespace std::literals;
 namespace logger = SKSE::log;

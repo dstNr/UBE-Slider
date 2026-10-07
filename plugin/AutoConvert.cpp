@@ -392,8 +392,9 @@ namespace UBEComp::AutoConvert {
             return;
         }
         g_data = fs::current_path() / "Data";
-        ArmorSelect::SetConvertCallback(Request);
         std::thread(Run).detach();
+        // Last: if anything above throws, ArmorSelect runs without a callback (main.cpp catches).
+        ArmorSelect::SetConvertCallback(Request);
         logger::info("AutoConvert: worker started, data folder {}", PathText(g_data));
     }
 }
