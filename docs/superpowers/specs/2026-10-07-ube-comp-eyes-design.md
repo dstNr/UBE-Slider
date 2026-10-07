@@ -36,8 +36,8 @@ Nicht in v1: Brauen (UBE-Brauen haben ein eigenes UV-Layout), Narben, NPCs.
   - Nur den Mesh-Pfad zu tauschen reicht nicht. Fremde Augen nennen die Vanilla-TRIs mit
     176 Vertices, das UBE-Augen-Mesh hat 1892. Morphs werden auch außerhalb des Ladens
     angewendet (RaceMenu-Regler).
-  - Ein Kandidat (Modell- und TRI-Pfade tauschen, drei Wrap-Stellen) ist dort mit seinen
-    offenen Punkten beschrieben. Die Entscheidung liegt beim Nutzer.
+  - Ein Hook-Kandidat (drei Wrap-Stellen, nur AE) ist dort beschrieben. Entschieden ist der
+    Tausch am Datensatz (Abschnitt 3), ohne Hook.
 
 ## Ablauf
 
@@ -72,19 +72,23 @@ Augen-Meshes sind klein und wenige, die Einstufung dauert Millisekunden.
 - `BodySwap::ReapplyForRace` akzeptiert passende Augen ebenfalls als gültig für die
   UBE-Rasse. Ein Vampirwechsel tauscht sie dann nicht aus.
 
-### 3. Mesh-Tausch per Hook
+### 3. Mesh-Tausch am Datensatz
 
-- Wenn die Engine das Mesh eines passenden Augen-Kopfteils für den Kopf des Spielers lädt,
-  bekommt sie den Pfad des Ziel-Meshes. Die Texturen (Texture Set des Kopfteils) bleiben
-  unverändert.
-- Gespeichert wird weiter das Original-Kopfteil. Beim Ausschalten von UBE kommt das alte
-  Mesh automatisch zurück.
-- Abzudecken: Laden des Spielers, Vorschau in RaceMenu, Neuaufbau des Kopfes
-  (`DoReset3D`, `RegenerateHead`).
-- Die Prüfung "ist das der Spieler" muss an der Aufrufstelle möglich sein. Sonst zählt die
-  Stelle als ungeeignet.
-- Installation wie in Plan 2: Call-Site-Thunk mit E8-Prüfung (`Hook::WriteCallChecked`).
-  Unbekannter Code: Hex-Dump ins Log, Hook nicht installiert.
+- Im UBE-Modus bekommen alle passenden fremden Augen-Kopfteile den Modellpfad und die drei
+  TRI-Pfade (`morphs[]`) des Standard-Augen-Kopfteils der UBE-Rasse des Spielers für sein
+  Geschlecht. Mesh und TRIs wechseln immer zusammen. Das Texture Set des Kopfteils bleibt,
+  also die Texturen des Mods.
+- UBE aus: Die Original-Pfade werden zurückgeschrieben (gemerkt als `BSFixedString` bei Data
+  Loaded).
+- Abgeglichen wird bei UBE an/aus, bei Rassenwechsel (Vampir) und nach dem Laden eines
+  Spielstands, jeweils vor dem Neuaufbau des Kopfes. RaceMenu-Vorschau und `DoReset3D`
+  lesen danach die getauschten Pfade ohne eigenen Eingriff.
+- Gespeichert wird weiter das Original-Kopfteil.
+- Kein Engine-Hook, keine Adresse.
+- Nebenwirkung: NPCs ohne FaceGen-Datei, die dasselbe Kopfteil tragen, bekommen im
+  UBE-Modus ebenfalls das UBE-Augen-Mesh. NPCs mit FaceGen-Datei sind nicht betroffen.
+- Grenze: Das Ziel folgt dem Geschlecht beim letzten Abgleich. Ein Geschlechtswechsel in
+  RaceMenu ohne Rassen- oder UBE-Wechsel greift erst nach dem nächsten Laden.
 
 ### 4. Kalibrierung offline
 
@@ -96,15 +100,15 @@ Augen-Meshes sind klein und wenige, die Einstufung dauert Millisekunden.
 
 ## Fehlerfälle
 
-- Kein sicherer Hook gefunden oder Installation fehlgeschlagen: Funktion aus. Passende
-  Augen bleiben im UBE-Modus ausgeblendet, wie bisher. Log
-  `Eyes: mesh hook not installed, foreign eyes stay hidden`.
-- Ziel-Mesh fehlt oder ist unlesbar: Funktion aus, ein Log-Eintrag.
-- Einzelnes Mesh unlesbar: gilt als unpassend, ein Log-Eintrag pro Mesh.
+- Ziel-Mesh fehlt oder ist unlesbar: Funktion aus, fremde Augen bleiben im UBE-Modus
+  ausgeblendet, ein Log-Eintrag.
+- Einzelnes Mesh unlesbar oder kaputt: gilt als unpassend, ein Log-Eintrag pro Mesh. Das
+  Lesen mit nifly läuft unter dem Absturzschutz (`Seh.h`).
 
 ## Aufbau
 
-- `plugin/Eyes.{h,cpp}`: Einstufung, Hook, Abfrage `bool Eyes::UbeCompatible(RE::BGSHeadPart*)`.
+- `plugin/Eyes.{h,cpp}`: Einstufung, Abfrage `bool Eyes::UbeCompatible(RE::BGSHeadPart*)`,
+  Abgleich der Pfade `bool Eyes::Sync()`.
 - `core/UVMatch.cpp` (Deklaration in `core/ubeconv.h`): UV-Vergleich ohne
   Engine-Abhängigkeit, in der Bibliothek `ubeconv` für Plugin, CLI und Tests. nanoflann
   liegt dort schon.
@@ -118,11 +122,10 @@ Augen-Meshes sind klein und wenige, die Einstufung dauert Millisekunden.
 - Unit-Test `HideInRaceMenu` mit `ubeCompatible`.
 - Kalibrierlauf auf einer großen Liste.
 - Prüfpunkte im Spiel in `docs/TESTING.md`: Augen-Mod im UBE-Modus wählen, Speichern und
-  Laden, UBE aus und wieder an, Vampir, RaceMenu-Vorschau, Log-Zeilen.
+  Laden, UBE aus und wieder an, Vampir, RaceMenu-Vorschau, Log-Zeilen; Blinzeln, Mimik und
+  Augen-Regler; Augen eines UBE-NPCs unverändert; NPC ohne FaceGen mit denselben Augen.
 
 ## Recherche als erste Aufgabe
 
-Aufrufstelle(n) für das Laden von Kopfteil-Meshes auf 1.6.1170 und 1.5.97 (Address
-Library) finden und belegen: Funktion, Aufruf, Zugriff auf Kopfteil und Actor, alle drei
-Fälle aus Abschnitt 3. Ergebnis in `docs/research/engine-notes.md`. Ohne Beleg wird die
-Funktion nicht gebaut.
+Erledigt: `docs/research/engine-notes.md` §10. Ergebnis `hook: none`, daraus folgt der
+Tausch am Datensatz (Abschnitt 3).
