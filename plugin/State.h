@@ -10,6 +10,10 @@ namespace UBEComp::State {
         bool slot53Rule = false;     // [General] bSlot53Rule: body armor also hides slot 53 (fallback for P1)
         bool autoConvert = true;     // [AutoConvert] bEnabled
         bool convertUnknown = true;  // [AutoConvert] bConvertUnknown: convert parts without 3BA evidence
+        bool figure = true;                  // [Figure] bEnabled: 3BA/CBBE figure converted to UBE morphs (Spec D)
+        float figureRegularization = 0.01f;  // [Figure] fRegularization
+        float figureMin = -2.0f;             // [Figure] fMin
+        float figureMax = 2.0f;              // [Figure] fMax
     };
     const Settings& GetSettings();
     void LoadSettings();

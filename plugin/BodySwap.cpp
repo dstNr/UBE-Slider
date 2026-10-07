@@ -1,6 +1,7 @@
 #include "BodySwap.h"
 
 #include "ArmorSelect.h"
+#include "Figure.h"
 #include "Logic.h"
 #include "Records.h"
 #include "State.h"
@@ -80,6 +81,7 @@ namespace UBEComp::BodySwap {
             ResetFaceMorphs(npc);
             npc->AddChange(RE::TESNPC::ChangeFlags::kFace);  // RaceMenu: MarkChanged(0x800), saves head parts
             Rebuild3D();
+            on ? Figure::Refresh() : Figure::Clear();
             logger::info("BodySwap: UBE {}", on ? "on" : "off");
             return true;
         } catch (const std::exception& e) {
@@ -143,6 +145,7 @@ namespace UBEComp::BodySwap {
         auto* npc = player ? player->GetActorBase() : nullptr;
         if (!npc || !Records::Enabled()) return;
         Records::FilterRaceMenu(State::IsUBE());  // the loaded save or new game decides the lists
+        State::IsUBE() ? Figure::Refresh() : Figure::Clear();  // a save made in the other state carries the other morphs
         if (State::IsUBE() && !ArmorSelect::Installed()) {
             // Saved with UBE on, but the armor hooks are unavailable now (e.g. DDNG added): the slider
             // is hidden, so switch the body back instead of leaving the player half UBE.

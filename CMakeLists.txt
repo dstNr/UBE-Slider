@@ -69,6 +69,8 @@ add_commonlibsse_plugin(
         plugin/AutoConvert.h
         plugin/BodySwap.cpp
         plugin/BodySwap.h
+        plugin/Figure.cpp
+        plugin/Figure.h
         plugin/Hook.h
         plugin/main.cpp
         plugin/PCH.h
