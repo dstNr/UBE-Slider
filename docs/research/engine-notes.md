@@ -419,6 +419,134 @@ Other counts were rare. CBBE body shapes for comparison: 13,554, 1,760, and a La
 
 ---
 
+## §10 Head part model loading: where to swap the eye mesh (plan 3)
+
+Extra sources for this section:
+
+| Short | Repo / location | Revision |
+|---|---|---|
+| SKEE-SE | github.com/expired6978/SKSE64Plugins, `skee/SKEEHooks.cpp` at "Refactor various things" (last pre-AE commit, runtime 1.5.97) | 4cf6d628e7a74e1204fc5bdc0fc4885de6481a03 |
+| SKSE | as in the table at the top; its `CURRENT_RELEASE_RUNTIME` is 1.7.104 (`skse64_common/skse_version.h:65`), so its addresses are 1.7.104 RVAs | 25b72352 |
+| VRAL | github.com/alandtse/skyrim_vr_address_library, `se_ae.csv`, `se_ae_offsets.csv` (SE ID → 1.5.97 address, plus the few SE↔AE pairs it knows) | 3623ffd2e5a726ee5e4f3492ac36e2c77adbe6ca |
+| ALDB | github.com/meh321/AddressLibraryDatabase, `skyrimae.rename` (AE ID → class name) | 0379cb6fdaa0d68e69ef9ad1a2d39caa6611ac91 |
+
+Method: the call graph of the 1.7.104 exe was built from its `.pdata` function table with capstone (every 5-byte `E8`), RVAs mapped to IDs through the v5 Address Library (§1 method). "AE x+0xN" below is always that ID plus offset on 1.7.104. Names in quotes are mine unless a source is given; ALDB only knows the class for most of these IDs (`TESNPC::sub_*`, `TESRace::sub_*`, `QueuedHead::sub_*`).
+
+### §10.1 Which function loads a head part's model?
+
+**The chain for a head built from parts** (the player; NPCs without a FaceGen file) [V, 1.7.104 disassembly]:
+
+```
+QueuedHead vfunc 01 (AE 13092)+0x77 ┐
+Update3DModel_Impl (AE 39395)+0x20B ├─> AE 24731 "build or load head"(npc, NiPointer<BSFaceGenNiNode>*, handles*)
+console ModifyFaceGen (AE 23017)    ┘      +0x117 -> AE 25366 "build head from parts"   (also from AE 24740+0x37E)
+                                                 +0x343 -> AE 26835 "attach head parts"(mgr, parts, faceNode, npc, bool)
+                                                       +0x8A (loop) -> AE 26836 "attach one head part"   <- loads the mesh
+                                                       +0xB7 -> AE 24713 UpdateNPCMorphs (SKEE hooks this call)
+                                                 +0x35F -> AE 26837 -> +0x7D AE 26838 PrepareHeadPartForShaders
+```
+
+- AE 24731 is SKEE's "PreprocessedHeads" (SKEE `skee64/SKEEHooks.cpp:108`); it decides between the FaceGen file and building from parts.
+- AE 26838 is CL's `BSFaceGenManager::PrepareHeadPartForShaders` (`include/RE/B/BSFaceGenManager.h:44-49`). It is also SKSE's `FaceGen::RegenerateHead` (SKSE `skse64/GameData.h:530`, address 0x433120 = AE 26838 on 1.7.104) and SKEE detours its entry (SKEE `SKEEHooks.cpp:168-170,1319`). It does **not** load geometry: it looks the part's geometry up by name (`faceNode->GetObjectByName(part->formEditorID)`, vfunc 0x150 with `part+0x118`) and sets up the shader and texture set. Its call to AE 26825 with the model path (+0xA8) only tests that a FaceGen model exists.
+
+**AE 26836 "attach one head part"** [V]: `void (BSFaceGenManager* mgr, BSFaceGenNiNode* faceNode, BGSHeadPart* part, TESNPC* npc, bool flag)`.
+- `part->GetModel()` (TESModel at `part+0x30`, vfunc 0x20) → mesh path, and `part+0xB8` (`morphs[1]`, a `TESModelTri`, CL `include/RE/B/BGSHeadPart.h:89`) → TRI path.
+- +0xA4: `call AE 26825 (mgr, meshPath, triPath, NiPointer<BSFaceGenModel>* out, true, false)`. AE 26825 looks the FaceGen model up in `mgr->modelMap` by mesh path (SKSE `GameData.h:494-495` `Get/SetFaceGenModelMapEntry(meshPath, …)`) and creates it (mesh + TRI) on a miss.
+- +0x124: race morph, `call AE 26882 (model, raceName, &part->morphs[0], &geometry, …)` (SKEE hooks this call: `SKEEHooks.cpp:109,1349-1350`). It yields the geometry with the morph applied.
+- If that fails, +0x141 `AE 26881 (model, &geometry)` clones the plain geometry instead.
+- +0x162 names the geometry `part->formEditorID`; +0x2CA `faceNode->AttachChild(geometry)` (vfunc 0x1A8).
+- Return value unused by both callers. `flag`: both callers pass false (meaning not established).
+
+So the mesh is loaded inside AE 26836, keyed by the path string that 26836 reads from the part. No E8 call receives the mesh path **and** the part or actor (variant a): the path goes to AE 26825, whose arguments carry neither. **Variant (b)** fits: AE 26836 receives `part` and `npc` as arguments.
+
+Call sites of AE 26836 (both intact E8 on 1.7.104) [V]:
+
+| Site | Caller does | 1.7.104 RVA, bytes | 1.6.1170 RVA (AL v2) |
+|---|---|---|---|
+| AE 26835+0x8A | loop over the head parts of a head built from parts | 0x432C1A `e8 81 00 00 00` → AE 26836 | 0x42B88A |
+| AE 27061+0x70 | rebuild one part of an existing head | 0x43D500 `e8 9b 57 ff ff` → AE 26836 | 0x4360D0 |
+
+- 1.6.1170: the bytes on disk are encrypted (§1). The function RVAs from the 1.6.1170 Address Library match SKEE-1170's hard-coded addresses (AE 26835 = 0x42B800, 26836 = 0x42B910, 27061 = 0x436060; SKEE `SKEEHooks.cpp:109-111`), and SKEE-1170 patches E8 calls at 26835+0xB7, 27061+0x7E and 26836+0x124. All three are E8 calls at the same offsets on 1.7.104. So the function layout is the same on both runtimes. [V for the matches; the 1.6.1170 bytes at our offsets are [I]]
+- **SE: function IDs only, no offsets.** Pairs: AE 26835 = SE 26256 [V: SKEE-SE `skee/SKEEHooks.cpp:1681` hooks `0x3D24F0+0xC7`, VRAL gives 0x3D24F0 = SE 26256, SKEE-1170 hooks the same call as 26835+0xB7]. AE 27061 = SE 26466 [V: SKEE-SE `:1684` `0x3DC1C0+0x79`, VRAL 0x3DC1C0 = SE 26466]. AE 26836 = SE 26257 [I: between the verified pairs 26256/26835 and 26258/26837 (RSW, §4), sizes 0x370/0x3B0]. **The SE offsets differ from AE** (+0xC7 vs +0xB7, +0x79 vs +0x7E), and no 1.5.97 binary was available, so no SE call-site offset is known.
+
+### §10.2 Coverage
+
+| Case | Path to AE 26836 | Status |
+|---|---|---|
+| Loading a save | QueuedPlayer (AE 13111) creates the QueuedHead (vtable ref at +0x2DF); QueuedHead vfunc 01 (AE 13092)+0x77 → 24731 → 25366 → 26835+0x8A | [V] static chain; that the player takes the "from parts" branch is [I] (the player has no FaceGen file) |
+| `DoReset3D(true)` | AE 40255+0x197 → 39395 (`Update3DModel_Impl`, CL `src/RE/A/AIProcess.cpp:343-355`) +0x20B → 24731 → … → 26835+0x8A | [V] static chain, branch [I] |
+| Other whole-head builds | AE 24740+0x37E → 25366 (from Actor AE 19743, itself called by 39395+0x2E9); console ModifyFaceGen | covered by the same site, since every build goes through 26835 |
+| Head part change in the vanilla chargen menu | RaceSexMenu AE 52357+0xAB → AE 27063 "change head part"(Actor*, oldPart, newPart): removes the old part and its extra parts (AE 27062, 27064), then +0xBE (new part) and +0xE6 (its extra parts) → AE 27061(Actor*, BGSHeadPart*) → +0x70 | [V] static chain. **RaceMenu's own preview route was not traced** [I that it uses the same menu code] |
+| `RegenerateHead` (SKSE Papyrus, SKSE task, SKEE) | SKSE `skse64/InternalTasks.cpp:128-136` → AE 26838 only | does not reload the mesh, so nothing to swap. Only the existence test (26825 with the original path) runs; harmless while the original mesh exists |
+
+So both sites from §10.1 together cover the cases in which the mesh is loaded.
+
+**The mesh path alone is not enough** [V for the facts, I for the conclusion]:
+- TRI vertex counts: vanilla `eyesfemale.tri` / `eyesfemalechargen.tri` 176, `eyesmale*.tri` 186 (`Skyrim - Meshes0/1.bsa`); UBE `!UBE\Eyes\eyesfemale.tri` / `eyesfemalechargen.tri` 1892 (UBE mod folder). Read from the `FRTRI003` headers.
+- A foreign eye part names the vanilla TRIs. AE 26836 creates the FaceGen model for the **swapped mesh with the part's own TRI path** (+0xA4). The cache is keyed by mesh path, so if the UBE eye mesh is not cached yet, the UBE mesh entry is created with a 176-vertex TRI. That entry is also used by real UBE eyes.
+- Chargen morphs are applied later, outside AE 26836: AE 26833 (SKSE `FaceGen::ApplyMorph`, `GameData.h:531`) looks the model up by `part->GetModel()` (+0xAA) and applies the TRI at `part+0xE0` (`morphs[2]`) to the geometry found by name (+0xF1 → AE 26883). Callers: AE 24713 via 26832/26844 (inside 26835, +0xB7), AE 24714 (inside 27061, +0x7E), AE 26831 via 26845 (vanilla chargen sliders AE 52400–52402; SKEE's `SetMorph`, SKEE `skee64/FaceMorphInterface.cpp:1258-1264`), and SKEE directly (`FaceMorphInterface.cpp:1147-1167`, reached from SKEE's `UpdateMorph_Hooked`, `SKEEHooks.cpp:568-570`, i.e. inside 27061).
+- Whether the morph code tolerates a TRI whose vertex count differs from the geometry was not established. Treat it as unsafe.
+
+Consequence for the swap [I]: it must replace the model path **and** the three `TESModelTri` paths (`part+0x90/+0xB8/+0xE0`) with those of the target UBE eye part. It must also stay active for every call that reads them for the player:
+
+| Wrap (E8 site) | Callee and arguments | Covers |
+|---|---|---|
+| W1 AE 25366+0x343 (1.7.104 0x3E8053 `e8 38 ab 04 00`) | AE 26835 `bool (BSFaceGenManager*, BSTArray<BGSHeadPart*>* parts, BSFaceGenNiNode* faceNode, TESNPC* npc, bool)` | attach (26836) + morphs (24713, SKEE `ApplyMorphs`) of every head built from parts |
+| W2 AE 27063+0xBE and +0xE6 (0x43D79E `e8 ed fc ff ff`, 0x43D7C6 `e8 c5 fc ff ff`) | AE 27061 `void (Actor* actor, BGSHeadPart* part)`; it gets the face node via vfunc 0x61 (`GetFaceNodeSkinned`, CL `include/RE/T/TESObjectREFR.h:277`) and the NPC via AE 37683 | single-part rebuild (26836, 24714, 26838) |
+| W3 AE 26831+0x27 (0x4329C7 `e8 d4 18 00 00`) | AE 26845 `void (TESNPC* npc, Ctx* c)`, `Ctx { BSFaceGenNiNode* faceNode; TESNPC* npc; BSFixedString* morph; float relative; }` (built at 26831+0x0D..0x22) | slider morphs on all parts (chargen menu, SKEE `SetMorph`) |
+
+- All three are intact E8 calls on 1.7.104 [V]. Known conflicts: none. SKEE patches 26835+0xB7, 27061+0x7E, 26836+0x124 and the entry of 26838; RSW patches 26837+0x7D. All of these sites are different from W1–W3.
+- SE: W1's function AE 25366 has no SE ID; W2's caller AE 27063 = SE 26468 [I: next ID after the 27061/26466 pair, plus a matching 0x70-byte function between them]; W3's AE 26831 = SE 26252 [V: SKEE-SE `:101` `FaceGenApplyMorph(0x3D2220)` = VRAL SE 26252, SKEE-1170 `:125` 26831]. No SE offsets.
+
+### §10.3 Thread safety of variant (b)
+
+The premise "NPCs with a FaceGen file never read the head part model" is **refuted** [V]:
+- Every QueuedHead runs vfunc 09 (AE 13095)+0x67 → AE 26842 "queue head part files" (mgr, npc, …). For each head part, AE 26842+0x174 calls AE 14792 (`TESModel::sub_*`, ALDB) on `part+0x30`. This queues the model file.
+- The player check (`formID == 7`) at 26842+0xD5 only changes which extra files are queued, and the one at 13095+0x6C only skips the FaceGen file for the player. The model request at +0x174 runs for every actor. So NPCs with FaceGen also read the model path, but only to queue a file. They never reach 26836/26833/26838.
+- NPCs without a FaceGen file, and any NPC shown in a build from parts, run the full chain from §10.2.
+
+Which thread runs QueuedHead vfunc 01/09 (and so the save-load build) was not established statically. That they run on a loader thread is [I].
+
+If the swap writes to the shared `BGSHeadPart`, a second thread reading the same part during the wrap can therefore:
+- queue the UBE mesh instead of the original (harmless), or
+- give an NPC without a FaceGen file the UBE eye mesh (cosmetic, only for NPCs that share the foreign eye record).
+
+Memory safety then depends on the old `BSFixedString` staying alive. Restore from a held `RE::BSFixedString` copy, not from a `std::string`, so the old pool entry cannot be freed while another thread holds its pointer. [I]
+
+### §10.4 Engine stream
+
+- **Loose files and BSA.** `RE::BSResourceNiBinaryStream(path)` goes through the BSResource locator and finds both (§2) [V]. The plugin already uses it at `kDataLoaded` on the main thread (`plugin/ArmorSelect.cpp:44`). That archives of active plugins are all registered by `kDataLoaded` is [I], but the Plan 2 path check relies on the same thing.
+- **`binary_read`.** It returns the bytes read [V]:
+  - CL `src/RE/N/NiBinaryStream.cpp` returns `_readFn(...)` and adds it to the position.
+  - The ctor (AE 71014+0x51) installs AE 71027 as `_readFn`. AE 71027 calls `Stream::DoRead` (vfunc 0x30, CL `include/RE/S/Stream.h:34`), adds its `a_read` to `streamPos` (+0x30) and returns it. The component sizes are ignored, so `size1 = 1` is irrelevant.
+  - 0 at end of file is [I], as the normal `DoRead` contract.
+  - **But `binary_read` is `protected`** (CL `include/RE/N/NiBinaryStream.h:52`), so `stream.binary_read(...)` does not compile. Use the public `read(buf, n)` and take the count from `tell()` (returns `streamPos`, the field AE 71027 advances) before and after the call. Alternatively, read `stream.stream->totalSize` bytes (CL `include/RE/S/StreamBase.h:77`).
+- **Paths relative to `meshes\`.** `TESModel::GetModel()` paths are relative to `meshes\` [V by data]. UBE's eye parts store `!UBE\Eyes\eyesfemale.nif` (string scan of `UBE_AllRace.esp`); the Plan 3 survey of NYA found `eyesfemale.nif` etc. AE 26836 passes the string unchanged to the FaceGen model loader. `BSResourceNiBinaryStream` needs the `meshes\` prefix (§2).
+
+### §10.5 Result
+
+`hook: none`
+
+What is missing for a site at the §1 standard:
+1. **SE call-site offsets.** The SE function layouts differ from AE (see the SKEE offsets above), and no 1.5.97 binary was available. SE IDs are known for 26835/26836/27061/26831; 25366 has none.
+2. **Wrap scope.** The planned Task 5 design is "swap the model path around the call". That is not safe (§10.2 TRI counts). A working design must swap model + 3 TRI paths, at W1, W2 and W3 (four E8 sites).
+3. **RaceMenu preview route** and the **thread of the save-load build** are inference only.
+
+Candidate if the user accepts the open points: variant (b), wraps W1 (AE 25366+0x343 → 26835), W2 (AE 27063+0xBE and +0xE6 → 27061), W3 (AE 26831+0x27 → 26845).
+- AE runtimes only (1.6.1170, 1.7.x).
+- For SE, either leave the feature off, or find each site at runtime: the one E8 inside the known SE function (SE 26468, 26252; 25366 has no SE ID) whose target equals the callee's ID address. [I]
+
+Checks the candidate needs in game:
+
+| ID | What | Test |
+|---|---|---|
+| E1 | the player's head is built through 26835+0x8A on load, with `DoReset3D(true)`, and on a RaceMenu eye change | log thread ID, part and NPC in each wrap; load a save, run `DoReset3D`, change eyes in RaceMenu |
+| E2 | TRI swap: no broken eyes on blink or expressions, or with RaceMenu eye sliders | with swapped eyes, move every eye slider and talk to an NPC |
+| E3 | the UBE eye cache stays clean | first load a save with swapped eyes, then look at a UBE NPC's eyes |
+| E4 | concurrency | an NPC without FaceGen that uses the same foreign eye record, loaded together with the player |
+
+---
+
 ## §11 Figure conversion: morph values and the SKEE body morph interface (plan 4)
 
 Extra sources for this section:
@@ -508,6 +636,7 @@ Paths below are relative to the repo root. `SKEE` without a suffix means revisio
 | P-A2 | redirected path in 1st and 3rd person | §2 |
 | P-A6 | DoReset3D vs. Update3DModel | §6 |
 | P7 | Racial Skin Variance | not installed here; plan's test unchanged |
+| E1–E4 | eye mesh swap candidate (only if the user accepts §10.5's open points) | §10.5 |
 | B6 | piercings | NYA has "Sharkish Piercings - BHUNP and 3BA Body Piercings" and "Ayleid Piercings - CBBE 3BA - SoS" as candidates |
 
 Other risks:

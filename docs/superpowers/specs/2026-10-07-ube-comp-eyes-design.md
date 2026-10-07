@@ -30,10 +30,20 @@ Nicht in v1: Brauen (UBE-Brauen haben ein eigenes UV-Layout), Narben, NPCs.
 - CommonLib hat keine Funktion für das Laden von Kopfteil-Meshes. Die Aufrufstelle muss
   per Engine-Recherche gefunden werden (Kandidat in der Nähe von
   `BSFaceGenManager::PrepareHeadPartForShaders`, ID 26259 / 26838).
+- Stand der Recherche (`docs/research/engine-notes.md` §10): Ergebnis `hook: none`.
+  - Das Mesh lädt AE 26836 (Aufrufe 26835+0x8A, 27061+0x70).
+  - Für SE fehlen die Offsets der Aufrufstellen.
+  - Nur den Mesh-Pfad zu tauschen reicht nicht. Fremde Augen nennen die Vanilla-TRIs mit
+    176 Vertices, das UBE-Augen-Mesh hat 1892. Morphs werden auch außerhalb des Ladens
+    angewendet (RaceMenu-Regler).
+  - Ein Kandidat (Modell- und TRI-Pfade tauschen, drei Wrap-Stellen) ist dort mit seinen
+    offenen Punkten beschrieben. Die Entscheidung liegt beim Nutzer.
 
 ## Ablauf
 
-### 1. Einstufung (Hintergrund nach Data Loaded)
+### 1. Einstufung (synchron bei Data Loaded, Hauptthread)
+
+Augen-Meshes sind klein und wenige, die Einstufung dauert Millisekunden.
 
 - Kandidaten: spielbare Augen-Kopfteile, die nicht UBE-gemacht sind (Regel aus
   `Records::RecordMenuParts`) und für mindestens eine gemappte Vanilla-Rasse gelten.
@@ -78,9 +88,9 @@ Nicht in v1: Brauen (UBE-Brauen haben ein eigenes UV-Layout), Narben, NPCs.
 
 ### 4. Kalibrierung offline
 
-- CLI-Kommando `ubeconv-cli eyes --mo2 <instanz> --profile <profil> --data <Data>
-  [--extra <dir>]...`.
-- Wendet dieselbe Einstufung (gemeinsamer Code mit dem Plugin) auf das Profil an. Gibt je
+- CLI-Kommando `ubeconv-cli eyes <target.nif> <nif>...`. Die Mesh-Liste einer Modliste
+  stellt der Kalibrierschritt bereit.
+- Wendet denselben UV-Vergleich (gemeinsamer Code mit dem Plugin) auf die Meshes an. Gibt je
   Mesh die beiden Anteile für mehrere Abstände aus und schreibt `eyes.csv`.
 - Ergebnis und gewählte Werte kommen nach `docs/TESTING.md`.
 
@@ -91,9 +101,6 @@ Nicht in v1: Brauen (UBE-Brauen haben ein eigenes UV-Layout), Narben, NPCs.
   `Eyes: mesh hook not installed, foreign eyes stay hidden`.
 - Ziel-Mesh fehlt oder ist unlesbar: Funktion aus, ein Log-Eintrag.
 - Einzelnes Mesh unlesbar: gilt als unpassend, ein Log-Eintrag pro Mesh.
-- Lesen aus dem Hintergrund-Thread: Ob das Ressourcensystem der Engine (`BSResourceNiBinaryStream`)
-  dort sicher ist, klärt die Recherche. Falls nicht, liest das Plugin lose Dateien über die
-  Data-Ansicht und BSAs mit einem eigenen Leser.
 
 ## Aufbau
 
