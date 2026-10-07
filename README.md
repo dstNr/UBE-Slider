@@ -1,0 +1,91 @@
+# UBE-Comp
+
+An SKSE plugin that lets the UBE 2.0 body work with vanilla races and with armor that was never made for it. A
+RaceMenu slider "UBE Body" switches the player between the vanilla body and UBE. Armor follows: converted armor is
+picked automatically, and unconverted 3BA armor is converted in the background on first equip.
+
+## Requirements
+
+- Skyrim SE/AE (tested target: 1.6.1170; 1.7.104 through Address Library)
+- SKSE, Address Library for SKSE Plugins
+- UBE 2.0 (`UBE_AllRace.esp`) and the UBE conversion references (BodySlide)
+- RaceMenu, with UBE's own `skee64.dll`. UBE ships a `skee64.dll` that differs from RaceMenu's; load order decides
+  which one wins. UBEComp is tested with the UBE variant (to be confirmed after the first in-game test).
+
+Build the UBE body in BodySlide with **Zeroed Sliders** and **Build Morphs**. UBEComp warns if the body was built
+from a preset.
+
+## Usage
+
+Open RaceMenu and set the slider "UBE Body" to 1 (UBE) or 0 (vanilla). The setting is saved with the game.
+
+Settings in `SKSE\Plugins\UBEComp.ini`:
+
+- `[General] bSlot53Rule` - 1: body armor (slot 32) also hides slot 53. Needed only if the UBE torso clips.
+- `[AutoConvert] bEnabled` - 1: convert 3BA armor to UBE on first equip.
+- `[AutoConvert] bConvertUnknown` - 1: also convert parts without proof that they are 3BA (assumed 3BA, noted in the log).
+
+Logs: `UBEComp.log` and `UBEComp_Unconverted.txt` in the SKSE log folder (`Documents\My Games\Skyrim.INI\SKSE\`
+or `Documents\My Games\Skyrim Special Edition\SKSE\`).
+
+## Converted-mesh cache
+
+Generated meshes go to `meshes\!UBEGen`. Under MO2 they appear in Overwrite, under Vortex in the game's `Data`
+folder. Delete the folder to force a new conversion (a hand-made conversion always wins over a generated one).
+
+## Uninstall
+
+Set the slider to 0 and save before removing the mod. Then remove `UBEComp` and, if you like, `meshes\!UBEGen`.
+
+## Known limits
+
+- Player only; NPCs are untouched.
+- CBBE family only.
+- Head parts follow the baseline measurement.
+- No CBBE skin textures.
+- RaceMenu sculpt data is kept when toggling.
+- Source meshes must be loose files (not in BSAs).
+- Parts without 3BA evidence are assumed 3BA (`bConvertUnknown`).
+- Dynamic Armor Variants works on SE/AE 1.6.x/1.7.x only where its patch is recognised; with Devious Devices NG
+  the toggle is disabled and UBE is switched off on load.
+- "Racial Skin Variance - SPID" may conflict (not yet tested).
+- Compatible with Race Compatibility SKSE and RaceMenu.
+
+## Building
+
+```
+git clone <repo>
+git submodule update --init --recursive
+```
+
+The recursive update is required: CommonLibSSE-NG has a nested `openvr` submodule.
+
+`build.bat` configures, builds and tests (expected end: `BUILD_OK`). Needs Visual Studio 2022 Build Tools and vcpkg
+(`VCPKG_ROOT`, default `%USERPROFILE%\vcpkg`).
+
+The Papyrus scripts need `RaceMenuBase.psc`, extracted from `RaceMenu.bsa` with `tools/extract_bsa.py`. Set these in
+an untracked `build.local.bat` (or the environment):
+
+- `PAPYRUS_COMPILER` - path to `PapyrusCompiler.exe`
+- `PAPYRUS_IMPORTS` - semicolon-separated import folders: this repo's `papyrus`, the extracted RaceMenu sources,
+  the SKSE script sources and the base game script sources
+- `UBECOMP_DEPLOY` - optional; an MO2 mod folder to copy the build into
+
+Without `PAPYRUS_COMPILER` only the ESP is built. `package.ps1` builds `dist\UBEComp-<version>.7z` from a finished
+build, but only after `tools/privacy-check-dist.sh` printed `CLEAN` for the staged files.
+
+In-game test checklist: `docs/TESTING.md`.
+
+## Licence
+
+GPL-3.0, see `LICENSE`.
+
+Third-party:
+
+- nifly - GPL-3.0
+- CommonLibSSE-NG, tag v7.5.4 - GPL-3.0-or-later with a Modding Exception and a GPL-3.0 Linking Exception (with
+  Corresponding Source); compatible with distributing this GPL-3 plugin. Parts derive from the earlier MIT licence
+  (`licenses/LICENSE-MIT.txt` in that repository).
+- nanoflann - BSD
+- tinyxml2 - zlib
+- SimpleIni - MIT
