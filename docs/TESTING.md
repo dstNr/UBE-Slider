@@ -47,6 +47,8 @@ Result on 2026-10-07, NYA list with UBE 2.0 added via `--extra`, 800 projects sp
 | Move the slider back to 0. | Vanilla body and head again. | | |
 | Turn UBE off in RaceMenu (slider to 0 with the menu still open). | The head is vanilla (head mesh, eyes, hair and brow lists); log `RaceMenu face data swap released`. | | P3 |
 | Toggle UBE with RaceMenu open and closed. | Hair, brow and tint lists show the target race's entries. If not: add a "reopen RaceMenu" notification in `UBEComp_RaceMenu.psc` after SetUBE. | | P3 |
+| UBE on, RaceMenu open: look through eyes, brows, scars, facial hair and the head list. Log: `Records: RaceMenu lists for UBE on, N head parts hidden`. | Only UBE versions (incl. UBE brow patches such as Kyoe's for UBE); hair still lists all hairs. | | P3 |
+| UBE off, RaceMenu open: same lists. | No UBE parts, the HPH/vanilla parts are back. If the lists only change after reopening RaceMenu, note it (lists are built at menu open). | | P3 |
 | Compare head mesh, neck seam, skin colour and 1st person after a switch (Update3DModel vs DoReset3D(true)). | Matches the new race everywhere; no seam. | | P-A6 |
 | Equip "Racial Skin Variance - SPID" test: once with and once without its option "Player Vanilla". | UBE skin stays on the player. Otherwise record as known incompatibility in the README. | | P7 |
 | Load with the `races.ini` entry in place (RaceMenu open in UBE mode). | UBE face sliders listed (path `:UBE_AllRace.esp\sliders\...` resolves across plugin folders). | | P4 |

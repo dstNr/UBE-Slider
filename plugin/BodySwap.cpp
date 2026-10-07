@@ -68,6 +68,7 @@ namespace UBEComp::BodySwap {
                 return false;
             }
             State::SetUBE(on);
+            Records::FilterRaceMenu(on);
             // Off: the open menu's swap points the vanilla slot at the UBE face data; drop it before the
             // vanilla defaults are read, also when the race is unsupported (RebuildPlayerLayers returns early).
             if (!on) TintSwap::ReleaseMenuHold();
@@ -141,6 +142,7 @@ namespace UBEComp::BodySwap {
         auto* player = RE::PlayerCharacter::GetSingleton();
         auto* npc = player ? player->GetActorBase() : nullptr;
         if (!npc || !Records::Enabled()) return;
+        Records::FilterRaceMenu(State::IsUBE());  // the loaded save or new game decides the lists
         if (State::IsUBE() && !ArmorSelect::Installed()) {
             // Saved with UBE on, but the armor hooks are unavailable now (e.g. DDNG added): the slider
             // is hidden, so switch the body back instead of leaving the player half UBE.

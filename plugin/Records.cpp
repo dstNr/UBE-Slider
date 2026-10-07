@@ -21,6 +21,33 @@ namespace UBEComp::Records {
             return file && file->GetFilename() == kUbePlugin;
         }
 
+        // Playable head parts with their origin, recorded before PatchHeadParts widens the UBE lists.
+        struct MenuPart {
+            RE::BGSHeadPart* part;
+            bool ubeMade;
+        };
+        std::vector<MenuPart> g_menuParts;
+
+        void RecordMenuParts() {
+            std::unordered_map<const RE::BGSListForm*, bool> ubeMadeByList;  // many parts share a list
+            const auto ubeMade = [&](const RE::BGSListForm* list) {
+                if (!list) return false;
+                const auto [it, added] = ubeMadeByList.try_emplace(list, false);
+                if (added) {
+                    const bool anyUbe = std::ranges::any_of(g_ubeRaces, [&](const RE::TESRace* r) { return list->HasForm(r); });
+                    const bool anyVanilla = std::ranges::any_of(g_map, [&](const auto& m) { return list->HasForm(m.first); });
+                    it->second = anyUbe && !anyVanilla;
+                }
+                return it->second;
+            };
+            for (auto* hp : RE::TESDataHandler::GetSingleton()->GetFormArray<RE::BGSHeadPart>()) {
+                // Never playable before: Headpart Whitelist and NPC-only parts stay hidden.
+                if (hp && hp->flags.all(RE::BGSHeadPart::Flag::kPlayable)) g_menuParts.push_back({hp, ubeMade(hp->validRaces)});
+            }
+            const auto ube = std::ranges::count_if(g_menuParts, &MenuPart::ubeMade);
+            logger::info("Records: {} playable head parts, {} of them UBE-made", g_menuParts.size(), ube);
+        }
+
         // UBE head parts list only UBE races as valid; add the mapped vanilla races.
         void PatchHeadParts() {
             std::size_t added = 0;
@@ -78,6 +105,7 @@ namespace UBEComp::Records {
         }
         logger::info("Records: {} vanilla races mapped to UBE", g_map.size());
         for (const auto& [vanilla, ube] : g_map) g_ubeRaces.insert(ube);
+        RecordMenuParts();
         PatchHeadParts();
         PatchSkinAddons();
         g_enabled = true;
@@ -92,6 +120,20 @@ namespace UBEComp::Records {
     }
 
     RE::TESObjectARMO* UbeSkin() { return g_skin; }
+
+    void FilterRaceMenu(bool ube) {
+        std::size_t hidden = 0;
+        for (const auto& [part, ubeMade] : g_menuParts) {
+            const bool hide = Logic::HideInRaceMenu(ube, part->type.underlying(), ubeMade);
+            if (hide) {
+                part->flags.reset(RE::BGSHeadPart::Flag::kPlayable);
+                ++hidden;
+            } else {
+                part->flags.set(RE::BGSHeadPart::Flag::kPlayable);
+            }
+        }
+        logger::info("Records: RaceMenu lists for UBE {}, {} head parts hidden", ube ? "on" : "off", hidden);
+    }
 
     bool IsUbeAddon(const RE::TESObjectARMA* addon) {
         if (!addon) return false;

@@ -182,6 +182,18 @@ TEST(HeadPartsToReplace_OnlyPartsInvalidForTheNewRace) {
     CHECK(HeadPartsToReplace(vampire, std::span<const std::uint32_t>{}).empty());
 }
 
+TEST(HideInRaceMenu_OnlyTheActiveHeadInTheLists) {
+    constexpr std::uint32_t kEyes = 2, kHair = 3, kBrows = 6;
+    CHECK(HideInRaceMenu(true, kBrows, false));   // UBE on: HPH brows hidden
+    CHECK(!HideInRaceMenu(true, kBrows, true));   // UBE on: UBE brows shown
+    CHECK(HideInRaceMenu(true, kEyes, false));
+    CHECK(!HideInRaceMenu(true, kHair, false));   // UBE on: all hair stays
+    CHECK(!HideInRaceMenu(true, kHair, true));
+    CHECK(HideInRaceMenu(false, kBrows, true));   // UBE off: UBE parts hidden
+    CHECK(HideInRaceMenu(false, kHair, true));
+    CHECK(!HideInRaceMenu(false, kEyes, false));  // UBE off: vanilla/HPH parts shown
+}
+
 TEST(ModelCacheKey_SourceAndPath) {
     CHECK(ModelCacheKey(0x10, "!ube\\a.nif") == ModelCacheKey(0x10, "!ube\\a.nif"));
     CHECK(ModelCacheKey(0x10, "!ube\\a.nif") != ModelCacheKey(0x20, "!ube\\a.nif"));  // shared mesh, own textures

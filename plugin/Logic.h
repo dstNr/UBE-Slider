@@ -106,4 +106,9 @@ namespace UBEComp::Logic {
     // ArmorSelect's model-copy cache: ARMAs sharing a mesh can have different alternate textures, so the
     // copy belongs to the source model and the new path together.
     std::string ModelCacheKey(std::uintptr_t sourceModel, std::string_view path);
+
+    // RaceMenu lists playable head parts only. UBE on: every type but hair shows UBE-made parts only
+    // (UBE ships 4 hairs and makes vanilla hair valid for its races on purpose). UBE off: UBE-made parts
+    // are hidden. `ubeMade`: originally valid for a UBE race and for none of the mapped vanilla races.
+    bool HideInRaceMenu(bool ubeMode, std::uint32_t headPartType, bool ubeMade);
 }
