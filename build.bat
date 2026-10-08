@@ -1,5 +1,5 @@
 @echo off
-REM Configure, build and test UBE-Comp. Keep this file pure ASCII.
+REM Configure, build and test UBE Unbound (UBEComp). Keep this file pure ASCII.
 call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
 if errorlevel 1 exit /b 1
 set "VS_CMAKE=C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake"

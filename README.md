@@ -1,8 +1,11 @@
-# UBE-Comp
+# UBE Unbound
 
-An SKSE plugin that lets the UBE 2.0 body work with vanilla races and with armor that was never made for it. A
+UBE body and head for the vanilla races, without a custom race. An SKSE plugin that lets the UBE 2.0 body work with vanilla races and with armor that was never made for it. A
 RaceMenu slider "UBE Body" switches the player between the vanilla body and UBE. Armor follows: converted armor is
 picked automatically, and unconverted 3BA armor is converted in the background on first equip.
+
+The files keep the technical name `UBEComp` (`UBEComp.dll`, `UBEComp.esp`, `UBEComp.ini`, `UBEComp.log`), so saves
+stay compatible.
 
 ## Requirements
 
