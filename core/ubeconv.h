@@ -199,7 +199,7 @@ class HeadFit {
 public:
     // Per vanilla vertex: the nearest UBE vertex minus it, averaged over its `smoothK` nearest vanilla vertices
     // (itself included). Throws std::invalid_argument if a head is empty.
-    HeadFit(std::vector<Vector3> vanillaHead, const std::vector<Vector3>& ubeHead, std::size_t smoothK = 16);
+    HeadFit(std::vector<Vector3> vanillaHead, const std::vector<Vector3>& ubeHead, std::size_t smoothK = 4);
     // IDW of the 8 nearest vanilla vertices' offsets, times a fade over the distance d from p to the vanilla
     // head: 1 for d <= fadeStart, linear to 0 at d >= fadeEnd.
     Vector3 Offset(const Vector3& p, float fadeStart, float fadeEnd) const;
@@ -210,6 +210,12 @@ private:
 };
 // The shape with the most vertices (a head nif's head shape); nullptr if the nif has none.
 nifly::NiShape* LargestShape(nifly::NifFile& nif);
+// Head parts share the space of the head bone: .nif positions through the shape's skin-to-bone transform of
+// kHeadBone (engine notes §12.3). Their stored global-to-skin transform is unreliable (identity in some mods).
+inline constexpr const char* kHeadBone = "NPC Head [Head]";
+// Empty if the shape is not skinned to kHeadBone.
+std::vector<Vector3> HeadBoneVerts(nifly::NifFile& nif, nifly::NiShape* shape);
+void SetHeadBoneVerts(nifly::NifFile& nif, nifly::NiShape* shape, const std::vector<Vector3>& verts);
 
 // ---- Measuring ----
 struct ShapeDistance {

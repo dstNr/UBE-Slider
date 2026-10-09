@@ -29,6 +29,26 @@ Vector3 HeadFit::Offset(const Vector3& p, float fadeStart, float fadeEnd) const 
     return r * fade;
 }
 
+std::vector<Vector3> HeadBoneVerts(nifly::NifFile& nif, nifly::NiShape* shape) {
+    std::vector<Vector3> out;
+    nifly::MatTransform toBone;
+    const auto* verts = nif.GetVertsForShape(shape);
+    if (!verts || !nif.GetShapeTransformSkinToBone(shape, kHeadBone, toBone)) return out;
+    out.reserve(verts->size());
+    for (const auto& v : *verts) out.push_back(toBone.ApplyTransform(v));
+    return out;
+}
+
+void SetHeadBoneVerts(nifly::NifFile& nif, nifly::NiShape* shape, const std::vector<Vector3>& verts) {
+    nifly::MatTransform toBone;
+    if (!nif.GetShapeTransformSkinToBone(shape, kHeadBone, toBone)) throw std::runtime_error("shape not skinned to the head bone");
+    const auto toSkin = toBone.InverseTransform();
+    std::vector<Vector3> local;
+    local.reserve(verts.size());
+    for (const auto& v : verts) local.push_back(toSkin.ApplyTransform(v));
+    nif.SetVertsForShape(shape, local);
+}
+
 nifly::NiShape* LargestShape(nifly::NifFile& nif) {
     nifly::NiShape* best = nullptr;
     std::size_t most = 0;

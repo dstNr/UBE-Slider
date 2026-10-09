@@ -91,45 +91,57 @@ The gap between the classes is 0.415 to 0.810. Chosen: `fUVIoU=0.6`, the middle 
 ## Offline head fit calibration (no game needed)
 
 `ubeconv-cli headfit` fits every shape of a head part (hair, hairline, brows) from the vanilla female head onto the UBE
-head, the same way the plugin does, and writes the result. Per shape it prints the vertex count, `in(vanilla)`,
-`in(ube)`, `in(fitted)` (vertices more than the inside tolerance below the surface of the vanilla head, of the UBE head,
-and of the UBE head after fitting) and `maxOffset`, the largest vertex move. The fit moves a vertex by the offset field
-between the two heads at its nearest head point; the offset fades out linearly between `fadeStart` and `fadeEnd` (distance
-from the head surface), so long hair far from the skull is not deformed.
+head, the same way the plugin does, and writes the result. Everything is measured in the space of the head bone
+(`NPC Head [Head]`, engine notes §12.3). Some mods store an identity global-to-skin transform for brows whose vertices
+are in head-bone space, so the stored global transform would put them far from the head.
+
+Per shape it prints:
+- the vertex count
+- `near`: vertices closer than `fadeEnd` to the vanilla head
+- `sitErr(ube)` and `sitErr(fit)`: the mean over the near vertices of |distance to the UBE head - distance to the
+  vanilla head|. 0 means the part sits on the UBE head exactly as on the vanilla head. `sitErr(ube)` measures the part
+  unchanged, `sitErr(fit)` after the fit.
+- `maxOffset`: the largest vertex move
+
+The fit fades out linearly between `fadeStart` and `fadeEnd` (distance from the vanilla head), so long hair keeps its fall.
 
 ```
 build\ubeconv-cli.exe headfit <vanilla femalehead.nif> <UBE femalehead.nif> <part.nif> <out.nif> [<fadeStart> <fadeEnd>]
 ```
 
-Self-check: the vanilla head fitted onto the UBE head drops from 190 vertices inside (`in(ube)`) to 107 (`in(fitted)`).
+Run on 2026-10-09 with the vanilla female head, the UBE female head, a mod hair and mod brows. The hair's hairline file
+holds the same shape as the hair. A first run counted the vertices below the head surface instead. That count did not
+change with the fade at all and missed the brows' space problem above, so `sitErr` replaced it.
 
-Run on 2026-10-09 with a mod hair, its hairline and mod brows (both hair files hold the same 7900-vertex shape, so
-they give the same counts). Cells are `in(vanilla)/in(ube)/in(fitted)`; the last column is the largest `maxOffset` of the hair.
+Smoothing, fade 1..4. `smoothK` is the number of vanilla neighbours each offset is averaged over.
 
-| fadeStart | fadeEnd | a mod hair | its hairline | mod brows | hair maxOffset |
-|---|---|---|---|---|---|
-| 1 | 4 | 162/86/99 | 162/86/99 | 371/0/0 | 0.47 |
-| 1 | 6 | 162/86/99 | 162/86/99 | 371/0/0 | 0.54 |
-| 1 | 8 | 162/86/99 | 162/86/99 | 371/0/0 | 0.57 |
-| 1 | 12 | 162/86/99 | 162/86/99 | 371/0/0 | 0.60 |
-| 2 | 4 | 162/86/99 | 162/86/99 | 371/0/0 | 0.65 |
-| 2 | 6 | 162/86/99 | 162/86/99 | 371/0/0 | 0.65 |
-| 2 | 8 | 162/86/99 | 162/86/99 | 371/0/0 | 0.65 |
-| 2 | 12 | 162/86/99 | 162/86/99 | 371/0/0 | 0.65 |
-| 3 | 4 | 162/86/99 | 162/86/99 | 371/0/0 | 0.66 |
-| 3 | 6 | 162/86/99 | 162/86/99 | 371/0/0 | 0.66 |
-| 3 | 8 | 162/86/99 | 162/86/99 | 371/0/0 | 0.66 |
-| 3 | 12 | 162/86/99 | 162/86/99 | 371/0/0 | 0.66 |
+| smoothK | vanilla head itself | a mod hair | mod brows |
+|---|---|---|---|
+| 1 | 0.0000 (max move 1.58) | 0.1004 | 0.0282 |
+| 4 | 0.0457 (max move 0.97) | 0.1115 | 0.0443 |
+| 16 | 0.0765 (max move 0.74) | 0.1254 | 0.0594 |
+| 32 | 0.0884 (max move 0.57) | 0.1366 | 0.0721 |
 
-The counts do not depend on the fade: the vertices that sink in sit close to the head, inside `fadeStart`, so every pair
-fits them equally. Only the reach of the move into the hair differs (`maxOffset` grows with `fadeStart`, and with
-`fadeEnd` for `fadeStart=1`). Rule: candidates are the pairs where `in(fitted)` is at most `in(vanilla)` plus 1 % of the
-vertices for all three parts (all pairs qualify); of those take the smallest `fadeEnd`, then the smallest `fadeStart`, so
-long hair is deformed as little as possible.
+The unchanged parts score 0.1395 (head), 0.1896 (hair) and 0.0819 (brows). Chosen: `smoothK=4`. It comes close to the
+unsmoothed fit without its single large jumps.
 
-Chosen: `fFadeStart=1`, `fFadeEnd=4`, because every pair qualifies and this one is the smallest. The brows sit inside
-the vanilla head surface by the measure (371/371) but outside the UBE head, and move by 0 at every pair. The calibration
-is a floor, not a proof of looks: `out.nif` can be laid over the UBE head in Outfit Studio for a visual check.
+Fade, hair only, `smoothK=4`, on two fixed vertex sets: closer than 2 and closer than 8 to the head.
+
+| fadeStart | fadeEnd | < 2: unchanged / fit | < 8: unchanged / fit | max move |
+|---|---|---|---|---|
+| 1 | 4 | 0.1685 / 0.0822 | 0.2543 / 0.1959 | 0.58 |
+| 2 | 6 | 0.1685 / 0.0744 | 0.2543 / 0.1710 | 0.80 |
+| 3 | 8 | 0.1685 / 0.0744 | 0.2543 / 0.1462 | 0.80 |
+| 4 | 12 | 0.1685 / 0.0744 | 0.2543 / 0.1267 | 0.83 |
+
+From `fadeStart=2` on, the fit halves the error close to the head. Further out a wider fade fits more, but there it bends
+free-hanging hair. Chosen: `fFadeStart=2`, `fFadeEnd=6`. Results with it:
+- head: 0.1395 -> 0.0457
+- hair: 0.2215 -> 0.1285 (near < 6)
+- brows: 0.0819 -> 0.0443
+
+The calibration uses the base meshes. In game both heads also carry race and chargen morphs, which this run cannot see,
+so the in-game rows in section 8 decide. For a visual check, `out.nif` can be laid over the UBE head in Outfit Studio.
 
 ## 0. Installation
 

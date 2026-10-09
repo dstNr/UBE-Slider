@@ -44,9 +44,10 @@
 - **Prüfsumme statt Markierung.** Die Spec sah `NiIntegerExtraData "UBEComp_Fit"` an der Shape vor. Laut engine-notes §12.2 kann die Engine `FOD` neu aufbauen, ohne die Shape zu ersetzen (RaceMenu-Regler). Eine Markierung an der Shape bliebe dann stehen, und der Versatz wäre weg. Der Takt merkt sich deshalb je Shape den `vertexData`-Zeiger und eine Prüfsumme des Inhalts nach dem Schreiben. Weicht eines davon ab, wird neu angepasst.
 - **Schreibweg.** Die Spec sah `FOD` plus direkte dynamische Daten unter Lock vor. Laut §12.2 überschreibt der Gesichts-Morph-Pass der Engine die dynamischen Daten. Geschrieben wird darum nur `FOD`, danach wird `UpdateModelFace` aufgerufen.
 - **Felder beim Laden der Daten.** Die Felder für alle Rassenpaare entstehen bei `kDataLoaded` synchron, wie die Augen-Einstufung in Plan 3. Damit weiß der RaceMenu-Filter von Anfang an, ob Head Fit aktiv ist.
+- **Kopfknochen-Raum.** Gemeinsamer Raum von Köpfen und Kopfteilen ist der Raum des Kopfknochens `NPC Head [Head]` (Skin-to-Bone), nicht der globale Raum der .nif. Die Kalibrierung zeigte Mod-Brauen mit gespeicherter Identität als Global-to-Skin, deren Vertices im Kopfknochen-Raum liegen (engine-notes §12.3, `docs/TESTING.md`). Kopfteile ohne diesen Knochen werden übersprungen.
 - **Raumprüfung.** Bevor der erste Teil angepasst wird, vergleicht der Takt einmal je Feld den UBE-Kopf des Spielers (FOD, in den Skin-Raum umgerechnet) mit dem UBE-Referenzkopf. Ist der mittlere Abstand ≥ 1,0, ist die Funktion aus. Das fängt einen falschen Koordinatenraum ab (§12.3, [I]).
 
-Task 4 trägt diese Punkte in die Spec nach.
+Task 4 trägt diese Punkte in die Spec nach (fünf Punkte, inklusive Kopfknochen-Raum).
 
 ## Dateistruktur
 
@@ -274,6 +275,13 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 ### Task 2: CLI `headfit` und Kalibrierung
 
+> **Nachtrag nach der Umsetzung:** Die erste Kalibrierung zählte Vertices unter der Kopfoberfläche. Das Maß reagierte nicht auf die Ausblendung und übersah, dass Mod-Brauen im globalen Raum der .nif weit vom Kopf lagen. Umgesetzt wurde deshalb:
+> - Kopfknochen-Raum statt globalem Raum: `ubeconv::kHeadBone`, `HeadBoneVerts`, `SetHeadBoneVerts` im Kern
+> - Sitzfehler `sitErr` statt Zählung
+> - `smoothK=4` statt 16, `fFadeStart=2`, `fFadeEnd=6`
+>
+> Ergebnisse: `docs/TESTING.md`, "Offline head fit calibration". Der Code unten zeigt den ersten Stand.
+
 **Files:**
 - Modify: `cli/main.cpp` (`Usage`, neue Funktion nach `ClipCmd`, Dispatch in `main`)
 - Modify: `docs/TESTING.md` (neuer Abschnitt nach "Offline eye calibration (no game needed)")
@@ -408,7 +416,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 **Interfaces:**
 - Consumes:
   - `ubeconv::HeadFit`, `ubeconv::LargestShape` (Task 1)
-  - die Werte aus `docs/TESTING.md` → "Offline head fit calibration", Zeile `Chosen:` (Task 2)
+  - `ubeconv::HeadBoneVerts`, `ubeconv::kHeadBone` (Task 2, Kopfknochen-Raum), die Werte `fFadeStart=2`, `fFadeEnd=6` (Task 2)
   - `BodySwap::UbeHead()`, `Records::UbeFor`, `Records::UbeMade`, `Logic::NormalizeMeshPath`, `Guarded` (`plugin/Seh.h`)
 - Produces:
   - `bool UBEComp::HeadFit::Active()`: Funktion an, und mindestens ein Feld gebaut, und die Raumprüfung ist nicht gescheitert. Task 4 nutzt das im RaceMenu-Filter.
@@ -532,12 +540,12 @@ Includes, die `Eyes.cpp` danach nicht mehr braucht (`<sstream>`, `<stdexcept>`),
 
 - [ ] **Step 3: Einstellungen**
 
-`plugin/State.h`, in `Settings` nach den `figure`-Feldern. `<S>` und `<E>` sind die gewählten Werte aus Task 2 (`Chosen:`):
+`plugin/State.h`, in `Settings` nach den `figure`-Feldern (Werte aus der Kalibrierung, `docs/TESTING.md`):
 
 ```cpp
         bool headFit = true;             // [HeadFit] bEnabled: foreign head parts fitted to the UBE head (Spec E)
-        float headFitFadeStart = <S>f;   // [HeadFit] fFadeStart: full offset up to this distance from the head (calibrated)
-        float headFitFadeEnd = <E>f;     // [HeadFit] fFadeEnd: no offset from this distance on (calibrated)
+        float headFitFadeStart = 2.0f;   // [HeadFit] fFadeStart: full offset up to this distance from the head (calibrated)
+        float headFitFadeEnd = 6.0f;     // [HeadFit] fFadeEnd: no offset from this distance on (calibrated)
 ```
 
 `plugin/State.cpp`, nach den `Figure`-Zeilen:
@@ -558,8 +566,8 @@ Das `logger::info("Settings: ...")` um `headFit {} ({}..{})` mit den drei Werten
 ; 1 = in UBE mode hair, brows, scars and other head parts from mods are fitted to the UBE head (player only).
 bEnabled=1
 ; Full fit up to this distance from the head, none from fFadeEnd on, so long hair keeps its fall (calibrated, see docs/TESTING.md).
-fFadeStart=<S>
-fFadeEnd=<E>
+fFadeStart=2
+fFadeEnd=6
 ```
 
 - [ ] **Step 4: Modul schreiben**
@@ -591,6 +599,7 @@ namespace UBEComp::HeadFit {
 #include <atomic>
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <thread>
 #include <unordered_map>
@@ -626,11 +635,9 @@ namespace UBEComp::HeadFit {
                 return {};
             }
             auto* shape = ubeconv::LargestShape(nif);
-            if (!shape) {
-                logger::error("HeadFit: {}: no shape", key);
-                return {};
-            }
-            return ubeconv::GlobalVerts(nif, shape);
+            auto verts = shape ? ubeconv::HeadBoneVerts(nif, shape) : std::vector<ubeconv::Vector3>{};
+            if (verts.empty()) logger::error("HeadFit: {}: no shape skinned to the head bone", key);
+            return verts;
         }
 
         std::uint64_t Checksum(const RE::NiPoint3* data, std::uint32_t count) {
@@ -646,11 +653,19 @@ namespace UBEComp::HeadFit {
             for (auto* extra : part->extraParts) Collect(extra, out);
         }
 
-        // Skin-global space -> shape vertex space, as nifly's GetShapeTransformGlobalToSkin (engine notes §12.3).
-        RE::NiTransform ToSkin(RE::BSGeometry* geo) {
+        // Shape vertex space -> head-bone space: the skin-to-bone transform of ubeconv::kHeadBone, as
+        // ubeconv::HeadBoneVerts does offline (engine notes §12.3). nullopt if the shape is not skinned to the head bone.
+        std::optional<RE::NiTransform> ToHeadBone(RE::BSGeometry* geo) {
             auto* skin = geo->GetGeometryRuntimeData().skinInstance.get();
             auto* data = skin ? skin->skinData.get() : nullptr;
-            return data ? data->rootParentToSkin : RE::NiTransform();
+            if (!data || !skin->bones) return std::nullopt;
+            for (std::uint32_t i = 0; i < data->GetBoneCount(); ++i) {
+                const auto* bone = skin->bones[i];
+                if (bone && bone->name == ubeconv::kHeadBone) {
+                    return reinterpret_cast<const RE::NiSkinData::BoneData*>(data->GetBoneDataAddress(i))->skinToBone;
+                }
+            }
+            return std::nullopt;
         }
 
         // FOD whose counts match the shape (engine notes §12.1), else nullptr.
@@ -662,28 +677,26 @@ namespace UBEComp::HeadFit {
             return fod->vertexCount == count && fod->modelVertexCount == count ? fod : nullptr;
         }
 
-        // The player's UBE head in skin-global space must lie on the UBE reference head, else the spaces differ.
+        // The player's UBE head in head-bone space must lie on the UBE reference head, else the spaces differ.
         // 1.0: chargen morphs and sculpt move single regions by a few units, not the whole head.
-        bool SpaceMatches(RE::BSGeometry* geo, const RE::BSFaceGenBaseMorphExtraData* fod, const ubeconv::PointIndex& ube) {
-            const auto toGlobal = ToSkin(geo).Invert();
+        bool SpaceMatches(const RE::NiTransform& toBone, const RE::BSFaceGenBaseMorphExtraData* fod, const ubeconv::PointIndex& ube) {
             double sum = 0.0;
             for (std::uint32_t i = 0; i < fod->vertexCount; ++i) {
-                const auto g = toGlobal * fod->vertexData[i];
-                sum += ube.NearestDistance({g.x, g.y, g.z});
+                const auto b = toBone * fod->vertexData[i];
+                sum += ube.NearestDistance({b.x, b.y, b.z});
             }
             const double mean = sum / fod->vertexCount;
             logger::info("HeadFit: player head against the UBE reference, mean distance {:.3f}", mean);
             return mean < 1.0;
         }
 
-        void Apply(RE::BSGeometry* geo, RE::BSFaceGenBaseMorphExtraData* fod, const ubeconv::HeadFit& field) {
+        void Apply(const RE::NiTransform& toBone, RE::BSFaceGenBaseMorphExtraData* fod, const ubeconv::HeadFit& field) {
             const auto& s = State::GetSettings();
-            const auto toSkin = ToSkin(geo);
-            const auto toGlobal = toSkin.Invert();
+            const auto toShape = toBone.Invert();
             for (std::uint32_t i = 0; i < fod->vertexCount; ++i) {
-                const auto g = toGlobal * fod->vertexData[i];
-                const auto o = field.Offset({g.x, g.y, g.z}, s.headFitFadeStart, s.headFitFadeEnd);
-                fod->vertexData[i] += toSkin.rotate * (RE::NiPoint3(o.x, o.y, o.z) * toSkin.scale);
+                const auto b = toBone * fod->vertexData[i];
+                const auto o = field.Offset({b.x, b.y, b.z}, s.headFitFadeStart, s.headFitFadeEnd);
+                fod->vertexData[i] += toShape.rotate * (RE::NiPoint3(o.x, o.y, o.z) * toShape.scale);
             }
         }
 
@@ -710,9 +723,10 @@ namespace UBEComp::HeadFit {
                         it->second->type.get() != RE::BGSHeadPart::HeadPartType::kFace) {
                         continue;
                     }
-                    if (const auto* fod = UsableFod(geo)) {
+                    const auto toBone = ToHeadBone(geo);
+                    if (const auto* fod = UsableFod(geo); fod && toBone) {
                         ref.checked = true;
-                        if (!SpaceMatches(geo, fod, ref.ube)) {
+                        if (!SpaceMatches(*toBone, fod, ref.ube)) {
                             logger::error("HeadFit: head parts are not in the reference space, fitting off");
                             g_off = true;
                             return;
@@ -732,9 +746,11 @@ namespace UBEComp::HeadFit {
                     const auto type = it->second->type.get();
                     if (type == RE::BGSHeadPart::HeadPartType::kFace || type == RE::BGSHeadPart::HeadPartType::kEyes) continue;
                     auto* fod = UsableFod(geo);
-                    if (!fod) {
+                    const auto toBone = ToHeadBone(geo);
+                    if (!fod || !toBone) {
                         if (g_skipLogged.emplace(geo->name.c_str()).second) {
-                            logger::warn("HeadFit: {} skipped, no FOD matching its vertex count", geo->name.c_str());
+                            logger::warn("HeadFit: {} skipped, {}", geo->name.c_str(),
+                                         fod ? "not skinned to the head bone" : "no FOD matching its vertex count");
                         }
                         continue;
                     }
@@ -744,7 +760,7 @@ namespace UBEComp::HeadFit {
                         done.emplace(geo, last->second);
                         continue;
                     }
-                    Apply(geo, fod, ref.field);
+                    Apply(*toBone, fod, ref.field);
                     updateModelFace(geo);
                     done.emplace(geo, Done{fod->vertexData, Checksum(fod->vertexData, fod->vertexCount)});
                     ++fitted;
@@ -803,7 +819,8 @@ namespace UBEComp::HeadFit {
 
 Beim Kompilieren prüfen, nicht raten:
 - `RE::NiTransform::Invert()`, `operator*(const NiPoint3&)`, `NiMatrix3 * NiPoint3`, `NiPoint3 * float` und `NiPoint3 +=` gibt es in CommonLib (`RE/N/NiTransform.h`, `NiMatrix3.h`, `NiPoint3.h`).
-- `RE::NiSkinInstance::skinData` und `RE::NiSkinData::rootParentToSkin` (`RE/N/NiSkinInstance.h`, `NiSkinData.h`).
+- `RE::NiSkinInstance::skinData`, `RE::NiSkinInstance::bones`, `RE::NiSkinData::GetBoneCount()`, `GetBoneDataAddress(i)` und `RE::NiSkinData::BoneData::skinToBone` (`RE/N/NiSkinInstance.h`, `NiSkinData.h`). `GetBoneDataAddress` statt `boneData[i]`, weil die Schrittweite zwischen Versionen abweicht.
+- `bone->name == ubeconv::kHeadBone` vergleicht `BSFixedString` mit `const char*`; falls das nicht kompiliert, `std::string_view(bone->name.c_str()) == ubeconv::kHeadBone`.
 - Weicht ein Name ab, den aus dem Header nehmen und im Bericht nennen.
 
 - [ ] **Step 5: Verdrahten, Diagnose entfernen**
@@ -952,7 +969,8 @@ mode lists only UBE's own parts and hair, as before.
 
 Die `Result`-Spalte bleibt leer.
 
-Spec E (`docs/superpowers/specs/2026-10-09-ube-comp-headfit-design.md`): einen Abschnitt `## Abweichungen (Plan 5)` vor "Offene Punkte für den Plan" einfügen. Er übernimmt die vier Punkte aus dem Plan-Abschnitt "Abweichung von der Spec" in Kurzform:
+Spec E (`docs/superpowers/specs/2026-10-09-ube-comp-headfit-design.md`): einen Abschnitt `## Abweichungen (Plan 5)` vor "Offene Punkte für den Plan" einfügen. Er übernimmt die fünf Punkte aus dem Plan-Abschnitt "Abweichung von der Spec" in Kurzform:
+- Kopfknochen-Raum
 - Prüfsumme statt Markierung
 - nur FOD plus `UpdateModelFace`
 - Felder bei `kDataLoaded`

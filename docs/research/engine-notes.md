@@ -661,7 +661,10 @@ Extra sources for this section:
 ### §12.3 Space, order, sharing
 
 - FOD and the dynamic data are in the shape's vertex space, i.e. the raw .nif positions. Neither the local transform nor skinning is applied. [V] SKEE `NifUtils.cpp:497-512`
-  - The skin-global space of the .nif tools is reached through the inverse of `skinInstance->skinData->rootParentToSkin`, as nifly's `GetShapeTransformGlobalToSkin` does. For head parts this is usually the identity. [I]
+  - The common space of heads and head parts is the head bone's: `.nif` positions through the shape's skin-to-bone transform of `NPC Head [Head]` (SKEE's view chain ends in `SkinToBone(head)`, `NifUtils.cpp:680-701`). [V] offline, 2026-10-09:
+    - The vanilla `femalehead.nif` stores global-to-skin with a translation of -120, and the UBE head stores identity. Both land on the same head-bone space.
+    - Mod brows were found with an identity global-to-skin but vertices already in head-bone space. In global space they sit about 115 units below the head; in head-bone space they sit on it.
+    - The stored global-to-skin (`rootParentToSkin`) is therefore unreliable for head parts. In game: `skinInstance->bones[i]` named `NPC Head [Head]` and `skinData` bone data `i`, `skinToBone`.
 - FOD index i is .nif vertex i. [V/I] SKEE `FaceMorphInterface.cpp:223-242, 1781`
 - FOD belongs to each actor's clone. [I, strong] Chargen morphs and sculpt write it in place, and NPCs never show the player's sculpt.
 - The cached `BSFaceGenModel` behind FMD (`BSFaceGenManager::modelMap`, keyed by model path) is shared by every actor using that path. **Never write it.** NV does, and leaks to every actor. [V] CL `BSFaceGenManager.h`; NV `Manager.cpp:1580-1600`
@@ -674,7 +677,7 @@ Main thread only.
 1. For each `BSDynamicTriShape` child of the player's face node whose name is the EditorID of an eligible head part:
    - Require FOD with a non-null `vertexData` and both counts equal to the shape's vertex count.
 2. Skip the shape if it is the same geometry with the same `vertexData` pointer and the same content checksum as after the last write.
-3. Otherwise add the offset to `vertexData[i]`, in shape vertex space.
+3. Otherwise compute the offset in head-bone space and add it, mapped back to shape vertex space, to `vertexData[i]`.
 4. Call `UpdateModelFace(shape)`.
 5. Store the pointer and the new checksum.
 
