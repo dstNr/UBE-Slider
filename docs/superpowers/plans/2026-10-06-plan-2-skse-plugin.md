@@ -1110,7 +1110,7 @@ Hinweise zur Umsetzung:
 - Format laut UESP „Skyrim Mod:Archive File Format“ (Header, Folder-Records, File-Records, Namens-Block). Bit `0x40000000` in der Dateigröße kehrt das Kompressions-Flag des Archivs um. Bei eingebetteten Namen (Archiv-Flag `0x100`) steht ein Namens-Präfix vor den Daten.
 - Komprimierte Dateien: 4 Byte Originalgröße, danach ein LZ4-Frame. Das Modul `lz4` ist nicht installiert und wird nicht nachinstalliert. Das Skript enthält einen eigenen kleinen LZ4-Frame- und Block-Decoder (Frame-Header mit FLG/BD und optionaler Content-Size, Blöcke mit Größen-Wort, oberstes Bit = unkomprimiert, Block-Decoder nach der LZ4-Block-Spezifikation).
 - Prüfung: Die Länge jeder entpackten Datei muss der Originalgröße entsprechen, sonst Abbruch. `RaceMenuBase.psc` muss danach mit `Scriptname RaceMenuBase extends Quest` beginnen.
-- Ziel ist `%USERPROFILE%\ubecomp-testdata\papyrus\racemenu`, also außerhalb des Repos. RaceMenu-Quellen kommen nie ins Repo oder Paket.
+- Ziel ist `<repo>\testdata\papyrus\racemenu`, also git-ignoriert und nie committet. RaceMenu-Quellen kommen nie ins Repo oder Paket.
 
 **5b. Papyrus-Schritt in `build.bat`** (vor dem Deploy-Block). Die Pfade kommen aus Umgebungsvariablen, die `build.local.bat` setzt:
 - `PAPYRUS_COMPILER`: beim Nutzer `PapyrusCompiler.exe` der Steam-Installation, Ordner `Papyrus Compiler`

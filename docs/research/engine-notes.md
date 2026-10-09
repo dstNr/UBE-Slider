@@ -292,7 +292,7 @@ A pointer-swap alternative, with no tint copying, appears in RSW `src/hooks/GetF
 
 [I] v1: reset only the vanilla morphs via Papyrus and leave sculpt data. Mark it as a known limit.
 
-Caveat: UBE ships its own `skee64.dll` (2,007,552 bytes) in `%USERPROFILE%\ubecomp-testdata\ube\1skse\SKSE\Plugins`, which differs from RaceMenu 0.4.19.16's (2,491,392 bytes). I did not analyse it. The plan must decide which one wins in the load order.
+Caveat: UBE ships its own `skee64.dll` (2,007,552 bytes) in `<repo>\testdata\ube\1skse\SKSE\Plugins`, which differs from RaceMenu 0.4.19.16's (2,491,392 bytes). I did not analyse it. The plan must decide which one wins in the load order.
 
 ---
 

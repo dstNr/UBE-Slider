@@ -5,3 +5,4 @@ build/
 .superpowers/
 build.local.bat
 dist/
+testdata/

@@ -4,8 +4,8 @@ Open checks from plan 1 that need a person and Outfit Studio. Results go into `d
 
 ## Test data
 
-The test data is not redistributable and stays outside the repo. Unpack it to a folder and set `UBECOMP_TESTDATA`
-to that folder. Expected layout:
+The test data is not redistributable and is never committed. Unpack it to the git-ignored `testdata` folder in the
+repo (or any other folder) and set `UBECOMP_TESTDATA` to that folder. Expected layout:
 
 - `ube` - UBE 2.0 main archive
 - `refs` - UBE conversion references (with feet reference fix)

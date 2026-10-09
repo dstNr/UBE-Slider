@@ -21,7 +21,7 @@
   - Englisch für Persistentes
   - `dstNr`-Identität
   - `bash tools/privacy-check.sh` muss vor jedem Commit und Push genau `CLEAN` ausgeben
-  - keine Testdaten im Repo, Testdaten liegen in `%USERPROFILE%\ubecomp-testdata`
+  - keine Testdaten im Repo, Testdaten liegen in `<repo>\testdata`
   - keine absoluten Nutzerpfade in Repo-Dateien
   - Commits nur aus Bash, Trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`
 - **Der Mod muss in jeder Modliste funktionieren.** Keine Mod-Namen, Listen oder Pfade aus einer bestimmten Liste im Code.
@@ -609,7 +609,7 @@ int Morphs(int argc, char** argv) {
 Run: `cmd /c .\build.bat` → `BUILD_OK`.
 
 Dann (PowerShell; die Pfade zur MO2-Instanz und zu UBE stehen nur in der Kommandozeile, nie in Repo-Dateien):
-`build\ubeconv-cli.exe morphs --mo2 <NYA-Instanz> --profile "N.Y.A NSFW Skyrim" --data "<game root>\Data" --extra "%USERPROFILE%\ubecomp-testdata\ube\0base" --out "%USERPROFILE%\ubecomp-testdata\morphs\morphs.csv"`
+`build\ubeconv-cli.exe morphs --mo2 <NYA-Instanz> --profile "N.Y.A NSFW Skyrim" --data "<game root>\Data" --extra "<repo>\testdata\ube\0base" --out "<repo>\testdata\morphs\morphs.csv"`
 
 - Danach dasselbe mit `--reg 0.001` und `--reg 0.1` sowie mit `--max 1.5`.
 - Gewählt wird die Kombination mit dem kleinsten mittleren Fehler, bei der `atBound` im Mittel klein bleibt (unter 5 % der UBE-Slider).

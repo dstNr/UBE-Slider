@@ -1811,7 +1811,7 @@ TEST(IsBodyTexture_IncludesUbe) {
 In der Bash (die Downloads liegen im Download-Ordner des Nutzers, die Namen stammen aus dem Brainstorming):
 
 ```bash
-D="$USERPROFILE/ubecomp-testdata"; Z="/c/Program Files/7-Zip/7z.exe"; DL="$USERPROFILE/Downloads"
+D="$(git rev-parse --show-toplevel)/testdata"; Z="/c/Program Files/7-Zip/7z.exe"; DL="$USERPROFILE/Downloads"
 "$Z" x -y -o"$D/ube"     "$DL/UBE 2.0 U. 0.7-92989-U-0-7-1752249424.rar" -x'!*.dds' >/dev/null
 "$Z" x -y -o"$D/refs"    "$DL/Conversion references with feet reference fix-92989-U-0-7-1775132081.rar" -x'!*.dds' >/dev/null
 "$Z" x -y -o"$D/shlh3ba" "$DL/Sav'Har Life Hunter 2K-125491-1-2-1722601344.rar" -x'!*.dds' >/dev/null
@@ -1957,7 +1957,7 @@ TEST(Integration_CuirassKeepsClearance) {
 }
 ```
 
-Run: `cmd //c build.bat` einmal ohne und einmal mit gesetzter Variable (`set UBECOMP_TESTDATA=%USERPROFILE%\ubecomp-testdata` in `cmd` vor `build.bat`).
+Run: `cmd //c build.bat` einmal ohne und einmal mit gesetzter Variable (`set UBECOMP_TESTDATA=<repo>\testdata` in `cmd` vor `build.bat`).
 Expected: ohne Variable `skipped` und `PASS`, mit Variable `PASS`.
 
 - [ ] **Step 9: Commit und Push**
