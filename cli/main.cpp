@@ -3,9 +3,12 @@
 
 #include <cmath>
 #include <cstdio>
+#include <algorithm>
 #include <cstring>
 #include <exception>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace ubeconv;
@@ -51,6 +54,7 @@ namespace {
                      "  ubeconv-cli convert --root <dir> [--root ...] <in.nif> <out.nif> <out.tri> <bodyTriPath> [--cut D]\n"
                      "  ubeconv-cli compare <a.nif> <b.nif>\n"
                      "  ubeconv-cli eyes <reference.nif> <nif> [<nif> ...]\n"
+                     "  ubeconv-cli headfit <vanilla head.nif> <ube head.nif> <part.nif> <out.nif> [<fadeStart> <fadeEnd>]\n"
                      "  ubeconv-cli clip --root <dir> [--root ...] <a.nif> [<b.nif>]\n"
                      "  ubeconv-cli dryrun --mo2 <instance> --profile <name> --data <game Data> --out <dir>"
                      " [--extra <Data-like dir> ...] [--limit N] [--only <path part>]\n"
@@ -179,6 +183,46 @@ namespace {
         }
         return 0;
     }
+    // Calibration for Spec E: fits every shape of a head part nif from the vanilla head onto the UBE head and writes it.
+    // inside = vertices more than kInsideTolerance below the head surface.
+    int HeadFitCmd(const Args& a) {
+        if (a.positional.size() != 4 && a.positional.size() != 6) return Usage();
+        const float fadeStart = a.positional.size() == 6 ? std::stof(a.positional[4]) : 2.0f;
+        const float fadeEnd = a.positional.size() == 6 ? std::stof(a.positional[5]) : 6.0f;
+        nifly::NifFile vanillaNif, ubeNif, part;
+        for (auto [nif, path] : {std::pair{&vanillaNif, &a.positional[0]}, std::pair{&ubeNif, &a.positional[1]},
+                                 std::pair{&part, &a.positional[2]}}) {
+            if (nif->Load(*path) != 0) throw std::runtime_error("cannot load " + *path);
+        }
+        auto* vs = LargestShape(vanillaNif);
+        auto* us = LargestShape(ubeNif);
+        if (!vs || !us) throw std::runtime_error("a head nif has no shape");
+        const auto vanillaVerts = GlobalVerts(vanillaNif, vs);
+        const auto vanillaNormals = GlobalNormals(vanillaNif, vs);
+        const auto ubeVerts = GlobalVerts(ubeNif, us);
+        const auto ubeNormals = GlobalNormals(ubeNif, us);
+        const HeadFit fit(vanillaVerts, ubeVerts);
+        std::printf("fade %.2f..%.2f\n%-40s %7s %12s %12s %12s %10s\n", fadeStart, fadeEnd, "shape", "verts",
+                    "in(vanilla)", "in(ube)", "in(fitted)", "maxOffset");
+        for (auto* s : part.GetShapes()) {
+            auto verts = GlobalVerts(part, s);
+            if (verts.empty()) continue;
+            const auto onVanilla = Stat(SignedDistances(verts, vanillaVerts, vanillaNormals)).inside;
+            const auto onUbe = Stat(SignedDistances(verts, ubeVerts, ubeNormals)).inside;
+            float maxOffset = 0.0f;
+            for (auto& v : verts) {
+                const auto o = fit.Offset(v, fadeStart, fadeEnd);
+                maxOffset = std::max(maxOffset, o.length());
+                v += o;
+            }
+            const auto fitted = Stat(SignedDistances(verts, ubeVerts, ubeNormals)).inside;
+            std::printf("%-40s %7zu %12zu %12zu %12zu %10.4f\n", s->name.get().c_str(), verts.size(), onVanilla, onUbe,
+                        fitted, maxOffset);
+            SetGlobalVerts(part, s, verts);
+        }
+        if (part.Save(a.positional[3]) != 0) throw std::runtime_error("cannot save " + a.positional[3]);
+        return 0;
+    }
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -192,6 +236,7 @@ int main(int argc, char** argv) {
         if (cmd == "compare") return CompareCmd(args);
         if (cmd == "eyes") return EyesCmd(args);
         if (cmd == "clip") return ClipCmd(args);
+        if (cmd == "headfit") return HeadFitCmd(args);
         if (cmd == "dryrun") return DryRun(argc, argv);
         if (cmd == "morphs") return Morphs(argc, argv);
         return Usage();

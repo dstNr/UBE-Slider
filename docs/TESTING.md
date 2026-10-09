@@ -88,6 +88,49 @@ against female in the research).
 
 The gap between the classes is 0.415 to 0.810. Chosen: `fUVIoU=0.6`, the middle of the gap (0.61), rounded.
 
+## Offline head fit calibration (no game needed)
+
+`ubeconv-cli headfit` fits every shape of a head part (hair, hairline, brows) from the vanilla female head onto the UBE
+head, the same way the plugin does, and writes the result. Per shape it prints the vertex count, `in(vanilla)`,
+`in(ube)`, `in(fitted)` (vertices more than the inside tolerance below the surface of the vanilla head, of the UBE head,
+and of the UBE head after fitting) and `maxOffset`, the largest vertex move. The fit moves a vertex by the offset field
+between the two heads at its nearest head point; the offset fades out linearly between `fadeStart` and `fadeEnd` (distance
+from the head surface), so long hair far from the skull is not deformed.
+
+```
+build\ubeconv-cli.exe headfit <vanilla femalehead.nif> <UBE femalehead.nif> <part.nif> <out.nif> [<fadeStart> <fadeEnd>]
+```
+
+Self-check: the vanilla head fitted onto the UBE head drops from 190 vertices inside (`in(ube)`) to 107 (`in(fitted)`).
+
+Run on 2026-10-09 with a mod hair, its hairline and mod brows (both hair files hold the same 7900-vertex shape, so
+they give the same counts). Cells are `in(vanilla)/in(ube)/in(fitted)`; the last column is the largest `maxOffset` of the hair.
+
+| fadeStart | fadeEnd | a mod hair | its hairline | mod brows | hair maxOffset |
+|---|---|---|---|---|---|
+| 1 | 4 | 162/86/99 | 162/86/99 | 371/0/0 | 0.47 |
+| 1 | 6 | 162/86/99 | 162/86/99 | 371/0/0 | 0.54 |
+| 1 | 8 | 162/86/99 | 162/86/99 | 371/0/0 | 0.57 |
+| 1 | 12 | 162/86/99 | 162/86/99 | 371/0/0 | 0.60 |
+| 2 | 4 | 162/86/99 | 162/86/99 | 371/0/0 | 0.65 |
+| 2 | 6 | 162/86/99 | 162/86/99 | 371/0/0 | 0.65 |
+| 2 | 8 | 162/86/99 | 162/86/99 | 371/0/0 | 0.65 |
+| 2 | 12 | 162/86/99 | 162/86/99 | 371/0/0 | 0.65 |
+| 3 | 4 | 162/86/99 | 162/86/99 | 371/0/0 | 0.66 |
+| 3 | 6 | 162/86/99 | 162/86/99 | 371/0/0 | 0.66 |
+| 3 | 8 | 162/86/99 | 162/86/99 | 371/0/0 | 0.66 |
+| 3 | 12 | 162/86/99 | 162/86/99 | 371/0/0 | 0.66 |
+
+The counts do not depend on the fade: the vertices that sink in sit close to the head, inside `fadeStart`, so every pair
+fits them equally. Only the reach of the move into the hair differs (`maxOffset` grows with `fadeStart`, and with
+`fadeEnd` for `fadeStart=1`). Rule: candidates are the pairs where `in(fitted)` is at most `in(vanilla)` plus 1 % of the
+vertices for all three parts (all pairs qualify); of those take the smallest `fadeEnd`, then the smallest `fadeStart`, so
+long hair is deformed as little as possible.
+
+Chosen: `fFadeStart=1`, `fFadeEnd=4`, because every pair qualifies and this one is the smallest. The brows sit inside
+the vanilla head surface by the measure (371/371) but outside the UBE head, and move by 0 at every pair. The calibration
+is a floor, not a proof of looks: `out.nif` can be laid over the UBE head in Outfit Studio for a visual check.
+
 ## 0. Installation
 
 | Do | Expected | Result |
