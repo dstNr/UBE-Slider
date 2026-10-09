@@ -9,8 +9,10 @@
 
 #include <atomic>
 #include <chrono>
+#include <format>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <unordered_map>
@@ -21,9 +23,14 @@ namespace UBEComp::HeadFit {
 
     namespace {
         struct Fit {
-            ubeconv::HeadFit field;
-            ubeconv::PointIndex ube;  // the UBE head, for the space check
-            bool checked = false;     // main thread: the player's UBE head was compared with `ube`
+            ubeconv::HeadSurface vanilla;
+            std::vector<nifly::Triangle> ubeTris;  // the UBE reference head's, shared by the player's UBE head
+            ubeconv::PointIndex ube;               // the UBE reference head, for the space check
+            // Main thread only.
+            bool checked = false;                        // the player's UBE head was compared with `ube`
+            std::optional<ubeconv::HeadSurface> player;  // the player's UBE head, from its FOD
+            std::uint64_t playerSum = 0;                 // Checksum of that FOD
+            std::unordered_map<std::string, std::vector<float>> heights;  // "part nif|vertex count" -> Heights
         };
         std::unordered_map<const RE::TESRace*, std::shared_ptr<Fit>> g_fits;  // vanilla race -> fit of its female heads
         std::atomic_bool g_off = false;                                       // the space check failed
@@ -34,26 +41,64 @@ namespace UBEComp::HeadFit {
             std::uint64_t sum = 0;
             std::vector<RE::NiPoint3> fitted;  // FOD content right after our write
             std::vector<RE::NiPoint3> offset;  // the shape-space offsets we added
+            std::uint64_t head = 0;            // Fit::playerSum they were fitted to
         };
         std::unordered_map<const RE::BSGeometry*, Done> g_done;  // shape -> its FOD after our last write (engine notes §12.4)
         std::unordered_set<std::string> g_skipLogged;
 
         using UpdateModelFace = std::uint32_t(RE::NiAVObject*);  // engine notes §12.2
 
-        std::vector<ubeconv::Vector3> HeadVerts(const char* model) {
+        struct Mesh {
+            std::vector<ubeconv::Vector3> verts;
+            std::vector<nifly::Triangle> tris;
+        };
+
+        // A head nif's largest shape in head-bone space; nullopt (logged) if unreadable or not skinned to the head bone.
+        std::optional<Mesh> HeadMesh(const char* model) {
             const auto key = Logic::NormalizeMeshPath(model);
             nifly::NifFile nif;
             std::string error;
-            std::vector<ubeconv::Vector3> verts;
+            Mesh mesh;
             const auto read = [&] {
-                if (auto* shape = ubeconv::LargestShape(nif)) verts = ubeconv::HeadBoneVerts(nif, shape);
+                auto* shape = ubeconv::LargestShape(nif);
+                if (shape && shape->GetTriangles(mesh.tris)) mesh.verts = ubeconv::HeadBoneVerts(nif, shape);
             };
             if (!GameFiles::LoadNif(key, nif, error) || !Guarded(read, error)) {
                 logger::error("HeadFit: {}: {}", key, error);
-                return {};
+                return std::nullopt;
             }
-            if (verts.empty()) logger::error("HeadFit: {}: no shape skinned to the head bone", key);
-            return verts;
+            if (mesh.verts.empty() || mesh.tris.empty()) {
+                logger::error("HeadFit: {}: no triangle shape skinned to the head bone", key);
+                return std::nullopt;
+            }
+            return mesh;
+        }
+
+        // Per vertex of the part's nif shape with `count` vertices: its height over the vanilla head, the height it
+        // keeps over the UBE head. Morphs move a part with its head, so the nif holds the heights it was made for.
+        // Empty (logged once) if the nif has no such shape.
+        const std::vector<float>& Heights(Fit& fit, const RE::BGSHeadPart* part, std::uint32_t count) {
+            const auto path = Logic::NormalizeMeshPath(part->model.c_str());
+            auto [it, added] = fit.heights.try_emplace(path + "|" + std::to_string(count));
+            if (!added) return it->second;
+            nifly::NifFile nif;
+            std::string error = std::format("no shape skinned to the head bone with {} vertices", count);
+            std::vector<float> heights;
+            const auto read = [&] {
+                for (auto* shape : nif.GetShapes()) {
+                    const auto verts = ubeconv::HeadBoneVerts(nif, shape);
+                    if (verts.size() != count) continue;
+                    heights.reserve(count);
+                    for (const auto& v : verts) heights.push_back(fit.vanilla.Height(v));
+                    return;
+                }
+            };
+            if (GameFiles::LoadNif(path, nif, error) && Guarded(read, error) && !heights.empty()) {
+                it->second = std::move(heights);
+            } else {
+                logger::warn("HeadFit: {} skipped, {}: {}", part->formEditorID.c_str(), path, error);
+            }
+            return it->second;
         }
 
         std::uint64_t Checksum(const RE::NiPoint3* data, std::uint32_t count) {
@@ -123,14 +168,14 @@ namespace UBEComp::HeadFit {
         }
 
         // Writes base + offset into FOD; `offset` receives the shape-space offsets.
-        void Apply(const RE::NiTransform& toBone, RE::BSFaceGenBaseMorphExtraData* fod, const ubeconv::HeadFit& field,
-                   const std::vector<RE::NiPoint3>& base, std::vector<RE::NiPoint3>& offset) {
+        void Apply(const RE::NiTransform& toBone, RE::BSFaceGenBaseMorphExtraData* fod, const ubeconv::HeadSurface& ube,
+                   const std::vector<float>& heights, const std::vector<RE::NiPoint3>& base, std::vector<RE::NiPoint3>& offset) {
             const auto& s = State::GetSettings();
             const auto toShape = toBone.Invert();
             offset.resize(base.size());
             for (std::size_t i = 0; i < base.size(); ++i) {
                 const auto b = toBone * base[i];
-                const auto o = field.Offset({b.x, b.y, b.z}, s.headFitFadeStart, s.headFitFadeEnd);
+                const auto o = ubeconv::FitOffset(ube, {b.x, b.y, b.z}, heights[i], s.headFitFadeStart, s.headFitFadeEnd);
                 offset[i] = toShape.rotate * (RE::NiPoint3(o.x, o.y, o.z) * toShape.scale);
                 fod->vertexData[i] = base[i] + offset[i];
             }
@@ -150,10 +195,10 @@ namespace UBEComp::HeadFit {
                 std::unordered_map<std::string_view, RE::BGSHeadPart*> parts;
                 for (std::int8_t i = 0; npc->headParts && i < npc->numHeadParts; ++i) Collect(npc->headParts[i], parts);
 
-                // Pass 1: the space check, once per fit, on the player's UBE head.
+                // Pass 1: the player's UBE head. The space check once per fit, then its surface whenever its FOD changes.
                 auto& ref = *fit->second;
+                const ubeconv::HeadSurface* ube = nullptr;
                 for (auto& child : face->GetChildren()) {
-                    if (ref.checked) break;
                     const auto it = child ? parts.find(child->name.c_str()) : parts.end();
                     if (it == parts.end() || !Records::UbeMade(it->second) ||
                         it->second->type.get() != RE::BGSHeadPart::HeadPartType::kFace) {
@@ -169,17 +214,39 @@ namespace UBEComp::HeadFit {
                         }
                         continue;
                     }
-                    ref.checked = true;
-                    if (!SpaceMatches(*toBone, fod, ref.ube)) {
-                        logger::error("HeadFit: head parts are not in the reference space, fitting off");
-                        g_off = true;
-                        Records::FilterRaceMenu(BodySwap::UbeHead());  // Active() is false now
+                    if (!ref.checked) {
+                        ref.checked = true;
+                        if (!SpaceMatches(*toBone, fod, ref.ube)) {
+                            logger::error("HeadFit: head parts are not in the reference space, fitting off");
+                            g_off = true;
+                            Records::FilterRaceMenu(BodySwap::UbeHead());  // Active() is false now
+                            return;
+                        }
+                    }
+                    if (fod->vertexCount != ref.ube.Points().size()) {  // the reference's triangles would not fit
+                        if (g_skipLogged.emplace(child->name.c_str()).second) {
+                            logger::error("HeadFit: UBE head {} has {} vertices, the reference {}, fitting skipped",
+                                          child->name.c_str(), fod->vertexCount, ref.ube.Points().size());
+                        }
                         return;
                     }
+                    const auto sum = Checksum(fod->vertexData, fod->vertexCount);
+                    if (!ref.player || sum != ref.playerSum) {
+                        std::vector<ubeconv::Vector3> verts;
+                        verts.reserve(fod->vertexCount);
+                        for (std::uint32_t i = 0; i < fod->vertexCount; ++i) {
+                            const auto b = *toBone * fod->vertexData[i];
+                            verts.emplace_back(b.x, b.y, b.z);
+                        }
+                        ref.player.emplace(std::move(verts), ref.ubeTris);
+                        ref.playerSum = sum;
+                    }
+                    ube = &*ref.player;
+                    break;
                 }
-                if (!ref.checked) return;  // no UBE head yet (the head is still being built)
+                if (!ube) return;  // no UBE head yet (the head is still being built)
 
-                // Pass 2: fit every eligible shape whose FOD changed since our last write. Each write is recorded at
+                // Pass 2: fit every eligible shape whose FOD or UBE head changed since our last write. Each write is recorded at
                 // once, so a later exception in this tick cannot lose it; shapes gone from the face node are dropped at the end.
                 static const REL::Relocation<UpdateModelFace> updateModelFace{RELOCATION_ID(26458, 27044)};
                 std::unordered_set<const RE::BSGeometry*> seen;
@@ -199,14 +266,18 @@ namespace UBEComp::HeadFit {
                         }
                         continue;
                     }
+                    const auto& heights = Heights(ref, it->second, fod->vertexCount);
+                    if (heights.empty()) continue;
                     seen.insert(geo);
                     const auto last = g_done.find(geo);
                     const Done* prev = last != g_done.end() ? &last->second : nullptr;
-                    if (prev && prev->data == fod->vertexData && prev->sum == Checksum(fod->vertexData, fod->vertexCount)) {
+                    if (prev && prev->data == fod->vertexData && prev->head == ref.playerSum &&
+                        prev->sum == Checksum(fod->vertexData, fod->vertexCount)) {
                         continue;
                     }
                     Done next{fod->vertexData};
-                    Apply(*toBone, fod, ref.field, Base(fod, prev), next.offset);
+                    next.head = ref.playerSum;
+                    Apply(*toBone, fod, *ube, heights, Base(fod, prev), next.offset);
                     next.fitted.assign(fod->vertexData, fod->vertexData + fod->vertexCount);
                     next.sum = Checksum(fod->vertexData, fod->vertexCount);
                     g_done[geo] = std::move(next);
@@ -237,12 +308,15 @@ namespace UBEComp::HeadFit {
             const auto key = Logic::NormalizeMeshPath(from) + "|" + Logic::NormalizeMeshPath(to);
             auto it = byPair.find(key);
             if (it == byPair.end()) {
-                auto vanillaHead = HeadVerts(from);
-                auto ubeHead = HeadVerts(to);
+                auto vanillaHead = HeadMesh(from);
+                auto ubeHead = HeadMesh(to);
                 std::shared_ptr<Fit> fit;
-                if (!vanillaHead.empty() && !ubeHead.empty()) {
-                    fit.reset(new Fit{ubeconv::HeadFit(std::move(vanillaHead), ubeHead), ubeconv::PointIndex(ubeHead)});
-                }
+                std::string error;
+                const auto build = [&] {
+                    fit.reset(new Fit{ubeconv::HeadSurface(std::move(vanillaHead->verts), vanillaHead->tris), std::move(ubeHead->tris),
+                                      ubeconv::PointIndex(std::move(ubeHead->verts))});
+                };
+                if (vanillaHead && ubeHead && !Guarded(build, error)) logger::error("HeadFit: {}: {}", key, error);
                 it = byPair.emplace(key, std::move(fit)).first;
             }
             if (it->second) g_fits.emplace(vanilla, it->second);

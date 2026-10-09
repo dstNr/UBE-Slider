@@ -194,21 +194,28 @@ struct ShapeClearance {
 std::vector<ShapeClearance> Clearance(const std::filesystem::path& nif, const SliderBody& body);
 
 // ---- Head fit (Spec E) ----
-// Moves points modelled for the vanilla head onto the UBE head. Both heads and all points in the same space
-// (head-bone space, see HeadBoneVerts).
-class HeadFit {
+// A head mesh for closest-point queries, in head-bone space (see HeadBoneVerts). Normals point out of the head:
+// the winding is flipped if the mesh encloses a negative volume.
+class HeadSurface {
 public:
-    // Per vanilla vertex: the nearest UBE vertex minus it, averaged over its `smoothK` nearest vanilla vertices
-    // (itself included). Throws std::invalid_argument if a head is empty.
-    HeadFit(std::vector<Vector3> vanillaHead, const std::vector<Vector3>& ubeHead, std::size_t smoothK = 4);
-    // IDW of the 8 nearest vanilla vertices' offsets, times a fade over the distance d from p to the vanilla
-    // head: 1 for d <= fadeStart, linear to 0 at d >= fadeEnd.
-    Vector3 Offset(const Vector3& p, float fadeStart, float fadeEnd) const;
+    // Throws std::invalid_argument if there are no vertices or triangles, or a triangle index is out of range.
+    HeadSurface(std::vector<Vector3> verts, const std::vector<nifly::Triangle>& tris);
+    // Signed distance from p to its closest surface point, positive outside; `normal` receives the outward
+    // (interpolated vertex) normal there. Searches the triangles around the 8 nearest vertices. NaN if that point
+    // lies on an open edge (neck, eye and mouth holes): there the sign is unreliable.
+    float Height(const Vector3& p, Vector3* normal = nullptr) const;
 
 private:
-    PointIndex vanilla_;
-    std::vector<Vector3> field_;  // per vanilla vertex
+    PointIndex index_;
+    std::vector<nifly::Triangle> tris_;
+    std::vector<std::vector<std::uint32_t>> incident_;  // per vertex: its triangles
+    std::vector<Vector3> normals_;                     // per vertex, outward
+    std::vector<bool> open_;                           // per vertex: on an edge of only one triangle
 };
+// The offset along the UBE head's normal that puts p `height` above the UBE head, `height` being p's height over
+// the vanilla head in its part's nif. Times a fade over |height|: 1 up to fadeStart, linear to 0 at fadeEnd.
+// Zero if either height is NaN (an open edge).
+Vector3 FitOffset(const HeadSurface& ube, const Vector3& p, float height, float fadeStart, float fadeEnd);
 // The shape with the most vertices (a head nif's head shape); nullptr if the nif has none.
 nifly::NiShape* LargestShape(nifly::NifFile& nif);
 // Head parts share the space of the head bone: .nif positions through the shape's skin-to-bone transform of

@@ -183,26 +183,20 @@ namespace {
         }
         return 0;
     }
-    // Head-bone space normals (engine notes §12.3), recalculated if the shape has none.
-    std::vector<Vector3> HeadBoneNormals(nifly::NifFile& nif, nifly::NiShape* shape) {
-        nifly::MatTransform toBone;
-        if (!nif.GetShapeTransformSkinToBone(shape, kHeadBone, toBone)) return {};
-        if (const auto* n = nif.GetNormalsForShape(shape); !n || n->empty()) nif.CalcNormalsForShape(shape, true);
-        const auto* normals = nif.GetNormalsForShape(shape);
-        std::vector<Vector3> out;
-        if (!normals) return out;
-        for (const auto& n : *normals) {
-            auto d = toBone.ApplyTransformToDir(n);
-            d.Normalize();
-            out.push_back(d);
-        }
-        return out;
+    // Head-bone space surface of a head nif's largest shape.
+    HeadSurface Surface(nifly::NifFile& nif) {
+        auto* shape = LargestShape(nif);
+        std::vector<nifly::Triangle> tris;
+        if (!shape || !shape->GetTriangles(tris)) throw std::runtime_error("a head nif has no triangle shape");
+        auto verts = HeadBoneVerts(nif, shape);
+        if (verts.empty()) throw std::runtime_error("a head is not skinned to the head bone");
+        return HeadSurface(std::move(verts), tris);
     }
 
     // Calibration for Spec E: fits every shape of a head part nif from the vanilla head onto the UBE head and writes it.
     // Everything in head-bone space. near = vertices closer than fadeEnd to the vanilla head; sitErr = mean over them
-    // of |distance to the UBE head - distance to the vanilla head before the fit|: 0 means the part sits on the UBE
-    // head exactly as on the vanilla head.
+    // of |height over the UBE head - height over the vanilla head|: 0 means the part sits on the UBE head exactly as
+    // on the vanilla head.
     int HeadFitCmd(const Args& a) {
         if (a.positional.size() != 4 && a.positional.size() != 6) return Usage();
         const float fadeStart = a.positional.size() == 6 ? std::stof(a.positional[4]) : 2.0f;
@@ -212,16 +206,8 @@ namespace {
                                  std::pair{&part, &a.positional[2]}}) {
             if (nif->Load(*path) != 0) throw std::runtime_error("cannot load " + *path);
         }
-        auto* vs = LargestShape(vanillaNif);
-        auto* us = LargestShape(ubeNif);
-        if (!vs || !us) throw std::runtime_error("a head nif has no shape");
-        const auto vanillaVerts = HeadBoneVerts(vanillaNif, vs);
-        const auto vanillaNormals = HeadBoneNormals(vanillaNif, vs);
-        const auto ubeVerts = HeadBoneVerts(ubeNif, us);
-        const auto ubeNormals = HeadBoneNormals(ubeNif, us);
-        if (vanillaVerts.empty() || ubeVerts.empty()) throw std::runtime_error("a head is not skinned to the head bone");
-        const HeadFit fit(vanillaVerts, ubeVerts);
-        const PointIndex vanillaIndex(vanillaVerts);
+        const auto vanilla = Surface(vanillaNif);
+        const auto ube = Surface(ubeNif);
         std::printf("fade %.2f..%.2f\n%-40s %7s %7s %12s %12s %10s\n", fadeStart, fadeEnd, "shape", "verts", "near",
                     "sitErr(ube)", "sitErr(fit)", "maxOffset");
         for (auto* s : part.GetShapes()) {
@@ -230,24 +216,19 @@ namespace {
                 std::printf("%-40s not skinned to the head bone, skipped\n", s->name.get().c_str());
                 continue;
             }
-            const auto onVanilla = SignedDistances(verts, vanillaVerts, vanillaNormals);
-            const auto onUbe = SignedDistances(verts, ubeVerts, ubeNormals);
-            std::vector<bool> near(verts.size());
-            float maxOffset = 0.0f;
-            for (std::size_t i = 0; i < verts.size(); ++i) {
-                near[i] = vanillaIndex.NearestDistance(verts[i]) < fadeEnd;
-                const auto o = fit.Offset(verts[i], fadeStart, fadeEnd);
-                maxOffset = std::max(maxOffset, o.length());
-                verts[i] += o;
-            }
-            const auto fitted = SignedDistances(verts, ubeVerts, ubeNormals);
             std::size_t n = 0;
             double before = 0.0, after = 0.0;
-            for (std::size_t i = 0; i < verts.size(); ++i) {
-                if (!near[i]) continue;
+            float maxOffset = 0.0f;
+            for (auto& v : verts) {
+                const float h = vanilla.Height(v);
+                const float unfitted = ube.Height(v);
+                const auto o = FitOffset(ube, v, h, fadeStart, fadeEnd);
+                maxOffset = std::max(maxOffset, o.length());
+                v += o;
+                if (std::isnan(h) || std::isnan(unfitted) || std::fabs(h) >= fadeEnd) continue;  // open edges stay
                 ++n;
-                before += std::fabs(onUbe[i] - onVanilla[i]);
-                after += std::fabs(fitted[i] - onVanilla[i]);
+                before += std::fabs(unfitted - h);
+                after += std::fabs(ube.Height(v) - h);
             }
             std::printf("%-40s %7zu %7zu %12.4f %12.4f %10.4f\n", s->name.get().c_str(), verts.size(), n,
                         n ? before / n : 0.0, n ? after / n : 0.0, maxOffset);

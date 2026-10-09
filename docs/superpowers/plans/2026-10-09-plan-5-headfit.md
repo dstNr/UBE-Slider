@@ -992,4 +992,6 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 ## Bekannte Grenzen (ponytail)
 
+- Nach dem ersten Spieltest ersetzt eine Höhen-Projektion das Verschiebungsfeld (Spec, Abweichungen). Code und Tests oben zeigen noch das Feld.
+
 - In-place-Änderungen am FOD (Sculpt, relative Morphs) erkennt der Takt am Vergleich mit dem zuletzt angepassten Stand und nimmt den alten Offset vor dem erneuten Anpassen heraus. Grenze: die Entscheidung ist eine Nächster-von-zwei-Heuristik.

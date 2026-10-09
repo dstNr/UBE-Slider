@@ -97,51 +97,38 @@ are in head-bone space, so the stored global transform would put them far from t
 
 Per shape it prints:
 - the vertex count
-- `near`: vertices closer than `fadeEnd` to the vanilla head
-- `sitErr(ube)` and `sitErr(fit)`: the mean over the near vertices of |distance to the UBE head - distance to the
-  vanilla head|. 0 means the part sits on the UBE head exactly as on the vanilla head. `sitErr(ube)` measures the part
-  unchanged, `sitErr(fit)` after the fit.
+- `near`: vertices less than `fadeEnd` above or below the vanilla head
+- `sitErr(ube)` and `sitErr(fit)`: the mean over the near vertices of |height over the UBE head - height over the
+  vanilla head|. Height is the signed distance to the closest surface point, positive outside. 0 means the part sits
+  on the UBE head exactly as on the vanilla head. `sitErr(ube)` measures the part unchanged, `sitErr(fit)` after the
+  fit.
 - `maxOffset`: the largest vertex move
 
-The fit fades out linearly between `fadeStart` and `fadeEnd` (distance from the vanilla head), so long hair keeps its fall.
+The fit moves each vertex along the UBE head's normal until its height over the UBE head equals its height over the
+vanilla head. It fades out linearly between `fadeStart` and `fadeEnd` (height over the vanilla head), so long hair
+keeps its fall. Vertices whose closest point lies on an open edge of either head (neck, eye and mouth holes) stay put:
+there the sign of the height is unreliable.
 
 ```
 build\ubeconv-cli.exe headfit <vanilla femalehead.nif> <UBE femalehead.nif> <part.nif> <out.nif> [<fadeStart> <fadeEnd>]
 ```
 
-Run on 2026-10-09 with the vanilla female head, the UBE female head, a mod hair and mod brows. The hair's hairline file
-holds the same shape as the hair. A first run counted the vertices below the head surface instead. That count did not
-change with the fade at all and missed the brows' space problem above, so `sitErr` replaced it.
+Run on 2026-10-09 with the vanilla female head, the UBE female head, two mod hairs and mod brows, fade 2..6:
 
-Smoothing, fade 1..4. `smoothK` is the number of vanilla neighbours each offset is averaged over.
-
-| smoothK | vanilla head itself | a mod hair | mod brows |
-|---|---|---|---|
-| 1 | 0.0000 (max move 1.58) | 0.1004 | 0.0282 |
-| 4 | 0.0457 (max move 0.97) | 0.1115 | 0.0443 |
-| 16 | 0.0765 (max move 0.74) | 0.1254 | 0.0594 |
-| 32 | 0.0884 (max move 0.57) | 0.1366 | 0.0721 |
-
-The unchanged parts score 0.1395 (head), 0.1896 (hair) and 0.0819 (brows). Chosen: `smoothK=4`. It comes close to the
-unsmoothed fit without its single large jumps.
-
-Fade, hair only, `smoothK=4`, on two fixed vertex sets: closer than 2 and closer than 8 to the head.
-
-| fadeStart | fadeEnd | < 2: unchanged / fit | < 8: unchanged / fit | max move |
+| part | near | sitErr unchanged | sitErr fit | max move |
 |---|---|---|---|---|
-| 1 | 4 | 0.1685 / 0.0822 | 0.2543 / 0.1959 | 0.58 |
-| 2 | 6 | 0.1685 / 0.0744 | 0.2543 / 0.1710 | 0.80 |
-| 3 | 8 | 0.1685 / 0.0744 | 0.2543 / 0.1462 | 0.80 |
-| 4 | 12 | 0.1685 / 0.0744 | 0.2543 / 0.1267 | 0.83 |
+| vanilla head itself | 776 | 0.1219 | 0.0006 | 1.57 |
+| a mod hair | 8089 | 0.1046 | 0.0184 | 0.74 |
+| a second mod hair | 4902 | 0.1086 | 0.0122 | 0.71 |
+| mod brows | 371 | 0.0639 | 0.0000 | 0.20 |
 
-From `fadeStart=2` on, the fit halves the error close to the head. Further out a wider fade fits more, but there it bends
-free-hanging hair. Chosen: `fFadeStart=2`, `fFadeEnd=6`. Results with it:
-- head: 0.1395 -> 0.0457
-- hair: 0.2215 -> 0.1285 (near < 6)
-- brows: 0.0819 -> 0.0443
-
-The calibration uses the base meshes. In game both heads also carry race and chargen morphs, which this run cannot see,
-so the in-game rows in section 8 decide. For a visual check, `out.nif` can be laid over the UBE head in Outfit Studio.
+The first version moved parts by a smoothed field of nearest-vertex offsets between the two heads. Offline it only
+halved the error, and in game it left brows and scars under the skin: dumps of the player's head parts showed 78 % of a
+mod brow's vertices and 68 % of a scar's below the UBE head after that fit. Brows and scars lie about 0.01 above the
+skin, so they need the height kept exactly. In game the plugin measures against the player's UBE head as it is, with
+its chargen morphs, and takes each part's heights from the part's own .nif. Morphs move a part together with its head,
+so the .nif holds the heights the part was made for. For a visual check, `out.nif` can be laid over the UBE head in
+Outfit Studio.
 
 ## 0. Installation
 

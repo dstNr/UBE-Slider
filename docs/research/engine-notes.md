@@ -676,7 +676,7 @@ Main thread only.
 
 1. For each `BSDynamicTriShape` child of the player's face node whose name is the EditorID of an eligible head part:
    - Require FOD with a non-null `vertexData` and both counts equal to the shape's vertex count.
-2. Skip the shape if it is the same geometry with the same `vertexData` pointer and the same content checksum as after the last write.
+2. Skip the shape if it is the same geometry with the same `vertexData` pointer and the same content checksum as after the last write, and the player's UBE head FOD (the surface the parts are fitted to) has not changed since.
 3. Otherwise take the base content: the current FOD, minus our last offset if the content is nearer our last write than that write minus the offset (an in-place edit kept it). Compute the offset from the base in head-bone space and write base + offset, mapped back to shape vertex space, into `vertexData[i]`.
 4. Call `UpdateModelFace(shape)`.
 5. Store the pointer and the new checksum.

@@ -105,6 +105,7 @@ nicht kompatibel (Spec C). Alle anderen Typen sind sichtbar. UBE aus: unverände
 - **Nur FOD plus `UpdateModelFace`.** Geschrieben wird nur `FOD`, danach `UpdateModelFace`, weil der Gesichts-Morph-Pass der Engine die dynamischen Daten überschreibt.
 - **Felder bei `kDataLoaded`.** Die Felder für alle Rassenpaare entstehen synchron beim Laden der Daten, damit der RaceMenu-Filter von Anfang an weiß, ob Head Fit aktiv ist.
 - **Raumprüfung.** Einmal je Feld vergleicht der Takt den UBE-Kopf des Spielers mit dem UBE-Referenzkopf; bei mittlerem Abstand ≥ 1,0 ist die Funktion aus.
+- **Höhen statt Verschiebungsfeld (nach dem ersten Spieltest).** Das Feld aus Abschnitt 1 ließ Brauen und Narben im Spiel unter der Haut verschwinden (Dumps: 78 % bzw. 68 % der Vertices unter dem UBE-Kopf). Jetzt behält jeder Vertex seine Höhe über dem Kopf: Höhe über dem Vanilla-Kopf aus der .nif des Teils, Verschiebung entlang der Normale des UBE-Kopfes des Spielers (aus dessen FOD, also mit Chargen-Morphs). Abstand zur nächsten Dreiecksfläche statt zum nächsten Vertex. Punkte, deren nächster Flächenpunkt auf einer offenen Kante liegt (Hals, Augen, Mund), bleiben stehen. Ändert sich der UBE-Kopf des Spielers, werden die Teile neu angepasst. Teile, deren .nif keine Shape mit passender Vertexzahl hat, werden übersprungen.
 
 ## Offene Punkte für den Plan
 
