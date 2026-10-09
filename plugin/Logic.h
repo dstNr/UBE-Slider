@@ -113,6 +113,11 @@ namespace UBEComp::Logic {
     // `ubeCompatible`: a foreign part the plugin can show on the UBE head (Spec C, eyes).
     bool HideInRaceMenu(bool ubeMode, std::uint32_t headPartType, bool ubeMade, bool ubeCompatible);
 
+    // The "UBE Body" slider runs from kUbeSliderOffset to 1 + kUbeSliderOffset: RaceMenu also sends other sliders'
+    // integer values (Complexion) under its callback. Returns the toggle state, nullopt for anything else.
+    inline constexpr float kUbeSliderOffset = 0.001f;
+    std::optional<bool> UbeSliderValue(float value);
+
     // The entry of `to` at the index `item` has in `from` (face texture sets: vanilla race <-> UBE race);
     // `fallback` if `item` is not in `from` or `to` has no entry there.
     template <class T>

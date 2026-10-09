@@ -75,7 +75,7 @@ namespace {
             } catch (...) {
                 logger::error("BodySwap: unknown exception in ReapplySkin");
             }
-            if (m->type == SKSE::MessagingInterface::kPostLoadGame && UBEComp::State::IsUBE()) {
+            if (m->type == SKSE::MessagingInterface::kPostLoadGame && UBEComp::BodySwap::UbeHead()) {
                 UBEComp::TintSwap::RemapAfterLoad();
                 UBEComp::TintSwap::RegenerateFace();
             }

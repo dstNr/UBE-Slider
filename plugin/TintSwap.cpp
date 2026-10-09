@@ -1,5 +1,6 @@
 #include "TintSwap.h"
 
+#include "BodySwap.h"
 #include "Hook.h"
 #include "Logic.h"
 #include "Records.h"
@@ -67,7 +68,7 @@ namespace UBEComp::TintSwap {
 
         // UBE face data for the player's base `npc` in UBE mode; nullptr if there is none.
         FaceData* UbeFace(RE::TESNPC* npc, RE::SEX sex) {
-            if (sex >= RE::SEX::kTotal || !npc->race || !State::IsUBE()) return nullptr;
+            if (sex >= RE::SEX::kTotal || !npc->race || !BodySwap::UbeHead()) return nullptr;
             auto* ube = Records::UbeFor(npc->race);
             return ube ? ube->faceRelatedData[sex] : nullptr;
         }
@@ -240,7 +241,7 @@ namespace UBEComp::TintSwap {
                                 std::scoped_lock lock(g_lock);
                                 g_menuOpen = true;
                             }
-                            if (State::IsUBE()) SwapForMenu();
+                            if (BodySwap::UbeHead()) SwapForMenu();
                         }
                     }
                 } catch (const std::exception& ex) {

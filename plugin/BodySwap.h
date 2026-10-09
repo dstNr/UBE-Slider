@@ -15,4 +15,7 @@ namespace UBEComp::BodySwap {
     void Rebuild3D();
     // Default head parts of `race` for the NPC's sex.
     void SwapHeadParts(RE::TESNPC* npc, RE::TESRace* race);
+    // UBE mode with the UBE head: female players only. UBE's races list its female head for males too, so a male
+    // player gets the UBE body and keeps the vanilla head, face data and RaceMenu lists.
+    bool UbeHead();
 }

@@ -217,3 +217,11 @@ TEST(Counterpart_SameIndexElseFallback) {
     CHECK(Counterpart<int>(from, to, &x, &d) == &d);  // not in `from`
     CHECK(Counterpart<int>(from, to, nullptr, &d) == &d);
 }
+
+TEST(UbeSliderValue_OnlyOffsetValues) {
+    CHECK(UbeSliderValue(0.001f) == std::optional<bool>(false));
+    CHECK(UbeSliderValue(1.001f) == std::optional<bool>(true));
+    CHECK(!UbeSliderValue(0.0f));  // Complexion index 0
+    CHECK(!UbeSliderValue(1.0f));
+    CHECK(!UbeSliderValue(3.0f));
+}

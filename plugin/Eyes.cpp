@@ -1,5 +1,6 @@
 #include "Eyes.h"
 
+#include "BodySwap.h"
 #include "Logic.h"
 #include "Records.h"
 #include "Seh.h"
@@ -44,19 +45,13 @@ namespace UBEComp::Eyes {
         std::unordered_map<RE::BGSHeadPart*, Paths> g_originals;  // every compatible part, filled by Classify
         const RE::BGSHeadPart* g_target = nullptr;               // the part whose paths are written now
 
-        // The default eyes of the player's UBE race and sex; nullptr outside UBE mode or in beast form.
+        // The UBE default eyes for the player's race and sex (Records::UbeDefaultEyes); nullptr outside UBE mode or in beast form.
         const RE::BGSHeadPart* PlayerTarget() {
             auto* player = RE::PlayerCharacter::GetSingleton();
             auto* npc = player ? player->GetActorBase() : nullptr;
             auto* ube = player ? Records::UbeFor(player->GetRace()) : nullptr;
-            if (!npc || !ube || !State::IsUBE()) return nullptr;
-            const auto sex = npc->GetSex();
-            const auto* face = sex < RE::SEX::kTotal ? ube->faceRelatedData[sex] : nullptr;
-            if (!face || !face->headParts) return nullptr;
-            for (const auto* part : *face->headParts) {
-                if (part && part->type.get() == RE::BGSHeadPart::HeadPartType::kEyes) return part;
-            }
-            return nullptr;
+            if (!npc || !ube || !BodySwap::UbeHead()) return nullptr;
+            return Records::UbeDefaultEyes(ube, npc->GetSex());
         }
 
         bool PlayerWearsCompatible() {

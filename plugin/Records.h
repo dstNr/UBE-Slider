@@ -13,6 +13,10 @@ namespace UBEComp::Records {
     // Spec C reference: model paths (relative to meshes\) of the default eyes of every mapped vanilla race, both
     // sexes, deduplicated. Read at data load, before any TintSwap redirect.
     std::vector<std::string> VanillaDefaultEyeMeshes();
+    // Defined in UBE_AllRace.esp.
+    bool UbeMade(const RE::BGSHeadPart* part);
+    // The UBE race's default eyes for `sex`, else another UBE race's default eyes valid for it.
+    RE::BGSHeadPart* UbeDefaultEyes(RE::TESRace* ube, RE::SEX sex);
     // The addon names a UBE race as `race` or in `additionalRaces`.
     bool IsUbeAddon(const RE::TESObjectARMA* addon);
 }

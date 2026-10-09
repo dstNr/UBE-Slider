@@ -149,6 +149,30 @@ namespace UBEComp::Records {
         logger::info("Records: RaceMenu lists for UBE {}, {} head parts hidden", ube ? "on" : "off", hidden);
     }
 
+    bool UbeMade(const RE::BGSHeadPart* part) { return FromUbePlugin(part); }
+
+    RE::BGSHeadPart* UbeDefaultEyes(RE::TESRace* ube, RE::SEX sex) {
+        if (!ube || sex >= RE::SEX::kTotal) return nullptr;
+        const auto eyesOf = [sex](const RE::TESRace* race) -> RE::BGSHeadPart* {
+            const auto* face = race->faceRelatedData[sex];
+            if (!face || !face->headParts) return nullptr;
+            for (auto* part : *face->headParts) {
+                if (part && part->type.get() == RE::BGSHeadPart::HeadPartType::kEyes) return part;
+            }
+            return nullptr;
+        };
+        if (auto* own = eyesOf(ube)) return own;
+        // UBE ships default eyes only for some races (e.g. none for Dark Elf or the vampires); without UBE eyes the
+        // vanilla eyes sit on the UBE head. Borrow another UBE race's default that is valid here; lowest form ID first.
+        std::vector<const RE::TESRace*> others(g_ubeRaces.begin(), g_ubeRaces.end());
+        std::ranges::sort(others, {}, &RE::TESRace::formID);
+        for (const auto* other : others) {
+            auto* eyes = eyesOf(other);
+            if (eyes && (!eyes->validRaces || eyes->validRaces->HasForm(ube))) return eyes;
+        }
+        return nullptr;
+    }
+
     bool IsUbeAddon(const RE::TESObjectARMA* addon) {
         if (!addon) return false;
         if (g_ubeRaces.contains(addon->race)) return true;

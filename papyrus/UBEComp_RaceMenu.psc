@@ -4,16 +4,17 @@ String Property CALLBACK = "UBEComp_UBEBody" AutoReadOnly
 
 Event OnSliderRequest(Actor player, ActorBase playerBase, Race actorRace, Bool isFemale)
 	If UBEComp.IsSupported()
-		Float value = 0.0
+		; Offset range: RaceMenu also sends the Complexion slider's integer values under this callback.
+		Float value = 0.001
 		If UBEComp.IsUBE()
-			value = 1.0
+			value = 1.001
 		EndIf
-		AddSlider("UBE Body", CATEGORY_BODY, CALLBACK, 0.0, 1.0, 1.0, value)
+		AddSlider("UBE Body", CATEGORY_BODY, CALLBACK, 0.001, 1.001, 1.0, value)
 	EndIf
 EndEvent
 
 Event OnSliderChanged(String callback, Float value)
 	If callback == CALLBACK
-		UBEComp.SetUBE(value >= 0.5)
+		UBEComp.SliderChanged(value)
 	EndIf
 EndEvent
