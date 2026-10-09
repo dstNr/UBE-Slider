@@ -293,4 +293,4 @@ Hair, hairlines, brows, scars and other head parts from mods are listed in UBE m
 | Save, load. UBE off, then on again. | Fit back after the load; UBE off: vanilla head with the unfitted parts; on again: fitted. | | H6 |
 | A hair with SMP physics. | Fits and still moves (engine notes §12, G3). | | H7 |
 | An NPC with the same hairstyle. | Unchanged (no fit). | | H8 |
-| `[HeadFit] bEnabled=0`. | Log `HeadFit: off (bEnabled=0)`; UBE mode lists only UBE parts and hair, as before. | | H9 |
+| `[HeadFit] bEnabled=0`. | Log `HeadFit: off (bEnabled=0)`; UBE mode lists only UBE parts, hair and compatible eye mods, as before. | | H9 |

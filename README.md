@@ -51,7 +51,7 @@ vanilla head; UBEComp moves them onto the UBE head for the player within about h
 lashes on eye mods included). Parts close to the head follow it fully; from `[HeadFit] fFadeStart` to `fFadeEnd`
 (distance from the head) the fit fades out, so long hair keeps its fall. NPCs and the mod files stay unchanged. Faces
 from mods stay hidden in UBE mode; eye mods follow the rules above. Turn it off with `[HeadFit] bEnabled=0`; then UBE
-mode lists only UBE's own parts and hair, as before.
+mode lists only UBE's own parts, hair and compatible eye mods, as before.
 
 ## Figure transfer
 
