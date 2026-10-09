@@ -10,6 +10,7 @@
 #include <atomic>
 #include <chrono>
 #include <format>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -41,7 +42,7 @@ namespace UBEComp::HeadFit {
             std::uint64_t sum = 0;
             std::vector<RE::NiPoint3> fitted;  // FOD content right after our write
             std::vector<RE::NiPoint3> offset;  // the shape-space offsets we added
-            std::uint64_t head = 0;            // Fit::playerSum they were fitted to
+            std::uint64_t head = 0;            // the UBE head and lashes they were fitted to (Tick's headSum)
         };
         std::unordered_map<const RE::BSGeometry*, Done> g_done;  // shape -> its FOD after our last write (engine notes §12.4)
         std::unordered_set<std::string> g_skipLogged;
@@ -165,18 +166,22 @@ namespace UBEComp::HeadFit {
             return base;
         }
 
-        // Writes base + offset into FOD; `offset` receives the shape-space offsets.
-        void Apply(const RE::NiTransform& toBone, RE::BSFaceGenBaseMorphExtraData* fod, const ubeconv::HeadSurface& ube,
-                   const ubeconv::PartHeights& part, const std::vector<RE::NiPoint3>& base, std::vector<RE::NiPoint3>& offset) {
-            const auto& s = State::GetSettings();
-            const auto toShape = toBone.Invert();
-            std::vector<ubeconv::Vector3> verts;
-            verts.reserve(base.size());
-            for (const auto& p : base) {
-                const auto b = toBone * p;
-                verts.emplace_back(b.x, b.y, b.z);
+        std::vector<ubeconv::Vector3> HeadBone(const RE::NiTransform& toBone, const RE::NiPoint3* data, std::size_t count) {
+            std::vector<ubeconv::Vector3> out;
+            out.reserve(count);
+            for (std::size_t i = 0; i < count; ++i) {
+                const auto b = toBone * data[i];
+                out.emplace_back(b.x, b.y, b.z);
             }
-            const auto fit = ubeconv::FitPart(ube, part, verts, s.headFitFadeStart, s.headFitFadeEnd);
+            return out;
+        }
+
+        // Writes base + offset into FOD, the offset from `fitter` (head-bone space); `offset` receives the shape-space offsets.
+        void Apply(const RE::NiTransform& toBone, RE::BSFaceGenBaseMorphExtraData* fod,
+                   const std::function<std::vector<ubeconv::Vector3>(const std::vector<ubeconv::Vector3>&)>& fitter,
+                   const std::vector<RE::NiPoint3>& base, std::vector<RE::NiPoint3>& offset) {
+            const auto toShape = toBone.Invert();
+            const auto fit = fitter(HeadBone(toBone, base.data(), base.size()));
             offset.resize(base.size());
             for (std::size_t i = 0; i < base.size(); ++i) {
                 offset[i] = toShape.rotate * (RE::NiPoint3(fit[i].x, fit[i].y, fit[i].z) * toShape.scale);
@@ -235,19 +240,32 @@ namespace UBEComp::HeadFit {
                     }
                     const auto sum = Checksum(fod->vertexData, fod->vertexCount);
                     if (!ref.player || sum != ref.playerSum) {
-                        std::vector<ubeconv::Vector3> verts;
-                        verts.reserve(fod->vertexCount);
-                        for (std::uint32_t i = 0; i < fod->vertexCount; ++i) {
-                            const auto b = *toBone * fod->vertexData[i];
-                            verts.emplace_back(b.x, b.y, b.z);
-                        }
-                        ref.player.emplace(std::move(verts), ref.ubeTris);
+                        ref.player.emplace(HeadBone(*toBone, fod->vertexData, fod->vertexCount), ref.ubeTris);
                         ref.playerSum = sum;
                     }
                     ube = &*ref.player;
                     break;
                 }
                 if (!ube) return;  // no UBE head yet (the head is still being built)
+
+                // UBE's own lashes, the target for foreign lashes (FitLashes).
+                std::vector<ubeconv::Vector3> ubeLashes;
+                std::uint64_t lashSum = 0;
+                for (auto& child : face->GetChildren()) {
+                    const auto it = child ? parts.find(child->name.c_str()) : parts.end();
+                    if (it == parts.end() || !Records::UbeMade(it->second) ||
+                        it->second->type.get() != RE::BGSHeadPart::HeadPartType::kFacialHair) {
+                        continue;
+                    }
+                    auto* geo = child->AsDynamicTriShape();
+                    const auto* fod = geo ? UsableFod(geo) : nullptr;
+                    const auto toBone = geo ? ToHeadBone(geo) : std::nullopt;
+                    if (!fod || !toBone) continue;
+                    ubeLashes = HeadBone(*toBone, fod->vertexData, fod->vertexCount);
+                    lashSum = Checksum(fod->vertexData, fod->vertexCount);
+                    break;
+                }
+                const std::uint64_t headSum = ref.playerSum * 1099511628211ull ^ lashSum;  // what the parts are fitted to
 
                 // Pass 2: fit every eligible shape whose FOD or UBE head changed since our last write. Each write is recorded at
                 // once, so a later exception in this tick cannot lose it; shapes gone from the face node are dropped at the end.
@@ -269,18 +287,26 @@ namespace UBEComp::HeadFit {
                         }
                         continue;
                     }
-                    const auto& measured = Measure(ref, it->second, fod->vertexCount);
-                    if (!measured) continue;
+                    // Female facial hair is lashes: placed on UBE's lashes, the vanilla head has closed lids.
+                    const bool lashes = type == RE::BGSHeadPart::HeadPartType::kFacialHair && !ubeLashes.empty();
+                    const auto* measured = lashes ? nullptr : &Measure(ref, it->second, fod->vertexCount);
+                    if (measured && !*measured) continue;
                     seen.insert(geo);
                     const auto last = g_done.find(geo);
                     const Done* prev = last != g_done.end() ? &last->second : nullptr;
-                    if (prev && prev->data == fod->vertexData && prev->head == ref.playerSum &&
+                    if (prev && prev->data == fod->vertexData && prev->head == headSum &&
                         prev->sum == Checksum(fod->vertexData, fod->vertexCount)) {
                         continue;
                     }
                     Done next{fod->vertexData};
-                    next.head = ref.playerSum;
-                    Apply(*toBone, fod, *ube, *measured, Base(fod, prev), next.offset);
+                    next.head = headSum;
+                    const auto& s = State::GetSettings();
+                    Apply(*toBone, fod,
+                          [&](const std::vector<ubeconv::Vector3>& verts) {
+                              return lashes ? ubeconv::FitLashes(verts, ubeLashes)
+                                            : ubeconv::FitPart(*ube, **measured, verts, s.headFitFadeStart, s.headFitFadeEnd);
+                          },
+                          Base(fod, prev), next.offset);
                     next.fitted.assign(fod->vertexData, fod->vertexData + fod->vertexCount);
                     next.sum = Checksum(fod->vertexData, fod->vertexCount);
                     g_done[geo] = std::move(next);

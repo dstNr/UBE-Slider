@@ -173,6 +173,36 @@ std::vector<Vector3> FitPart(const HeadSurface& ube, const PartHeights& part, co
     return q;
 }
 
+std::vector<Vector3> FitLashes(const std::vector<Vector3>& lashes, const std::vector<Vector3>& reference) {
+    struct Box {
+        Vector3 lo{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+        Vector3 hi{-std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max()};
+        bool empty = true;
+        void Add(const Vector3& p) {
+            lo = Vector3(std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z));
+            hi = Vector3(std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z));
+            empty = false;
+        }
+    };
+    std::array<Box, 2> from, to;  // [0]: x < 0, [1]: x >= 0
+    for (const auto& p : lashes) from[p.x >= 0.0f].Add(p);
+    for (const auto& p : reference) to[p.x >= 0.0f].Add(p);
+    const auto scale = [](float a, float b) { return a > 1e-4f ? b / a : 1.0f; };  // a flat side keeps its size
+    std::vector<Vector3> out(lashes.size());
+    for (std::size_t i = 0; i < lashes.size(); ++i) {
+        const auto& p = lashes[i];
+        const auto& f = from[p.x >= 0.0f];
+        const auto& t = to[p.x >= 0.0f];
+        if (t.empty) continue;
+        const auto fs = f.hi - f.lo, ts = t.hi - t.lo;
+        const auto fc = (f.lo + f.hi) * 0.5f, tc = (t.lo + t.hi) * 0.5f;
+        const Vector3 q(tc.x + (p.x - fc.x) * scale(fs.x, ts.x), tc.y + (p.y - fc.y) * scale(fs.y, ts.y),
+                        tc.z + (p.z - fc.z) * scale(fs.z, ts.z));
+        out[i] = q - p;
+    }
+    return out;
+}
+
 std::vector<Vector3> HeadBoneVerts(nifly::NifFile& nif, nifly::NiShape* shape) {
     std::vector<Vector3> out;
     nifly::MatTransform toBone;

@@ -112,3 +112,18 @@ TEST(FitPart_LiftsTrianglesTheFinerHeadPokesThrough) {
     }
     CHECK(plain < -0.05f);
 }
+
+TEST(FitLashes_MapsEachSideOntoTheReferenceBox) {
+    // Two lash sides; the reference is shifted by (0, 1, -1) and half as deep in y.
+    const std::vector<Vector3> lashes{Vector3(1, 0, 0), Vector3(3, 2, 1), Vector3(-1, 0, 0), Vector3(-3, 2, 1)};
+    const std::vector<Vector3> reference{Vector3(1, 1, -1), Vector3(3, 2, 0), Vector3(-1, 1, -1), Vector3(-3, 2, 0)};
+    const auto o = FitLashes(lashes, reference);
+    for (std::size_t i = 0; i < lashes.size(); ++i) {
+        const auto q = lashes[i] + o[i];
+        CHECK_NEAR(q.x, reference[i].x, 1e-5f);
+        CHECK_NEAR(q.y, reference[i].y, 1e-5f);
+        CHECK_NEAR(q.z, reference[i].z, 1e-5f);
+    }
+    const auto none = FitLashes(lashes, {Vector3(2, 0, 0)});  // no reference on the x < 0 side
+    CHECK(none[2].x == 0.0f && none[2].y == 0.0f && none[2].z == 0.0f);
+}

@@ -230,6 +230,10 @@ PartHeights MeasurePart(const HeadSurface& vanilla, const std::vector<Vector3>& 
 // the vanilla head (thin parts on the skin such as brows, scars and hairlines) and deficits below 0.2.
 std::vector<Vector3> FitPart(const HeadSurface& ube, const PartHeights& part, const std::vector<Vector3>& verts,
                              float fadeStart, float fadeEnd);
+// Offsets that lay lashes made for the vanilla head onto UBE's own lashes (`reference`), per eye (x < 0, x >= 0):
+// each side's bounding box onto the reference side's. The vanilla head has closed lids and UBE open eyes, so the
+// skin height does not place lashes. Zero for a side either shape lacks.
+std::vector<Vector3> FitLashes(const std::vector<Vector3>& lashes, const std::vector<Vector3>& reference);
 // The shape with the most vertices (a head nif's head shape); nullptr if the nif has none.
 nifly::NiShape* LargestShape(nifly::NifFile& nif);
 // Head parts share the space of the head bone: .nif positions through the shape's skin-to-bone transform of
