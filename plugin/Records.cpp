@@ -211,4 +211,22 @@ namespace UBEComp::Records {
         }
         return out;
     }
+
+    std::vector<RE::TESRace*> VanillaRaces() {
+        std::vector<RE::TESRace*> out;
+        for (const auto& m : g_map) out.push_back(m.first);
+        return out;
+    }
+
+    const char* DefaultFaceModel(const RE::TESRace* race, RE::SEX sex) {
+        const auto* face = race && sex < RE::SEX::kTotal ? race->faceRelatedData[sex] : nullptr;
+        if (!face || !face->headParts) return nullptr;
+        for (const auto* part : *face->headParts) {
+            if (part && part->type.get() == RE::BGSHeadPart::HeadPartType::kFace) {
+                const char* model = part->GetModel();
+                return model && *model ? model : nullptr;
+            }
+        }
+        return nullptr;
+    }
 }

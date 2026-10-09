@@ -63,9 +63,13 @@ namespace UBEComp::State {
         g_settings.figureRegularization = static_cast<float>(ini.GetDoubleValue("Figure", "fRegularization", g_settings.figureRegularization));
         g_settings.figureMin = static_cast<float>(ini.GetDoubleValue("Figure", "fMin", g_settings.figureMin));
         g_settings.figureMax = static_cast<float>(ini.GetDoubleValue("Figure", "fMax", g_settings.figureMax));
-        logger::info("Settings: slot53Rule {}, autoConvert {}, convertUnknown {}, eyes {} ({}), figure {}",
+        g_settings.headFit = ini.GetBoolValue("HeadFit", "bEnabled", g_settings.headFit);
+        g_settings.headFitFadeStart = static_cast<float>(ini.GetDoubleValue("HeadFit", "fFadeStart", g_settings.headFitFadeStart));
+        g_settings.headFitFadeEnd = static_cast<float>(ini.GetDoubleValue("HeadFit", "fFadeEnd", g_settings.headFitFadeEnd));
+        logger::info("Settings: slot53Rule {}, autoConvert {}, convertUnknown {}, eyes {} ({}), figure {}, headFit {} ({}..{})",
                      g_settings.slot53Rule, g_settings.autoConvert, g_settings.convertUnknown, g_settings.eyes,
-                     g_settings.eyesUVIoU, g_settings.figure);
+                     g_settings.eyesUVIoU, g_settings.figure, g_settings.headFit,
+                     g_settings.headFitFadeStart, g_settings.headFitFadeEnd);
     }
 
     void Install() {

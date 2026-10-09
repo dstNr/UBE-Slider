@@ -76,6 +76,10 @@ add_commonlibsse_plugin(
         plugin/Eyes.cpp
         plugin/Figure.cpp
         plugin/Figure.h
+        plugin/GameFiles.cpp
+        plugin/GameFiles.h
+        plugin/HeadFit.cpp
+        plugin/HeadFit.h
         plugin/Hook.h
         plugin/main.cpp
         plugin/PCH.h

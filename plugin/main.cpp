@@ -3,6 +3,7 @@
 #include "BodySwap.h"
 #include "Eyes.h"
 #include "Figure.h"
+#include "HeadFit.h"
 #include "RaceEvents.h"
 #include "Records.h"
 #include "Skee.h"
@@ -63,6 +64,7 @@ namespace {
                 TryInstall("RaceEvents", UBEComp::RaceEvents::Install);
                 TryInstall("Eyes", UBEComp::Eyes::Install);
                 TryInstall("Figure", UBEComp::Figure::Install);
+                TryInstall("HeadFit", UBEComp::HeadFit::Install);
             }
         } else if (m->type == SKSE::MessagingInterface::kPostLoadGame ||
                    m->type == SKSE::MessagingInterface::kNewGame) {

@@ -16,6 +16,9 @@ namespace UBEComp::State {
         float figureRegularization = 0.01f;  // [Figure] fRegularization
         float figureMin = -2.0f;             // [Figure] fMin
         float figureMax = 2.0f;              // [Figure] fMax
+        bool headFit = true;             // [HeadFit] bEnabled: foreign head parts fitted to the UBE head (Spec E)
+        float headFitFadeStart = 2.0f;   // [HeadFit] fFadeStart: full offset up to this distance from the head (calibrated)
+        float headFitFadeEnd = 6.0f;     // [HeadFit] fFadeEnd: no offset from this distance on (calibrated)
     };
     const Settings& GetSettings();
     void LoadSettings();

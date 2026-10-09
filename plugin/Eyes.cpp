@@ -1,6 +1,7 @@
 #include "Eyes.h"
 
 #include "BodySwap.h"
+#include "GameFiles.h"
 #include "Logic.h"
 #include "Records.h"
 #include "Seh.h"
@@ -11,8 +12,6 @@
 #include <chrono>
 #include <mutex>
 #include <optional>
-#include <sstream>
-#include <stdexcept>
 #include <unordered_map>
 
 namespace UBEComp::Eyes {
@@ -63,36 +62,12 @@ namespace UBEComp::Eyes {
             return false;
         }
 
-        // A mesh through the game's file system (loose or BSA); engine notes §10.4. nullopt if missing or unreadable.
-        // `binary_read` is protected in CommonLib: `read` reports only success, so the byte count comes from tell().
-        // `key` is the normalized mesh path (Logic::NormalizeMeshPath).
+        // `key` is the normalized mesh path (Logic::NormalizeMeshPath). nullopt if missing or unreadable.
         std::optional<ubeconv::UVLayout> ReadLayout(const std::string& key) {
-            RE::BSResourceNiBinaryStream stream("meshes\\" + key);
-            if (!stream.good()) return std::nullopt;
-            std::string bytes;
-            std::vector<char> buffer(64 * 1024);
-            for (;;) {
-                const auto before = stream.tell();
-                stream.read(buffer.data(), static_cast<std::uint32_t>(buffer.size()));
-                const auto n = stream.tell() - before;
-                if (n == 0) break;  // engine notes §10.4 marks "0 at EOF" as inferred
-                if (n > buffer.size() || bytes.size() + n > (16u << 20)) {
-                    logger::warn("Eyes: {}: read size implausible, treated as unreadable", key);
-                    return std::nullopt;
-                }
-                bytes.append(buffer.data(), n);
-            }
-            ubeconv::UVLayout layout;
+            nifly::NifFile nif;
             std::string error;
-            const bool ok = Guarded(
-                [&] {
-                    std::istringstream in(bytes);
-                    nifly::NifFile nif;
-                    if (nif.Load(in) != 0) throw std::runtime_error("not a nif");
-                    layout = ubeconv::ShapeLayout(nif);
-                },
-                error);
-            if (!ok) {
+            ubeconv::UVLayout layout;
+            if (!GameFiles::LoadNif(key, nif, error) || !Guarded([&] { layout = ubeconv::ShapeLayout(nif); }, error)) {
                 logger::warn("Eyes: {}: {}", key, error);
                 return std::nullopt;
             }

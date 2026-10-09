@@ -92,26 +92,6 @@ namespace UBEComp::BodySwap {
         return State::IsUBE() && npc && npc->GetSex() == RE::SEX::kFemale;
     }
 
-    void LogHead() {
-        auto* player = RE::PlayerCharacter::GetSingleton();
-        auto* face = player ? player->GetFaceNode() : nullptr;
-        if (!face) {
-            logger::info("Head: no face node");
-            return;
-        }
-        for (auto& child : face->GetChildren()) {
-            auto* obj = child.get();
-            if (!obj) continue;
-            auto* geo = obj->AsGeometry();
-            std::string extras;
-            for (std::uint16_t i = 0; i < obj->extraDataSize; ++i) {
-                if (auto* x = obj->extra[i]) extras += std::format(" {}({})", x->GetName().c_str(), x->GetRTTI() ? x->GetRTTI()->GetName() : "?");
-            }
-            logger::info("Head: {} [{}] skinned {}{}", obj->name.c_str(), obj->GetRTTI() ? obj->GetRTTI()->GetName() : "?",
-                         geo && geo->GetGeometryRuntimeData().skinInstance ? 1 : 0, extras);
-        }
-    }
-
     void Rebuild3D() {
         SKSE::GetTaskInterface()->AddTask([] {
             try {

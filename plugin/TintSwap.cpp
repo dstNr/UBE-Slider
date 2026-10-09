@@ -236,7 +236,6 @@ namespace UBEComp::TintSwap {
                     if (e && e->menuName == RE::RaceSexMenu::MENU_NAME) {
                         if (!e->opening) {
                             RestoreMenuSwap();  // also clears g_menuOpen
-                            BodySwap::LogHead();  // diagnostic: hair fitting
                         } else {
                             {
                                 std::scoped_lock lock(g_lock);
