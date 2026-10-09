@@ -207,3 +207,13 @@ TEST(ModelCacheKey_SourceAndPath) {
     CHECK(ModelCacheKey(0x10, "!ube\\a.nif") != ModelCacheKey(0x20, "!ube\\a.nif"));  // shared mesh, own textures
     CHECK(ModelCacheKey(0x10, "!ube\\a.nif") != ModelCacheKey(0x10, "!ubegen\\a.nif"));
 }
+
+TEST(Counterpart_SameIndexElseFallback) {
+    int a = 0, b = 0, c = 0, x = 0, y = 0, d = 0;
+    const std::array<int*, 3> from{&a, &b, &c};
+    const std::array<int*, 2> to{&x, &y};
+    CHECK(Counterpart<int>(from, to, &b, &d) == &y);
+    CHECK(Counterpart<int>(from, to, &c, &d) == &d);  // `to` too short
+    CHECK(Counterpart<int>(from, to, &x, &d) == &d);  // not in `from`
+    CHECK(Counterpart<int>(from, to, nullptr, &d) == &d);
+}

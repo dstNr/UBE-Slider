@@ -12,15 +12,15 @@ stay compatible.
 - Skyrim SE/AE (target: 1.6.1170, also 1.7.104 through Address Library; not yet tested in game)
 - SKSE, Address Library for SKSE Plugins
 - UBE 2.0 (`UBE_AllRace.esp`) and the UBE conversion references (BodySlide)
-- RaceMenu, with UBE's own `skee64.dll`. UBE ships a `skee64.dll` that differs from RaceMenu's; load order decides
-  which one wins. UBEComp is intended to work with the UBE variant (untested; to be filled in after the first in-game test).
+- RaceMenu. UBE's installer ships its own `skee64.dll` only for SE 1.5.97; on AE keep RaceMenu's.
 
 Build the UBE body in BodySlide with **Zeroed Sliders** and **Build Morphs**. UBEComp warns if the body was built
 from a preset.
 
 ## Usage
 
-Open RaceMenu and set the slider "UBE Body" to 1 (UBE) or 0 (vanilla). The setting is saved with the game.
+Open RaceMenu and set the slider "UBE Body" in the Body category to 1 (UBE) or 0 (vanilla). The setting is saved with the
+game. UBE's own races are hidden from the race list; UBE's "UBE_Preset" category is UBE's preset tool, not this switch.
 
 Settings in `SKSE\Plugins\UBEComp.ini`:
 

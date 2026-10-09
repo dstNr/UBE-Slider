@@ -9,6 +9,7 @@
 #include "TintSwap.h"
 
 #include <algorithm>
+#include <span>
 #include <vector>
 
 namespace UBEComp::BodySwap {
@@ -21,9 +22,46 @@ namespace UBEComp::BodySwap {
             std::ranges::fill(npc->faceData->parts, 0);
         }
 
+        std::span<RE::BGSTextureSet* const> FaceTextures(const RE::TESRace::FaceRelatedData* face) {
+            if (!face || !face->faceDetailsTextureSets) return {};
+            return {face->faceDetailsTextureSets->data(), face->faceDetailsTextureSets->size()};
+        }
+
+        // The face texture set (RaceMenu "Complexion") is mapped by its index in the race's list: vanilla textures
+        // on the UBE head (own UV layout) look glossy and deformed. Returns true if it changed.
+        bool SyncFaceTexture(RE::TESNPC* npc, bool on) {
+            const auto sex = npc->GetSex();
+            auto* ube = Records::UbeFor(npc->race);
+            if (!ube || sex >= RE::SEX::kTotal) return false;
+            auto* vanilla = TintSwap::RealFaceData(npc->race, sex);
+            auto* ubeFace = ube->faceRelatedData[sex];  // UBE races are never swapped by TintSwap
+            if (!vanilla || !ubeFace) return false;
+            auto* current = npc->headRelatedData ? npc->headRelatedData->faceDetails : nullptr;
+            const auto ubeSets = FaceTextures(ubeFace);
+            const bool isUbe = current && (current == ubeFace->defaultFaceDetailsTextureSet ||
+                                           std::ranges::find(ubeSets, current) != ubeSets.end());
+            if (on == isUbe) return false;
+            auto* next = on ? Logic::Counterpart(FaceTextures(vanilla), ubeSets, current, ubeFace->defaultFaceDetailsTextureSet)
+                            : Logic::Counterpart(ubeSets, FaceTextures(vanilla), current, vanilla->defaultFaceDetailsTextureSet);
+            if (next) {
+                npc->SetFaceTexture(next);
+            } else if (on) {
+                return false;
+            } else {
+                npc->headRelatedData->faceDetails = nullptr;  // vanilla race without a default: the engine's default
+            }
+            return true;
+        }
+
         // The RaceMenu slider callback: the full reset only on a real toggle (RaceMenu re-sends the value).
-        bool SetUBE(RE::StaticFunctionTag*, bool on) { return on == State::IsUBE() || Apply(on); }
-        bool IsUBE(RE::StaticFunctionTag*) { return State::IsUBE(); }
+        bool SetUBE(RE::StaticFunctionTag*, bool on) {
+            logger::info("BodySwap: slider sent {}, UBE is {}", on ? 1 : 0, State::IsUBE() ? 1 : 0);
+            return on == State::IsUBE() || Apply(on);
+        }
+        bool IsUBE(RE::StaticFunctionTag*) {
+            logger::info("BodySwap: RaceMenu requested the slider");  // OnSliderRequest is its only caller
+            return State::IsUBE();
+        }
         bool IsSupported(RE::StaticFunctionTag*) {
             auto* player = RE::PlayerCharacter::GetSingleton();
             return Records::Enabled() && ArmorSelect::Installed() && player && Records::UbeFor(player->GetRace());
@@ -77,6 +115,7 @@ namespace UBEComp::BodySwap {
             npc->skin = on ? Records::UbeSkin() : nullptr;  // nullptr: race default skin
             // Off: the NPC's own race, so a save made in beast form gets the vanilla race defaults back.
             SwapHeadParts(npc, on ? ube : npc->race);
+            SyncFaceTexture(npc, on);
             TintSwap::RebuildPlayerLayers(on ? ube : npc->race);
             TintSwap::RegenerateFace();
             ResetFaceMorphs(npc);
@@ -131,7 +170,8 @@ namespace UBEComp::BodySwap {
             for (auto* part : defaults) defaultTypes.push_back(part->type.underlying());
             const auto replace = Logic::HeadPartsToReplace(current, defaultTypes);
             for (const auto pos : replace) npc->ChangeHeadPart(defaults[pos]);  // replaces the part of its type
-            if (!replace.empty()) npc->AddChange(RE::TESNPC::ChangeFlags::kFace);
+            // A race change sets the new vanilla race's face texture.
+            if (SyncFaceTexture(npc, true) || !replace.empty()) npc->AddChange(RE::TESNPC::ChangeFlags::kFace);
 
             // Tints keep their alpha; masks the engine put on vanilla assets move to the UBE race.
             TintSwap::RemapAfterLoad();
@@ -157,7 +197,9 @@ namespace UBEComp::BodySwap {
             return;
         }
         Records::FilterRaceMenu(State::IsUBE());  // the loaded save or new game decides the lists
-        if (Eyes::Sync()) Rebuild3D();  // the loaded save decides which eye mesh compatible parts use
+        // The loaded save decides which eye mesh compatible parts use; saves from before the face texture sync carry
+        // a vanilla face texture in UBE mode. Both run (no short-circuit).
+        if (Eyes::Sync() | SyncFaceTexture(npc, State::IsUBE())) Rebuild3D();
         State::IsUBE() ? Figure::Refresh() : Figure::Clear();  // a save made in the other state carries the other morphs
         if (State::IsUBE() && !ArmorSelect::Installed()) {
             // Saved with UBE on, but the armor hooks are unavailable now (e.g. DDNG added): the slider

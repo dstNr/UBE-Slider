@@ -110,6 +110,15 @@ namespace UBEComp::Records {
         }
         logger::info("Records: {} vanilla races mapped to UBE", g_map.size());
         for (const auto& [vanilla, ube] : g_map) g_ubeRaces.insert(ube);
+        // The player keeps the vanilla race and switches with the "UBE Body" slider; RaceMenu lists playable races only.
+        std::size_t hiddenRaces = 0;
+        for (auto* race : dh->GetFormArray<RE::TESRace>()) {
+            if (race && FromUbePlugin(race) && race->data.flags.all(RE::RACE_DATA::Flag::kPlayable)) {
+                race->data.flags.reset(RE::RACE_DATA::Flag::kPlayable);
+                ++hiddenRaces;
+            }
+        }
+        logger::info("Records: {} UBE races hidden in RaceMenu", hiddenRaces);
         RecordMenuParts();
         PatchHeadParts();
         PatchSkinAddons();

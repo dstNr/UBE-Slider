@@ -112,4 +112,14 @@ namespace UBEComp::Logic {
     // are hidden. `ubeMade`: originally valid for a UBE race and for none of the mapped vanilla races.
     // `ubeCompatible`: a foreign part the plugin can show on the UBE head (Spec C, eyes).
     bool HideInRaceMenu(bool ubeMode, std::uint32_t headPartType, bool ubeMade, bool ubeCompatible);
+
+    // The entry of `to` at the index `item` has in `from` (face texture sets: vanilla race <-> UBE race);
+    // `fallback` if `item` is not in `from` or `to` has no entry there.
+    template <class T>
+    T* Counterpart(std::span<T* const> from, std::span<T* const> to, const T* item, T* fallback) {
+        for (std::size_t i = 0; i < from.size(); ++i) {
+            if (from[i] == item) return i < to.size() && to[i] ? to[i] : fallback;
+        }
+        return fallback;
+    }
 }
