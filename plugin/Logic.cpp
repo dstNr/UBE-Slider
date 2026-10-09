@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <cmath>
 #include <cstring>
 #include <format>
 #include <sstream>
@@ -29,13 +28,6 @@ namespace UBEComp::Logic {
             return s;
         }
     }  // namespace
-
-    std::optional<bool> UbeSliderValue(float value) {
-        for (const bool on : {false, true}) {
-            if (std::abs(value - (on + kUbeSliderOffset)) < kUbeSliderOffset / 2) return on;
-        }
-        return std::nullopt;
-    }
 
     std::optional<std::string> UbeRaceEditorId(std::string_view edid) {
         for (auto name : kSupported) {

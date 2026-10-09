@@ -18,4 +18,6 @@ namespace UBEComp::BodySwap {
     // UBE mode with the UBE head: female players only. UBE's races list its female head for males too, so a male
     // player gets the UBE body and keeps the vanilla head, face data and RaceMenu lists.
     bool UbeHead();
+    // Diagnostic for fitting hair to the UBE head: logs the geometry under the player's face node.
+    void LogHead();
 }

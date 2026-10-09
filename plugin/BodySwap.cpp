@@ -55,16 +55,7 @@ namespace UBEComp::BodySwap {
 
         // The RaceMenu slider callback: the full reset only on a real toggle (RaceMenu re-sends the value).
         bool SetUBE(RE::StaticFunctionTag*, bool on) { return on == State::IsUBE() || Apply(on); }
-        // The RaceMenu slider: values of other sliders sent under its callback are dropped.
-        bool SliderChanged(RE::StaticFunctionTag* tag, float value) {
-            const auto on = Logic::UbeSliderValue(value);
-            logger::info("BodySwap: slider sent {}{}", value, on ? "" : ", not the UBE Body slider - ignored");
-            return on && SetUBE(tag, *on);
-        }
-        bool IsUBE(RE::StaticFunctionTag*) {
-            logger::info("BodySwap: RaceMenu requested the slider");  // OnSliderRequest is its only caller
-            return State::IsUBE();
-        }
+        bool IsUBE(RE::StaticFunctionTag*) { return State::IsUBE(); }
         bool IsSupported(RE::StaticFunctionTag*) {
             auto* player = RE::PlayerCharacter::GetSingleton();
             return Records::Enabled() && ArmorSelect::Installed() && player && Records::UbeFor(player->GetRace());
@@ -99,6 +90,26 @@ namespace UBEComp::BodySwap {
         auto* player = RE::PlayerCharacter::GetSingleton();
         auto* npc = player ? player->GetActorBase() : nullptr;
         return State::IsUBE() && npc && npc->GetSex() == RE::SEX::kFemale;
+    }
+
+    void LogHead() {
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        auto* face = player ? player->GetFaceNode() : nullptr;
+        if (!face) {
+            logger::info("Head: no face node");
+            return;
+        }
+        for (auto& child : face->GetChildren()) {
+            auto* obj = child.get();
+            if (!obj) continue;
+            auto* geo = obj->AsGeometry();
+            std::string extras;
+            for (std::uint16_t i = 0; i < obj->extraDataSize; ++i) {
+                if (auto* x = obj->extra[i]) extras += std::format(" {}({})", x->GetName().c_str(), x->GetRTTI() ? x->GetRTTI()->GetName() : "?");
+            }
+            logger::info("Head: {} [{}] skinned {}{}", obj->name.c_str(), obj->GetRTTI() ? obj->GetRTTI()->GetName() : "?",
+                         geo && geo->GetGeometryRuntimeData().skinInstance ? 1 : 0, extras);
+        }
     }
 
     void Rebuild3D() {
@@ -270,7 +281,6 @@ namespace UBEComp::BodySwap {
             vm->RegisterFunction("SetUBE"sv, "UBEComp"sv, SetUBE);
             vm->RegisterFunction("IsUBE"sv, "UBEComp"sv, IsUBE);
             vm->RegisterFunction("IsSupported"sv, "UBEComp"sv, IsSupported);
-            vm->RegisterFunction("SliderChanged"sv, "UBEComp"sv, SliderChanged);
             return true;
         });
         if (!ok) logger::error("BodySwap: Papyrus registration failed");

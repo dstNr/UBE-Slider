@@ -4,6 +4,4 @@ Scriptname UBEComp Hidden
 ; current race has no UBE counterpart or UBEComp is disabled.
 Bool Function SetUBE(Bool abOn) global native
 Bool Function IsUBE() global native
-; The RaceMenu slider's raw value (0.001 off, 1.001 on); other values are ignored.
-Bool Function SliderChanged(Float afValue) global native
 Bool Function IsSupported() global native
