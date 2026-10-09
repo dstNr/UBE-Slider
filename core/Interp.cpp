@@ -63,6 +63,16 @@ float PointIndex::NearestDistance(const Vector3& p) const {
     return std::sqrt(d2);
 }
 
+std::vector<std::uint32_t> PointIndex::Nearest(const Vector3& p, std::size_t k) const {
+    k = std::min(k, impl_->cloud.pts.size());
+    std::vector<std::uint32_t> idx(k);
+    if (k == 0) return idx;
+    std::vector<float> d2(k);
+    const float q[3]{p.x, p.y, p.z};
+    idx.resize(impl_->tree.knnSearch(q, k, idx.data(), d2.data()));
+    return idx;
+}
+
 Vector3 Blend(const std::vector<PointIndex::Hit>& hits, const SparseDiff& offsets) {
     Vector3 r;
     for (const auto& h : hits) {

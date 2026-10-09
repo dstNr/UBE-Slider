@@ -95,6 +95,8 @@ public:
     // sitting on a reference vertex receives exactly that vertex's offset.
     std::vector<Hit> Query(const Vector3& p, std::size_t k = 8) const;
     float NearestDistance(const Vector3& p) const;
+    // Indices of the k nearest points, nearest first, unweighted (an exact hit is simply the first).
+    std::vector<std::uint32_t> Nearest(const Vector3& p, std::size_t k) const;
     const std::vector<Vector3>& Points() const;
 
 private:
@@ -190,6 +192,24 @@ struct ShapeClearance {
 };
 // Every shape of the nif that is not IsBodyTexture, measured against the given full body.
 std::vector<ShapeClearance> Clearance(const std::filesystem::path& nif, const SliderBody& body);
+
+// ---- Head fit (Spec E) ----
+// Moves points modelled for the vanilla head onto the UBE head. Both heads and all points in the same (global) space.
+class HeadFit {
+public:
+    // Per vanilla vertex: the nearest UBE vertex minus it, averaged over its `smoothK` nearest vanilla vertices
+    // (itself included). Throws std::invalid_argument if a head is empty.
+    HeadFit(std::vector<Vector3> vanillaHead, const std::vector<Vector3>& ubeHead, std::size_t smoothK = 16);
+    // IDW of the 8 nearest vanilla vertices' offsets, times a fade over the distance d from p to the vanilla
+    // head: 1 for d <= fadeStart, linear to 0 at d >= fadeEnd.
+    Vector3 Offset(const Vector3& p, float fadeStart, float fadeEnd) const;
+
+private:
+    PointIndex vanilla_;
+    std::vector<Vector3> field_;  // per vanilla vertex
+};
+// The shape with the most vertices (a head nif's head shape); nullptr if the nif has none.
+nifly::NiShape* LargestShape(nifly::NifFile& nif);
 
 // ---- Measuring ----
 struct ShapeDistance {

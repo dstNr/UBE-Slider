@@ -18,6 +18,7 @@ add_library(ubeconv STATIC
     core/Compare.cpp
     core/UVMatch.cpp
     core/Figure.cpp
+    core/HeadFit.cpp
     plugin/Logic.cpp
 )
 target_include_directories(ubeconv PUBLIC core plugin)
@@ -34,6 +35,7 @@ add_executable(ubeconv-tests
     tests/test_logic.cpp
     tests/test_uvmatch.cpp
     tests/test_figure.cpp
+    tests/test_headfit.cpp
 )
 target_link_libraries(ubeconv-tests PRIVATE ubeconv)
 add_test(NAME ubeconv-tests COMMAND ubeconv-tests)
