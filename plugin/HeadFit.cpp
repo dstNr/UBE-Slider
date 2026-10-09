@@ -199,7 +199,7 @@ namespace UBEComp::HeadFit {
                     const auto last = g_done.find(geo);
                     const Done* prev = last != g_done.end() ? &last->second : nullptr;
                     if (prev && prev->data == fod->vertexData && prev->sum == Checksum(fod->vertexData, fod->vertexCount)) {
-                        done.emplace(geo, std::move(last->second));
+                        done.emplace(geo, last->second);  // a copy: g_done must stay whole if the tick throws later
                         continue;
                     }
                     Done next{fod->vertexData};
