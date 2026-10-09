@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <exception>
 #include <stdexcept>
@@ -207,7 +208,15 @@ namespace {
             if (nif->Load(*path) != 0) throw std::runtime_error("cannot load " + *path);
         }
         const auto vanilla = Surface(vanillaNif);
+        auto clock = std::chrono::steady_clock::now();
+        const auto ms = [&clock] {
+            const auto now = std::chrono::steady_clock::now();
+            const double d = std::chrono::duration<double, std::milli>(now - clock).count();
+            clock = now;
+            return d;
+        };
         const auto ube = Surface(ubeNif);
+        std::printf("UBE head surface %.1f ms\n", ms());
         std::printf("fade %.2f..%.2f\n%-40s %7s %7s %12s %12s %10s\n", fadeStart, fadeEnd, "shape", "verts", "near",
                     "sitErr(ube)", "sitErr(fit)", "maxOffset");
         for (auto* s : part.GetShapes()) {
@@ -219,7 +228,9 @@ namespace {
             std::vector<nifly::Triangle> tris;
             s->GetTriangles(tris);
             const auto measured = MeasurePart(vanilla, verts, tris);
+            ms();
             const auto offsets = FitPart(ube, measured, verts, fadeStart, fadeEnd);
+            const double fitMs = ms();
             const auto original = verts;
             std::size_t n = 0;
             double before = 0.0, after = 0.0;
@@ -253,8 +264,8 @@ namespace {
                     }
                 }
             }
-            std::printf("%-40s %7zu %7zu %12.4f %12.4f %10.4f  poke %zu/%zu\n", s->name.get().c_str(), verts.size(), n,
-                        n ? before / n : 0.0, n ? after / n : 0.0, maxOffset, poked, above);
+            std::printf("%-40s %7zu %7zu %12.4f %12.4f %10.4f  poke %zu/%zu  fit %.1f ms\n", s->name.get().c_str(), verts.size(),
+                        n, n ? before / n : 0.0, n ? after / n : 0.0, maxOffset, poked, above, fitMs);
             SetHeadBoneVerts(part, s, verts);
         }
         if (part.Save(a.positional[3]) != 0) throw std::runtime_error("cannot save " + a.positional[3]);

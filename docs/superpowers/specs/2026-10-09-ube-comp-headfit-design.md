@@ -108,6 +108,12 @@ nicht kompatibel (Spec C). Alle anderen Typen sind sichtbar. UBE aus: unverände
 - **Höhen statt Verschiebungsfeld (nach dem ersten Spieltest).** Das Feld aus Abschnitt 1 ließ Brauen und Narben im Spiel unter der Haut verschwinden (Dumps: 78 % bzw. 68 % der Vertices unter dem UBE-Kopf). Jetzt behält jeder Vertex seine Höhe über dem Kopf: Höhe über dem Vanilla-Kopf aus der .nif des Teils, Verschiebung entlang der Normale des UBE-Kopfes des Spielers (aus dessen FOD, also mit Chargen-Morphs). Abstand zur nächsten Dreiecksfläche statt zum nächsten Vertex. Punkte, deren nächster Flächenpunkt auf einer offenen Kante liegt (Hals, Augen, Mund), bleiben stehen. Ändert sich der UBE-Kopf des Spielers, werden die Teile neu angepasst. Teile, deren .nif keine Shape mit passender Vertexzahl hat, werden übersprungen.
 - **Durchstoßende Haut (zweiter Spieltest).** Der UBE-Kopf ist rund elfmal dichter als der Vanilla-Kopf und wölbt sich zwischen den Vertices eines Teils durch dessen Dreiecke. Nach dem Vertex-Fit heben zwei Runden die Dreiecke an, deren innere Punkte unter ihre gemessene Höhe gesunken sind (nur Punkte unter 0,5 über dem Kopf, Defizit unter 0,2).
 - **Wimpern eigens.** Der Vanilla-Kopf hat geschlossene Lider, der UBE-Kopf offene Augen; die Hauthöhe platziert Wimpern daher nicht. Fremde Wimpern (Gesichtsbehaarung bei Frauen) werden je Auge per Bounding Box auf UBEs eigene Wimpern im Spiel gelegt.
+- **Rechnen im Hintergrund (dritter Spieltest).** Jeder Schritt eines Gesichts-Sliders ändert den UBE-Kopf, und ein
+  Refit aller Teile kostet rund 100 ms (Kopffläche 9 ms, Haar 36 ms, Scalp 34 ms, Brauen 13 ms), bisher im Haupt-Thread:
+  ein Ruckler je Schritt. Jetzt prüft der Takt alle 100 ms im Haupt-Thread nur, was sich geändert hat, und kopiert die
+  Eingaben; gerechnet wird im Ticker-Thread. Zurückgeschrieben wird im Haupt-Thread nur auf Shapes, deren FOD und UBE-Kopf
+  noch dem Stand der Kopie entsprechen; sonst passt der nächste Takt neu an. Solange ein Slider bewegt wird, wird so
+  nichts geschrieben, kurz nach dem Loslassen einmal.
 
 ## Offene Punkte für den Plan
 

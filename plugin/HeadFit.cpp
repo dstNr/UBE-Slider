@@ -7,11 +7,12 @@
 #include "Seh.h"
 #include "State.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <format>
-#include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -27,10 +28,8 @@ namespace UBEComp::HeadFit {
             ubeconv::HeadSurface vanilla;
             std::vector<nifly::Triangle> ubeTris;  // the UBE reference head's, shared by the player's UBE head
             ubeconv::PointIndex ube;               // the UBE reference head, for the space check
-            // Main thread only.
-            bool checked = false;                        // the player's UBE head was compared with `ube`
-            std::optional<ubeconv::HeadSurface> player;  // the player's UBE head, from its FOD
-            std::uint64_t playerSum = 0;                 // Checksum of that FOD
+            // Main thread only. A Job reads the PartHeights it points to on the ticker thread; entries are never erased.
+            bool checked = false;  // the player's UBE head was compared with `ube`
             std::unordered_map<std::string, std::optional<ubeconv::PartHeights>> parts;  // "part nif|vertex count" -> Measure
         };
         std::unordered_map<const RE::TESRace*, std::shared_ptr<Fit>> g_fits;  // vanilla race -> fit of its female heads
@@ -176,102 +175,137 @@ namespace UBEComp::HeadFit {
             return out;
         }
 
-        // Writes base + offset into FOD, the offset from `fitter` (head-bone space); `offset` receives the shape-space offsets.
-        void Apply(const RE::NiTransform& toBone, RE::BSFaceGenBaseMorphExtraData* fod,
-                   const std::function<std::vector<ubeconv::Vector3>(const std::vector<ubeconv::Vector3>&)>& fitter,
-                   const std::vector<RE::NiPoint3>& base, std::vector<RE::NiPoint3>& offset) {
-            const auto toShape = toBone.Invert();
-            const auto fit = fitter(HeadBone(toBone, base.data(), base.size()));
-            offset.resize(base.size());
-            for (std::size_t i = 0; i < base.size(); ++i) {
-                offset[i] = toShape.rotate * (RE::NiPoint3(fit[i].x, fit[i].y, fit[i].z) * toShape.scale);
-                fod->vertexData[i] = base[i] + offset[i];
-            }
+        // The player's UBE head and UBE's own lashes in head-bone space, from their FOD. `sum` covers both: what the parts
+        // are fitted to.
+        struct Head {
+            std::vector<ubeconv::Vector3> verts;
+            std::vector<ubeconv::Vector3> lashes;  // empty without UBE lashes
+            std::uint64_t sum = 0;
+        };
+
+        // One fit round: built by Tick on the main thread, computed on the ticker thread (a refit takes about 100 ms, too
+        // long for a frame while a RaceMenu slider moves), written back by Commit on the main thread.
+        struct Job {
+            std::shared_ptr<Fit> fit;
+            Head head;
+            float fadeStart = 0.0f, fadeEnd = 0.0f;
+            struct Part {
+                const RE::BSGeometry* geo = nullptr;  // compared only, never dereferenced off the main thread
+                const RE::NiPoint3* data = nullptr;
+                std::uint64_t sum = 0;  // FOD content the job was built from; Commit writes only onto that
+                RE::NiTransform toBone;
+                const ubeconv::PartHeights* measured = nullptr;  // nullptr: lashes, placed with FitLashes
+                std::vector<RE::NiPoint3> base;                  // FOD without our offset
+                std::vector<RE::NiPoint3> offset;                // shape space, the result
+            };
+            std::vector<Part> parts;
+            bool failed = false;
+            long long ms = 0;
+        };
+        std::mutex g_jobLock;
+        std::shared_ptr<Job> g_pending;  // built, not yet taken by the ticker thread
+        std::atomic_bool g_busy = false;    // a job is between Tick and Commit
+        std::atomic_bool g_queued = false;  // a Tick task is queued
+
+        using Parts = std::unordered_map<std::string_view, RE::BGSHeadPart*>;
+
+        // The player's fit, or nullptr when foreign parts are not fitted (UBE head off, male, fitting off).
+        std::shared_ptr<Fit> CurrentFit(RE::PlayerCharacter* player) {
+            auto* npc = player ? player->GetActorBase() : nullptr;
+            if (g_off || !npc || !BodySwap::UbeHead()) return nullptr;
+            const auto it = g_fits.find(player->GetRace());
+            return it != g_fits.end() ? it->second : nullptr;
         }
 
+        Parts PlayerParts(RE::PlayerCharacter* player) {
+            Parts parts;
+            auto* npc = player->GetActorBase();
+            for (std::int8_t i = 0; npc->headParts && i < npc->numHeadParts; ++i) Collect(npc->headParts[i], parts);
+            return parts;
+        }
+
+        // The player's UBE head (the space check once per fit) and UBE's lashes. nullopt when there is no usable UBE head
+        // yet (the head is still being built), it does not match the reference (logged), or the space check failed.
+        std::optional<Head> PlayerHead(Fit& ref, RE::NiNode* face, const Parts& parts) {
+            std::optional<Head> head;
+            for (auto& child : face->GetChildren()) {
+                const auto it = child ? parts.find(child->name.c_str()) : parts.end();
+                if (it == parts.end() || !Records::UbeMade(it->second) ||
+                    it->second->type.get() != RE::BGSHeadPart::HeadPartType::kFace) {
+                    continue;
+                }
+                auto* geo = child->AsDynamicTriShape();
+                const auto* fod = geo ? UsableFod(geo) : nullptr;
+                const auto toBone = geo ? ToHeadBone(geo) : std::nullopt;
+                if (!fod || !toBone) {
+                    if (g_skipLogged.emplace(child->name.c_str()).second) {
+                        logger::warn("HeadFit: UBE head {} unusable for the space check, {}", child->name.c_str(),
+                                     !geo ? "not a dynamic shape" : fod ? "not skinned to the head bone" : "no FOD matching its vertex count");
+                    }
+                    continue;
+                }
+                if (!ref.checked) {
+                    ref.checked = true;
+                    if (!SpaceMatches(*toBone, fod, ref.ube)) {
+                        logger::error("HeadFit: head parts are not in the reference space, fitting off");
+                        g_off = true;
+                        Records::FilterRaceMenu(BodySwap::UbeHead());  // Active() is false now
+                        return std::nullopt;
+                    }
+                }
+                if (fod->vertexCount != ref.ube.Points().size()) {  // the reference's triangles would not fit
+                    if (g_skipLogged.emplace(child->name.c_str()).second) {
+                        logger::error("HeadFit: UBE head {} has {} vertices, the reference {}, fitting skipped",
+                                      child->name.c_str(), fod->vertexCount, ref.ube.Points().size());
+                    }
+                    return std::nullopt;
+                }
+                head.emplace();
+                head->verts = HeadBone(*toBone, fod->vertexData, fod->vertexCount);
+                head->sum = Checksum(fod->vertexData, fod->vertexCount);
+                break;
+            }
+            if (!head) return std::nullopt;
+
+            // UBE's own lashes, the target for foreign lashes (FitLashes).
+            std::uint64_t lashSum = 0;
+            for (auto& child : face->GetChildren()) {
+                const auto it = child ? parts.find(child->name.c_str()) : parts.end();
+                if (it == parts.end() || !Records::UbeMade(it->second) ||
+                    it->second->type.get() != RE::BGSHeadPart::HeadPartType::kFacialHair) {
+                    continue;
+                }
+                auto* geo = child->AsDynamicTriShape();
+                const auto* fod = geo ? UsableFod(geo) : nullptr;
+                const auto toBone = geo ? ToHeadBone(geo) : std::nullopt;
+                if (!fod || !toBone) continue;
+                head->lashes = HeadBone(*toBone, fod->vertexData, fod->vertexCount);
+                lashSum = Checksum(fod->vertexData, fod->vertexCount);
+                break;
+            }
+            head->sum = head->sum * 1099511628211ull ^ lashSum;
+            return head;
+        }
+
+        // Main thread: queues a job for every eligible shape whose FOD or UBE head changed since our last write.
         void Tick() {
+            g_queued = false;
             try {
+                if (g_busy) return;  // the running job's Commit comes first
                 auto* player = RE::PlayerCharacter::GetSingleton();
-                auto* npc = player ? player->GetActorBase() : nullptr;
-                const auto fit = g_off || !npc || !BodySwap::UbeHead() ? g_fits.end() : g_fits.find(player->GetRace());
-                if (fit == g_fits.end()) {
+                const auto fit = CurrentFit(player);
+                if (!fit) {
                     g_done.clear();  // UBE off or male: the head is rebuilt without our offsets
                     return;
                 }
                 auto* face = player->GetFaceNode();
                 if (!face) return;  // keep g_done: the 3D may come back with the same fitted shapes
-                std::unordered_map<std::string_view, RE::BGSHeadPart*> parts;
-                for (std::int8_t i = 0; npc->headParts && i < npc->numHeadParts; ++i) Collect(npc->headParts[i], parts);
+                const auto parts = PlayerParts(player);
+                auto head = PlayerHead(*fit, face, parts);
+                if (!head) return;
 
-                // Pass 1: the player's UBE head. The space check once per fit, then its surface whenever its FOD changes.
-                auto& ref = *fit->second;
-                const ubeconv::HeadSurface* ube = nullptr;
-                for (auto& child : face->GetChildren()) {
-                    const auto it = child ? parts.find(child->name.c_str()) : parts.end();
-                    if (it == parts.end() || !Records::UbeMade(it->second) ||
-                        it->second->type.get() != RE::BGSHeadPart::HeadPartType::kFace) {
-                        continue;
-                    }
-                    auto* geo = child->AsDynamicTriShape();
-                    const auto* fod = geo ? UsableFod(geo) : nullptr;
-                    const auto toBone = geo ? ToHeadBone(geo) : std::nullopt;
-                    if (!fod || !toBone) {
-                        if (g_skipLogged.emplace(child->name.c_str()).second) {
-                            logger::warn("HeadFit: UBE head {} unusable for the space check, {}", child->name.c_str(),
-                                         !geo ? "not a dynamic shape" : fod ? "not skinned to the head bone" : "no FOD matching its vertex count");
-                        }
-                        continue;
-                    }
-                    if (!ref.checked) {
-                        ref.checked = true;
-                        if (!SpaceMatches(*toBone, fod, ref.ube)) {
-                            logger::error("HeadFit: head parts are not in the reference space, fitting off");
-                            g_off = true;
-                            Records::FilterRaceMenu(BodySwap::UbeHead());  // Active() is false now
-                            return;
-                        }
-                    }
-                    if (fod->vertexCount != ref.ube.Points().size()) {  // the reference's triangles would not fit
-                        if (g_skipLogged.emplace(child->name.c_str()).second) {
-                            logger::error("HeadFit: UBE head {} has {} vertices, the reference {}, fitting skipped",
-                                          child->name.c_str(), fod->vertexCount, ref.ube.Points().size());
-                        }
-                        return;
-                    }
-                    const auto sum = Checksum(fod->vertexData, fod->vertexCount);
-                    if (!ref.player || sum != ref.playerSum) {
-                        ref.player.emplace(HeadBone(*toBone, fod->vertexData, fod->vertexCount), ref.ubeTris);
-                        ref.playerSum = sum;
-                    }
-                    ube = &*ref.player;
-                    break;
-                }
-                if (!ube) return;  // no UBE head yet (the head is still being built)
-
-                // UBE's own lashes, the target for foreign lashes (FitLashes).
-                std::vector<ubeconv::Vector3> ubeLashes;
-                std::uint64_t lashSum = 0;
-                for (auto& child : face->GetChildren()) {
-                    const auto it = child ? parts.find(child->name.c_str()) : parts.end();
-                    if (it == parts.end() || !Records::UbeMade(it->second) ||
-                        it->second->type.get() != RE::BGSHeadPart::HeadPartType::kFacialHair) {
-                        continue;
-                    }
-                    auto* geo = child->AsDynamicTriShape();
-                    const auto* fod = geo ? UsableFod(geo) : nullptr;
-                    const auto toBone = geo ? ToHeadBone(geo) : std::nullopt;
-                    if (!fod || !toBone) continue;
-                    ubeLashes = HeadBone(*toBone, fod->vertexData, fod->vertexCount);
-                    lashSum = Checksum(fod->vertexData, fod->vertexCount);
-                    break;
-                }
-                const std::uint64_t headSum = ref.playerSum * 1099511628211ull ^ lashSum;  // what the parts are fitted to
-
-                // Pass 2: fit every eligible shape whose FOD or UBE head changed since our last write. Each write is recorded at
-                // once, so a later exception in this tick cannot lose it; shapes gone from the face node are dropped at the end.
-                static const REL::Relocation<UpdateModelFace> updateModelFace{RELOCATION_ID(26458, 27044)};
+                auto job = std::make_shared<Job>();
                 std::unordered_set<const RE::BSGeometry*> seen;
-                std::size_t fitted = 0;
                 for (auto& child : face->GetChildren()) {
                     const auto it = child ? parts.find(child->name.c_str()) : parts.end();
                     if (it == parts.end() || Records::UbeMade(it->second)) continue;
@@ -288,38 +322,94 @@ namespace UBEComp::HeadFit {
                         continue;
                     }
                     // Female facial hair is lashes: placed on UBE's lashes, the vanilla head has closed lids.
-                    const bool lashes = type == RE::BGSHeadPart::HeadPartType::kFacialHair && !ubeLashes.empty();
-                    const auto* measured = lashes ? nullptr : &Measure(ref, it->second, fod->vertexCount);
+                    const bool lashes = type == RE::BGSHeadPart::HeadPartType::kFacialHair && !head->lashes.empty();
+                    const auto* measured = lashes ? nullptr : &Measure(*fit, it->second, fod->vertexCount);
                     if (measured && !*measured) continue;
                     seen.insert(geo);
+                    const auto sum = Checksum(fod->vertexData, fod->vertexCount);
                     const auto last = g_done.find(geo);
                     const Done* prev = last != g_done.end() ? &last->second : nullptr;
-                    if (prev && prev->data == fod->vertexData && prev->head == headSum &&
-                        prev->sum == Checksum(fod->vertexData, fod->vertexCount)) {
-                        continue;
-                    }
-                    Done next{fod->vertexData};
-                    next.head = headSum;
-                    const auto& s = State::GetSettings();
-                    Apply(*toBone, fod,
-                          [&](const std::vector<ubeconv::Vector3>& verts) {
-                              return lashes ? ubeconv::FitLashes(verts, ubeLashes)
-                                            : ubeconv::FitPart(*ube, **measured, verts, s.headFitFadeStart, s.headFitFadeEnd);
-                          },
-                          Base(fod, prev), next.offset);
-                    next.fitted.assign(fod->vertexData, fod->vertexData + fod->vertexCount);
-                    next.sum = Checksum(fod->vertexData, fod->vertexCount);
-                    g_done[geo] = std::move(next);
-                    updateModelFace(geo);
-                    ++fitted;
+                    if (prev && prev->data == fod->vertexData && prev->head == head->sum && prev->sum == sum) continue;
+                    job->parts.push_back({geo, fod->vertexData, sum, *toBone, measured ? &**measured : nullptr, Base(fod, prev), {}});
                 }
                 std::erase_if(g_done, [&](const auto& e) { return !seen.contains(e.first); });
-                if (fitted) logger::info("HeadFit: {} head part shapes fitted", fitted);
+                if (job->parts.empty()) return;
+                const auto& s = State::GetSettings();
+                job->fit = fit;
+                job->head = std::move(*head);
+                job->fadeStart = s.headFitFadeStart;
+                job->fadeEnd = s.headFitFadeEnd;
+                g_busy = true;
+                std::scoped_lock lock(g_jobLock);
+                g_pending = std::move(job);
             } catch (const std::exception& e) {
                 logger::error("HeadFit: exception in tick: {}", e.what());
             } catch (...) {
                 logger::error("HeadFit: unknown exception in tick");
             }
+        }
+
+        // Ticker thread: the shape-space offsets of every part of the job.
+        void Compute(Job& job) {
+            try {
+                const ubeconv::HeadSurface ube(std::move(job.head.verts), job.fit->ubeTris);
+                for (auto& part : job.parts) {
+                    const auto verts = HeadBone(part.toBone, part.base.data(), part.base.size());
+                    const auto fit = part.measured ? ubeconv::FitPart(ube, *part.measured, verts, job.fadeStart, job.fadeEnd)
+                                                   : ubeconv::FitLashes(verts, job.head.lashes);
+                    const auto toShape = part.toBone.Invert();
+                    part.offset.resize(fit.size());
+                    for (std::size_t i = 0; i < fit.size(); ++i) {
+                        part.offset[i] = toShape.rotate * (RE::NiPoint3(fit[i].x, fit[i].y, fit[i].z) * toShape.scale);
+                    }
+                }
+            } catch (const std::exception& e) {
+                job.failed = true;
+                logger::error("HeadFit: exception in fit: {}", e.what());
+            } catch (...) {
+                job.failed = true;
+                logger::error("HeadFit: unknown exception in fit");
+            }
+        }
+
+        // Main thread: writes base + offset into the FOD of each part that still holds what the job was built from, if
+        // the player's UBE head is still the one it was fitted to. Each write is recorded at once, so a later exception
+        // cannot lose it. Anything stale (a slider moved on meanwhile) is fitted again by the next tick.
+        void Commit(const std::shared_ptr<Job>& job) {
+            try {
+                auto* player = RE::PlayerCharacter::GetSingleton();
+                auto* face = !job->failed && CurrentFit(player) == job->fit ? player->GetFaceNode() : nullptr;
+                const auto head = face ? PlayerHead(*job->fit, face, PlayerParts(player)) : std::nullopt;
+                if (head && head->sum == job->head.sum) {
+                    static const REL::Relocation<UpdateModelFace> updateModelFace{RELOCATION_ID(26458, 27044)};
+                    std::size_t fitted = 0;
+                    for (auto& child : face->GetChildren()) {
+                        auto* geo = child ? child->AsDynamicTriShape() : nullptr;
+                        const auto part = std::ranges::find(job->parts, static_cast<const RE::BSGeometry*>(geo), &Job::Part::geo);
+                        if (!geo || part == job->parts.end()) continue;
+                        auto* fod = UsableFod(geo);
+                        if (!fod || fod->vertexData != part->data || fod->vertexCount != part->offset.size() ||
+                            Checksum(fod->vertexData, fod->vertexCount) != part->sum) {
+                            continue;
+                        }
+                        Done next{fod->vertexData};
+                        next.head = job->head.sum;
+                        next.offset = std::move(part->offset);
+                        for (std::size_t i = 0; i < next.offset.size(); ++i) fod->vertexData[i] = part->base[i] + next.offset[i];
+                        next.fitted.assign(fod->vertexData, fod->vertexData + fod->vertexCount);
+                        next.sum = Checksum(fod->vertexData, fod->vertexCount);
+                        g_done[geo] = std::move(next);
+                        updateModelFace(geo);
+                        ++fitted;
+                    }
+                    if (fitted) logger::info("HeadFit: {} head part shapes fitted ({} ms)", fitted, job->ms);
+                }
+            } catch (const std::exception& e) {
+                logger::error("HeadFit: exception in commit: {}", e.what());
+            } catch (...) {
+                logger::error("HeadFit: unknown exception in commit");
+            }
+            g_busy = false;
         }
     }  // namespace
 
@@ -358,8 +448,20 @@ namespace UBEComp::HeadFit {
         logger::info("HeadFit: {} head mesh pairs, {} races ({} ms)", byPair.size(), g_fits.size(), ms);
         std::thread([] {
             for (;;) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(500));
-                SKSE::GetTaskInterface()->AddTask(Tick);
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                std::shared_ptr<Job> job;
+                {
+                    std::scoped_lock lock(g_jobLock);
+                    job = std::move(g_pending);
+                }
+                if (job) {
+                    const auto begin = std::chrono::steady_clock::now();
+                    Compute(*job);
+                    job->ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin).count();
+                    SKSE::GetTaskInterface()->AddTask([job] { Commit(job); });
+                } else if (!g_busy && !g_queued.exchange(true)) {
+                    SKSE::GetTaskInterface()->AddTask(Tick);
+                }
             }
         }).detach();
     }

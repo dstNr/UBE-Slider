@@ -325,7 +325,7 @@ Hair, hairlines, brows, scars and other head parts from mods are listed in UBE m
 | Pick mod brows and a mod scar. | Listed in UBE mode; sit on the skin, neither float nor sink in. | | H2 |
 | Pick an eye mod with a lash extra part. | Lashes sit on the UBE eyelids. | | H2 |
 | Talk to an NPC (lip sync), blink. | Hairline and brows stay on the head (engine notes §12, G1). | | H3 |
-| Move a face slider in RaceMenu (nose, forehead). | Hair stays on the head and does not drift outward; the log shows the refit once, not every half second (engine notes §12, G2). | | H4 |
+| Move a face slider in RaceMenu (nose, forehead, brow height), drag it for a few seconds. | No stutter while dragging. Hair stays on the head and does not drift outward; shortly after the slider stops, the log shows the refit once with its duration (`fitted (N ms)`), not every tick (engine notes §12, G2). | | H4 |
 | Change the hairstyle several times in RaceMenu. | Every hairstyle fits. | | H5 |
 | Save, load. Then UBE off and on again, re-picking the mod hair after each switch. | Fit back after the load. Each switch resets hair and brows to the race defaults (like the eyes, E5); the re-picked mod hair is unfitted on the vanilla head and fitted on the UBE head. A mod scar survives the switches and follows each head. | | H6 |
 | A hair with SMP physics. | Fits and still moves (engine notes §12, G3). | | H7 |
