@@ -70,6 +70,36 @@ TEST(MergeBodies_ConcatenatesNormals) {
     CHECK_NEAR(m.normals[2].y, 1.0f, 1e-6f);
 }
 
+TEST(TopSeam_FindsTheOpenLoopAtTheTop) {
+    // An open tube from z 0 to z 2 in rings of four; the top ring has a split vertex (a UV seam) at the same position.
+    std::vector<Vector3> v;
+    for (int z = 0; z <= 2; ++z)
+        for (const auto& [x, y] : {std::pair{1, 0}, std::pair{0, 1}, std::pair{-1, 0}, std::pair{0, -1}})
+            v.emplace_back(float(x), float(y), float(z) + 0.1f * x);  // slanted rings
+    v.push_back(v[8]);  // index 12: the split copy of vertex 8
+    std::vector<nifly::Triangle> tris;
+    for (std::uint16_t r = 0; r < 2; ++r)
+        for (std::uint16_t k = 0; k < 4; ++k) {
+            const std::uint16_t a = r * 4 + k, b = r * 4 + (k + 1) % 4;
+            const std::uint16_t c = a + 4, d = (r == 1 && b == 4) ? 12 : b + 4;
+            tris.push_back({a, b, d});
+            tris.push_back({a, d, c});
+        }
+    const auto seam = TopSeam(v, tris);
+    CHECK(seam == std::vector<std::uint32_t>({8, 9, 10, 11, 12}));
+    CHECK(TopSeam(v, {}).empty());
+}
+
+TEST(MergeBodies_KeepsTheNeckOfTheHighestBody) {
+    SliderBody low, high;
+    low.base = {Vector3(0, 0, 0), Vector3(0, 0, 1)};
+    low.neck = {1};
+    high.base = {Vector3(0, 0, 5)};
+    high.neck = {0};
+    CHECK(MergeBodies({&low, &high}).neck == std::vector<std::uint32_t>({2}));
+    CHECK(MergeBodies({&high, &low}).neck == std::vector<std::uint32_t>({0}));
+}
+
 TEST(IsBodyTexture_IncludesUbe) {
     CHECK(IsBodyTexture("textures\\actors\\character\\female\\femalebody_1.dds"));
     CHECK(IsBodyTexture("Textures/!UBE/Body/FemaleBody_1_d.dds"));

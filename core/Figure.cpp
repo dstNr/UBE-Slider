@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 
 namespace ubeconv {
 
@@ -49,12 +48,13 @@ FigureTable BuildFigureTable(const SliderBody& ube, const SliderBody& src, const
             if (v < a.size()) a[v].emplace_back(j, d);
     for (std::uint32_t k = 0; k < m; ++k)
         for (const auto& [v, d] : *out[k]) b[v].emplace_back(k, d);
-    float top = -std::numeric_limits<float>::max();
-    for (const auto& p : ube.base) top = std::max(top, p.z);
+    std::vector<double> weight(ube.base.size(), 1.0);
+    for (const auto v : ube.neck)
+        if (v < weight.size()) weight[v] = o.neckWeight;
     t.h.assign(n * n, 0.0);
     t.c.assign(n * m, 0.0);
     for (std::size_t v = 0; v < a.size(); ++v) {
-        const double w = ube.base[v].z > top - o.neckBand ? o.neckWeight : 1.0;
+        const double w = weight[v];
         for (const auto& [i, di] : a[v]) {
             for (const auto& [j, dj] : a[v]) t.h[i * n + j] += w * di.dot(dj);
             for (const auto& [k, dk] : b[v]) t.c[i * m + k] += w * di.dot(dk);

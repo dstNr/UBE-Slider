@@ -130,10 +130,15 @@ struct SliderBody {
     std::vector<Vector3> base;
     std::vector<Vector3> normals;  // global, unit length, parallel to base
     std::map<std::string, SparseDiff> sliders;
+    std::vector<std::uint32_t> neck;  // the open edge loop through the highest vertex: the neck seam of a torso
 };
+// The vertices on the open edge loop through the highest open-edge vertex. Vertices at the same position count as one
+// (UV seams split vertices without opening the surface).
+std::vector<std::uint32_t> TopSeam(const std::vector<Vector3>& verts, const std::vector<nifly::Triangle>& tris);
 SliderBody LoadSliderBody(const std::vector<std::filesystem::path>& roots, const std::filesystem::path& ospRel,
                           const std::string& setName, const std::string& shapeName);
-// Concatenates point clouds; slider indices are shifted by the preceding bodies' sizes.
+// Concatenates point clouds; slider indices are shifted by the preceding bodies' sizes. The neck is the one of the
+// body holding the highest vertex.
 SliderBody MergeBodies(const std::vector<const SliderBody*>& bodies);
 
 // ---- Which shapes of an armor are a built-in 3BA body ----
@@ -266,9 +271,8 @@ struct FigureOptions {
     float lo = -2.0f;              // UBE slider bounds, calibrated (plugin [Figure] fMin/fMax); "n|p" sliders get
     float hi = 2.0f;               // [-hi, hi] (engine notes §11.5)
     std::size_t k = 8;             // neighbours for the transfer through the reference
-    // The head does not follow body morphs: vertices within neckBand of the torso's top count neckWeight times,
-    // so the neck seam stays where the 3BA preset puts it.
-    float neckBand = 1.5f;
+    // The head does not follow body morphs: the torso's neck seam vertices (SliderBody::neck) count neckWeight times,
+    // so the seam stays where the 3BA preset puts it.
     float neckWeight = 1000.0f;  // calibrated, docs/TESTING.md
 };
 struct FigureTable {

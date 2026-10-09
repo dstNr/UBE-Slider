@@ -1,7 +1,10 @@
 #include "ubeconv.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <limits>
+#include <map>
 #include <stdexcept>
 
 namespace ubeconv {
@@ -65,6 +68,40 @@ std::filesystem::path Resolve(const std::vector<std::filesystem::path>& roots, c
     throw std::runtime_error("not found in any BodySlide root: " + PathText(rel));
 }
 
+std::vector<std::uint32_t> TopSeam(const std::vector<Vector3>& verts, const std::vector<nifly::Triangle>& tris) {
+    std::map<std::array<float, 3>, std::uint32_t> at;
+    std::vector<std::uint32_t> weld(verts.size());
+    for (std::uint32_t i = 0; i < verts.size(); ++i) weld[i] = at.try_emplace({verts[i].x, verts[i].y, verts[i].z}, i).first->second;
+    std::map<std::pair<std::uint32_t, std::uint32_t>, int> edges;
+    for (const auto& t : tris) {
+        if (t.p1 >= verts.size() || t.p2 >= verts.size() || t.p3 >= verts.size()) continue;
+        for (auto [a, b] : {std::pair{t.p1, t.p2}, std::pair{t.p2, t.p3}, std::pair{t.p3, t.p1}}) {
+            a = weld[a], b = weld[b];
+            if (a != b) ++edges[std::minmax(a, b)];
+        }
+    }
+    std::map<std::uint32_t, std::vector<std::uint32_t>> open;
+    for (const auto& [e, count] : edges)
+        if (count == 1) open[e.first].push_back(e.second), open[e.second].push_back(e.first);
+    if (open.empty()) return {};
+    auto start = open.begin()->first;
+    for (const auto& [v, next] : open)
+        if (verts[v].z > verts[start].z) start = v;
+    std::vector<bool> loop(verts.size(), false);
+    std::vector<std::uint32_t> todo{start};
+    loop[start] = true;
+    while (!todo.empty()) {
+        const auto v = todo.back();
+        todo.pop_back();
+        for (const auto n : open[v])
+            if (!loop[n]) loop[n] = true, todo.push_back(n);
+    }
+    std::vector<std::uint32_t> out;
+    for (std::uint32_t i = 0; i < verts.size(); ++i)
+        if (loop[weld[i]]) out.push_back(i);
+    return out;
+}
+
 SliderBody LoadSliderBody(const std::vector<std::filesystem::path>& roots, const std::filesystem::path& ospRel,
                           const std::string& setName, const std::string& shapeName) {
     const auto sets = ReadOsp(Resolve(roots, ospRel));
@@ -83,6 +120,8 @@ SliderBody LoadSliderBody(const std::vector<std::filesystem::path>& roots, const
     if (!shape) throw std::runtime_error("shape not found: " + shapeName + " in " + PathText(body.nif));
     body.base = GlobalVerts(nif, shape);
     body.normals = GlobalNormals(nif, shape);
+    std::vector<nifly::Triangle> tris;
+    if (shape->GetTriangles(tris)) body.neck = TopSeam(body.base, tris);
 
     std::map<std::filesystem::path, std::map<std::string, SparseDiff>> osdCache;
     for (const auto& slider : set->sliders) {
@@ -106,7 +145,14 @@ SliderBody LoadSliderBody(const std::vector<std::filesystem::path>& roots, const
 SliderBody MergeBodies(const std::vector<const SliderBody*>& bodies) {
     SliderBody merged;
     std::uint32_t offset = 0;
+    float top = -std::numeric_limits<float>::max();
     for (const auto* b : bodies) {
+        for (const auto& p : b->base) {
+            if (p.z <= top) continue;
+            top = p.z;
+            merged.neck.clear();
+            for (const auto v : b->neck) merged.neck.push_back(v + offset);
+        }
         merged.base.insert(merged.base.end(), b->base.begin(), b->base.end());
         merged.normals.insert(merged.normals.end(), b->normals.begin(), b->normals.end());
         for (const auto& [name, diff] : b->sliders) {

@@ -55,10 +55,10 @@ Nicht in v1:
 - Mit Grenzen: projiziertes Gauss-Seidel auf `AᵀA + λI` (Startwert `M·v`). Eine Umrechnung
   kostet einige Millisekunden.
 - Gleichnamige Slider, die 3BA und UBE beide haben, wirken auf dem UBE-Körper schon direkt.
-- Nachtrag 2026-10-09 (erster Spieltest): Morphs aus einem für UBE gemachten Preset (mindestens 10 UBE-only-Slider,
-  mehr als 3BA-only-Slider) werden nicht umgerechnet. Die Halsnaht-Vertices (oberste 1,5 Einheiten des Torsos) zählen
-  im Ausgleich 1000-fach, weil der Kopf Körper-Morphs nicht folgt. Kalibrierung in `docs/TESTING.md`.
   Ihr Anteil `A_s·v_s` wird vom Ziel `B·v` abgezogen, damit nichts doppelt wirkt.
+- Nachtrag 2026-10-09 (erster Spieltest): Morphs aus einem für UBE gemachten Preset (mindestens 10 UBE-only-Slider,
+  mehr als 3BA-only-Slider) werden nicht umgerechnet. Die Halsnaht-Vertices (die offene Kantenschleife oben am Torso,
+  `TopSeam`) zählen im Ausgleich 1000-fach, weil der Kopf Körper-Morphs nicht folgt. Kalibrierung in `docs/TESTING.md`.
 - Recherche (engine-notes §11.1): Ein Slider hat einen einzigen OSD-Datensatz. Morph-Wert 1.0 ist
   genau dieser Datensatz (Prozent/100). `small`/`big` sind nur Vorgaben für die Meshes `_0`/`_1`;
   OBody setzt `min + (max − min)·Gewicht`. Slider mit `uv="true"` (3BA 3, UBE 6) bleiben

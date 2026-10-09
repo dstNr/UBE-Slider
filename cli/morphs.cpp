@@ -96,12 +96,12 @@ int Morphs(int argc, char** argv) {
     std::ofstream csv(out);
     if (!csv) throw std::runtime_error("cannot write " + PathText(out));
     csv << "file,preset,set,weight,inputs,meanError,maxError,atBound,neckUbe,neck3ba,shrinkUbe,shrink3ba\n";
-    std::vector<std::uint32_t> neck;  // the top 1.5 units of the UBE torso (FigureOptions::neckBand)
-    float top = -1e9f;
-    for (const auto& b : assets->torso.base) top = std::max(top, b.z);
-    for (std::uint32_t v = 0; v < assets->torso.base.size(); ++v)
-        if (assets->torso.base[v].z > top - opt.neckBand) neck.push_back(v);
-    std::printf("neck vertices %zu, top %.2f\n", neck.size(), top);
+    const auto& neck = assets->torso.neck;  // the neck seam (TopSeam)
+    {
+        float lo = 1e9f, hi = -1e9f;
+        for (const auto v : neck) lo = std::min(lo, assets->torso.base[v].z), hi = std::max(hi, assets->torso.base[v].z);
+        std::printf("neck seam vertices %zu, z %.2f..%.2f\n", neck.size(), lo, hi);
+    }
     std::set<fs::path> seen;  // first root wins, as in the game's Data view
     std::size_t count = 0, native = 0;
     double meanSum = 0.0;

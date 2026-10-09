@@ -29,8 +29,8 @@ Result on 2026-10-07, NYA list with UBE 2.0 added via `--extra`, 800 projects sp
 
 `ubeconv-cli morphs` converts every 3BA/CBBE BodySlide preset of an MO2 profile with the figure table and writes one
 CSV row per preset and weight (0 and 100): `file,preset,set,weight,inputs,meanError,maxError,atBound,neckUbe,neck3ba,
-shrinkUbe,shrink3ba`. `neckUbe`/`neck3ba` are the largest move of the UBE torso's top 1.5 units (the neck seam) on the
-converted body and in the 3BA target; `shrinkUbe`/`shrink3ba` the mean move along the normal (negative = thinner).
+shrinkUbe,shrink3ba`. `neckUbe`/`neck3ba` are the largest move of the UBE torso's neck seam (`TopSeam`) on the converted
+body and in the 3BA target; `shrinkUbe`/`shrink3ba` the mean move along the normal (negative = thinner).
 Presets made for UBE (`UbeNative`) are skipped and counted.
 
 ```
@@ -81,6 +81,21 @@ modlist's 99 presets at weights 0 and 100:
 
 The 3BA target itself moves those vertices by 0.013 (median). Chosen: 1000, the largest weight before the body error
 grows by more than 1 %. Without the UBE presets the mean error is 0.3864 (137 rows, worst 3.74).
+
+The seam still showed in game. The UBE torso's neck seam is slanted: its open edge loop (83 vertices) runs from z 110.63
+at the front to 114.48 at the back, so the top 1.5 units missed most of it. The weight now goes to that loop
+(`SliderBody::neck`, found by `TopSeam`). On the loop, the sliders that move it most are UBE `SkinnyMorph` 0.91,
+`NeckSize__HEAD>` 0.71, `UpperChestHeight_n|p__HEAD>` 0.35 and 3BA `NeckSeam` 0.67, `BigTorso` 0.22. The UBE head nif has
+no BODYTRI, so the head follows none of them. Rerun over the 137 rows of 3BA presets:
+
+| neckWeight | seam move median / p90 / max | worst excess over the 3BA target | mean error |
+|---|---|---|---|
+| 1 | 0.077 / 0.155 / 0.328 | 0.226 | 0.3849 |
+| 50 | 0.040 / 0.075 / 0.170 | 0.085 | 0.3849 |
+| 200 | 0.021 / 0.038 / 0.076 | 0.035 | 0.3853 |
+| 1000 | 0.006 / 0.018 / 0.057 | 0.004 | 0.3864 |
+
+Kept: 1000. The 3BA target moves the seam by up to 0.17.
 
 ## Offline eye calibration (no game needed)
 

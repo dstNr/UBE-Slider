@@ -14,6 +14,7 @@ namespace {
         SliderBody b;
         b.base = {{0, 0, 0}, {10, 0, 0}, {0, 10, 0}, {0, 0, 10}};
         b.normals.assign(4, Vector3(0, 0, 1));
+        b.neck = {3};
         b.sliders = std::move(sliders);
         return b;
     }
@@ -75,7 +76,7 @@ TEST(Figure_UbeOnlyInputIsLeftAlone) {
 }
 
 TEST(Figure_NeckWeightKeepsTheTopStill) {
-    // U1 moves vertex 0 and the top vertex 3 alike; the 3BA slider moves only vertex 0. Unweighted, least squares
+    // U1 moves vertex 0 and the neck vertex 3 alike; the 3BA slider moves only vertex 0. Unweighted, least squares
     // splits the difference (0.5); with the neck weighted, the top stays nearly still.
     const auto ube = Body({{"U1", {{0, Vector3(1, 0, 0)}, {3, Vector3(1, 0, 0)}}}});
     const auto src = Body({{"S1", {{0, Vector3(1, 0, 0)}}}});
