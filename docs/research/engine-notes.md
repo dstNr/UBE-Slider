@@ -627,6 +627,69 @@ Paths below are relative to the repo root. `SKEE` without a suffix means revisio
 
 ---
 
+## §12 Head part geometry: where a per-player offset must go (plan 5)
+
+Extra sources for this section:
+
+| Short | Repo / location | Revision |
+|---|---|---|
+| MFEE | github.com/Acro748/MuFacialExpressionExtended | 99d411b |
+| FR | github.com/maartenharms/fitting-room, `src/` | 8717ae7 |
+| NV | github.com/vinymayan/NPC-Visual, `src/` | ff5603f |
+
+`SKEE` is revision 9ebcb733 as at the top. `CL` is CommonLibSSE-NG v7.5.4.
+
+### §12.1 Layout
+
+- `BSFaceGenBaseMorphExtraData` ("FOD") holds `NiPoint3* vertexData`, `modelVertexCount` (0x20, allocation size) and `vertexCount` (0x24, the tri-morph count). [V] CL `BSFaceGenBaseMorphExtraData.h`
+  - The two counts differ only with a mismatched .tri (skse64 `NiExtraData.h:275`). [V]
+  - FR gates on 0x20, NV on 0x24. A writer should require both to equal the shape's `GetTrishapeRuntimeData().vertexCount`. [I]
+- `BSDynamicTriShape` dynamic data: one 16-byte `{x,y,z,w}` per vertex, count `dataSize/16`. [V] SKEE `Morpher.cpp:76`, `CDXNifCommands.cpp:437`; MFEE `MorphManager.cpp:223`
+  - Every reader and writer takes `GetDynamicTrishapeRuntimeData().lock`. [V] MFEE `MorphManager.cpp:71`, SKEE `Morpher.cpp:32`
+  - No upload call is needed after a write. [I] MFEE writes and calls nothing.
+
+### §12.2 Who writes what
+
+- The engine rebuilds the dynamic data from FOD plus the current expression weights in its face-morph pass (ID 26418/26999). That pass runs while `BSFaceGenNiNode::flags & 1` is set: expressions, blinking, lip sync. [V] MFEE `Hook.cpp:42-72`
+  - A write to the dynamic data alone is overwritten before the frame draws. [V] FR `NpcHair.cpp:1252-1258`
+- SKEE writes FOD only (`vertexData[i] += diff`, `FaceMorphInterface.cpp:1118, 1194`), then calls `UpdateModelFace`. [V]
+  - SKEE's comment on it: "Copies from the FOD into the Dynamic Geometry" (`FaceMorphInterface.cpp:1722`).
+  - `UpdateModelFace`: `RELOCATION_ID(26458, 27044)`, `std::uint32_t(RE::NiAVObject*)`. It takes a single geometry (SKEE `CDXNifCommands.cpp:225`) or the face node (`NifUtils.cpp:260`). [V] MFEE `MorphManager.cpp:427-432`
+- A RaceMenu slider change or a head rebuild re-creates FOD and drops a foreign offset. [I, strong]
+  - The FOD pointer can stay the same while the contents are rebuilt. A writer detects that by content, not by pointer. [I]
+
+### §12.3 Space, order, sharing
+
+- FOD and the dynamic data are in the shape's vertex space, i.e. the raw .nif positions. Neither the local transform nor skinning is applied. [V] SKEE `NifUtils.cpp:497-512`
+  - The skin-global space of the .nif tools is reached through the inverse of `skinInstance->skinData->rootParentToSkin`, as nifly's `GetShapeTransformGlobalToSkin` does. For head parts this is usually the identity. [I]
+- FOD index i is .nif vertex i. [V/I] SKEE `FaceMorphInterface.cpp:223-242, 1781`
+- FOD belongs to each actor's clone. [I, strong] Chargen morphs and sculpt write it in place, and NPCs never show the player's sculpt.
+- The cached `BSFaceGenModel` behind FMD (`BSFaceGenManager::modelMap`, keyed by model path) is shared by every actor using that path. **Never write it.** NV does, and leaks to every actor. [V] CL `BSFaceGenManager.h`; NV `Manager.cpp:1580-1600`
+- SKEE face overlays share the head's dynamic data pointer and follow a change automatically. [V] SKEE `OverlayInterface.cpp:166-176`
+
+### §12.4 Write recipe (plan 5)
+
+Main thread only.
+
+1. For each `BSDynamicTriShape` child of the player's face node whose name is the EditorID of an eligible head part:
+   - Require FOD with a non-null `vertexData` and both counts equal to the shape's vertex count.
+2. Skip the shape if it is the same geometry with the same `vertexData` pointer and the same content checksum as after the last write.
+3. Otherwise add the offset to `vertexData[i]`, in shape vertex space.
+4. Call `UpdateModelFace(shape)`.
+5. Store the pointer and the new checksum.
+
+A rebuilt FOD (new contents) gets the offset again; a fitted one is never offset twice.
+
+### Open in-game checks added by §12
+
+| ID | What | Test |
+|---|---|---|
+| G1 | `UpdateModelFace(shape)` shows the FOD change at once and expressions keep it | fitted hair visible right after the tick; talk to an NPC and watch the hairline during lip sync |
+| G2 | a RaceMenu slider change rebuilds FOD and the tick fits again exactly once | move a face slider; the hair stays on the head and does not drift outward |
+| G3 | SMP hair keeps the fit | a hair with SMP physics |
+
+---
+
 ## Open in-game checks (summary for the gate)
 
 | ID | What | Test |
@@ -639,6 +702,7 @@ Paths below are relative to the repo root. `SKEE` without a suffix means revisio
 | P-A6 | DoReset3D vs. Update3DModel | §6 |
 | P7 | Racial Skin Variance | not installed here; plan's test unchanged |
 | E1–E4 | eye mesh swap candidate (only if the user accepts §10.5's open points) | §10.5 |
+| G1–G3 | head part fit: display, rebuild, SMP | §12 |
 | B6 | piercings | NYA has "Sharkish Piercings - BHUNP and 3BA Body Piercings" and "Ayleid Piercings - CBBE 3BA - SoS" as candidates |
 
 Other risks:
