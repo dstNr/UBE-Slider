@@ -98,6 +98,14 @@ nicht kompatibel (Spec C). Alle anderen Typen sind sichtbar. UBE aus: unverände
 - Im Spiel (TESTING.md): Frisur mit durchstoßender Kopfhaut, Brauen aus Mods, Narbe, Augen mit
   Wimpern-Zusatzteil, Frisurwechsel in RaceMenu, Laden, Umschalten, ein NPC mit derselben Frisur.
 
+## Abweichungen (Plan 5)
+
+- **Kopfknochen-Raum.** Gemeinsamer Raum von Köpfen und Kopfteilen ist der Raum des Kopfknochens `NPC Head [Head]` (Skin-to-Bone), nicht der globale Raum der .nif. Kopfteile ohne diesen Knochen werden übersprungen.
+- **Prüfsumme statt Markierung.** Statt `NiIntegerExtraData "UBEComp_Fit"` merkt sich der Takt je Shape den `vertexData`-Zeiger und eine Prüfsumme nach dem Schreiben, weil die Engine `FOD` neu aufbauen kann, ohne die Shape zu ersetzen. In-place-Änderungen am FOD werden so erkannt, der alte Offset wird vor dem erneuten Anpassen herausgenommen (Nächster-von-zwei-Heuristik).
+- **Nur FOD plus `UpdateModelFace`.** Geschrieben wird nur `FOD`, danach `UpdateModelFace`, weil der Gesichts-Morph-Pass der Engine die dynamischen Daten überschreibt.
+- **Felder bei `kDataLoaded`.** Die Felder für alle Rassenpaare entstehen synchron beim Laden der Daten, damit der RaceMenu-Filter von Anfang an weiß, ob Head Fit aktiv ist.
+- **Raumprüfung.** Einmal je Feld vergleicht der Takt den UBE-Kopf des Spielers mit dem UBE-Referenzkopf; bei mittlerem Abstand ≥ 1,0 ist die Funktion aus.
+
 ## Offene Punkte für den Plan
 
 - Format und Pflege der dynamischen Vertexdaten (`BSDynamicTriShape::dynamicData`: Stride,

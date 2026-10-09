@@ -107,11 +107,11 @@ namespace UBEComp::Logic {
     // copy belongs to the source model and the new path together.
     std::string ModelCacheKey(std::uintptr_t sourceModel, std::string_view path);
 
-    // RaceMenu lists playable head parts only. UBE on: every type but hair shows UBE-made parts only
-    // (UBE ships 4 hairs and makes vanilla hair valid for its races on purpose). UBE off: UBE-made parts
-    // are hidden. `ubeMade`: originally valid for a UBE race and for none of the mapped vanilla races.
-    // `ubeCompatible`: a foreign part the plugin can show on the UBE head (Spec C, eyes).
-    bool HideInRaceMenu(bool ubeMode, std::uint32_t headPartType, bool ubeMade, bool ubeCompatible);
+    // RaceMenu lists playable head parts only. UBE off: UBE-made parts are hidden. UBE on: UBE-made parts show; of the
+    // foreign ones, faces stay hidden and eyes show only if `ubeCompatible` (Spec C). The other foreign types show if
+    // `headFit` (Spec E fits them to the UBE head), else only hair (UBE makes vanilla hair valid for its races on purpose).
+    // `ubeMade`: originally valid for a UBE race and for none of the mapped vanilla races.
+    bool HideInRaceMenu(bool ubeMode, std::uint32_t headPartType, bool ubeMade, bool ubeCompatible, bool headFit);
 
     // The entry of `to` at the index `item` has in `from` (face texture sets: vanilla race <-> UBE race);
     // `fallback` if `item` is not in `from` or `to` has no entry there.

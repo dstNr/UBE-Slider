@@ -275,3 +275,22 @@ layouts stay hidden. See "Offline eye calibration".
 | NPCs with the same eyes. | Unchanged. | | E7 |
 | RaceMenu sculpt of swapped eyes in UBE mode, save, load with UBE off and on. | No broken eyes (SKEE may key sculpt data by the chargen TRI path, which is the swapped path in UBE mode). | | E8 |
 | `[Eyes] bEnabled=0` with a save wearing compatible eyes in UBE mode. | The eye mod's own mesh on the UBE head until other eyes are picked (documented limit). | | E9 |
+
+## 8. Head parts from mods in UBE mode
+
+Hair, hairlines, brows, scars and other head parts from mods are listed in UBE mode and fitted to the UBE head
+(`[HeadFit] bEnabled`, `fFadeStart`, `fFadeEnd`). Faces from mods stay hidden. See "Offline head fit calibration".
+
+| Do | Expected | Result | Id |
+|---|---|---|---|
+| Start the game, read the log. | `HeadFit: N head mesh pairs, M races (… ms)`; no `HeadFit:` error. | | H1 |
+| Female, UBE on, RaceMenu: pick a mod hair where the scalp showed through before. | Hair sits on the UBE head, no scalp through it; log `HeadFit: player head against the UBE reference, mean distance …` below 1.0 and `HeadFit: K head part shapes fitted`. | | H1 |
+| Pick mod brows and a mod scar. | Listed in UBE mode; sit on the skin, neither float nor sink in. | | H2 |
+| Pick an eye mod with a lash extra part. | Lashes sit on the UBE eyelids. | | H2 |
+| Talk to an NPC (lip sync), blink. | Hairline and brows stay on the head (engine notes §12, G1). | | H3 |
+| Move a face slider in RaceMenu (nose, forehead). | Hair stays on the head and does not drift outward; the log shows the refit once, not every half second (engine notes §12, G2). | | H4 |
+| Change the hairstyle several times in RaceMenu. | Every hairstyle fits. | | H5 |
+| Save, load. UBE off, then on again. | Fit back after the load; UBE off: vanilla head with the unfitted parts; on again: fitted. | | H6 |
+| A hair with SMP physics. | Fits and still moves (engine notes §12, G3). | | H7 |
+| An NPC with the same hairstyle. | Unchanged (no fit). | | H8 |
+| `[HeadFit] bEnabled=0`. | Log `HeadFit: off (bEnabled=0)`; UBE mode lists only UBE parts and hair, as before. | | H9 |

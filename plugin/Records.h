@@ -5,8 +5,8 @@ namespace UBEComp::Records {
     bool Enabled();
     RE::TESRace* UbeFor(RE::TESRace* vanilla);
     RE::TESObjectARMO* UbeSkin();
-    // RaceMenu shows playable head parts only: UBE on, UBE-made ones (and all hair); UBE off, no UBE-made
-    // ones. Touches only parts that were playable at data load; NPCs keep their parts either way.
+    // RaceMenu shows playable head parts only: UBE on, UBE-made ones, all hair, and with head fit the other
+    // foreign parts except faces and incompatible eyes; UBE off, no UBE-made ones. Touches only parts that were playable at data load; NPCs keep their parts either way.
     void FilterRaceMenu(bool ube);
     // Spec C: playable eye head parts (at data load) that are not UBE-made and valid for a mapped vanilla race.
     std::vector<RE::BGSHeadPart*> ForeignEyes();

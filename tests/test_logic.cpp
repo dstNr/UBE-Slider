@@ -184,22 +184,36 @@ TEST(HeadPartsToReplace_OnlyPartsInvalidForTheNewRace) {
 
 TEST(HideInRaceMenu_OnlyTheActiveHeadInTheLists) {
     constexpr std::uint32_t kEyes = 2, kHair = 3, kBrows = 6;
-    CHECK(HideInRaceMenu(true, kBrows, false, false));   // UBE on: HPH brows hidden
-    CHECK(!HideInRaceMenu(true, kBrows, true, false));   // UBE on: UBE brows shown
-    CHECK(HideInRaceMenu(true, kEyes, false, false));
-    CHECK(!HideInRaceMenu(true, kHair, false, false));   // UBE on: all hair stays
-    CHECK(!HideInRaceMenu(true, kHair, true, false));
-    CHECK(HideInRaceMenu(false, kBrows, true, false));   // UBE off: UBE parts hidden
-    CHECK(HideInRaceMenu(false, kHair, true, false));
-    CHECK(!HideInRaceMenu(false, kEyes, false, false));  // UBE off: vanilla/HPH parts shown
+    CHECK(HideInRaceMenu(true, kBrows, false, false, false));   // UBE on: HPH brows hidden
+    CHECK(!HideInRaceMenu(true, kBrows, true, false, false));   // UBE on: UBE brows shown
+    CHECK(HideInRaceMenu(true, kEyes, false, false, false));
+    CHECK(!HideInRaceMenu(true, kHair, false, false, false));   // UBE on: all hair stays
+    CHECK(!HideInRaceMenu(true, kHair, true, false, false));
+    CHECK(HideInRaceMenu(false, kBrows, true, false, false));   // UBE off: UBE parts hidden
+    CHECK(HideInRaceMenu(false, kHair, true, false, false));
+    CHECK(!HideInRaceMenu(false, kEyes, false, false, false));  // UBE off: vanilla/HPH parts shown
 }
 
 TEST(HideInRaceMenu_CompatibleForeignEyesShowInUbeMode) {
     constexpr std::uint32_t kEyes = 2;
-    CHECK(!HideInRaceMenu(true, kEyes, false, true));   // UBE on: compatible foreign eyes shown
-    CHECK(HideInRaceMenu(true, kEyes, false, false));   // UBE on: other foreign eyes hidden
-    CHECK(!HideInRaceMenu(false, kEyes, false, true));  // UBE off: shown as before
-    CHECK(HideInRaceMenu(false, kEyes, true, false));   // UBE off: UBE eyes hidden as before
+    CHECK(!HideInRaceMenu(true, kEyes, false, true, false));   // UBE on: compatible foreign eyes shown
+    CHECK(HideInRaceMenu(true, kEyes, false, false, false));   // UBE on: other foreign eyes hidden
+    CHECK(!HideInRaceMenu(false, kEyes, false, true, false));  // UBE off: shown as before
+    CHECK(HideInRaceMenu(false, kEyes, true, false, false));   // UBE off: UBE eyes hidden as before
+}
+
+TEST(HideInRaceMenu_HeadFitShowsForeignPartsButFacesAndEyes) {
+    constexpr std::uint32_t kFace = 1, kEyes = 2, kHair = 3, kFacialHair = 4, kScar = 5, kBrows = 6;
+    CHECK(!HideInRaceMenu(true, kBrows, false, false, true));       // UBE on + head fit: foreign brows shown
+    CHECK(!HideInRaceMenu(true, kScar, false, false, true));
+    CHECK(!HideInRaceMenu(true, kFacialHair, false, false, true));
+    CHECK(!HideInRaceMenu(true, kHair, false, false, true));
+    CHECK(HideInRaceMenu(true, kFace, false, false, true));         // foreign faces never on the UBE head
+    CHECK(HideInRaceMenu(true, kEyes, false, false, true));         // foreign eyes only if compatible (Spec C)
+    CHECK(!HideInRaceMenu(true, kEyes, false, true, true));
+    CHECK(!HideInRaceMenu(true, kBrows, true, false, true));        // UBE parts shown
+    CHECK(HideInRaceMenu(false, kBrows, true, false, true));        // UBE off: unchanged
+    CHECK(!HideInRaceMenu(false, kBrows, false, false, true));
 }
 
 TEST(ModelCacheKey_SourceAndPath) {

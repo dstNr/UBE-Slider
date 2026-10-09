@@ -28,6 +28,7 @@ Settings in `SKSE\Plugins\UBEComp.ini`:
 - `[AutoConvert] bEnabled` - 1: convert 3BA armor to UBE on first equip.
 - `[AutoConvert] bConvertUnknown` - 1: also convert parts without proof that they are 3BA (assumed 3BA, noted in the log).
 - `[Eyes] bEnabled` - 1: eye mods with the vanilla eye UV layout are selectable in UBE mode (default: 1).
+- `[HeadFit] bEnabled` - 1: hair, brows, scars and other head parts from mods are fitted to the UBE head (default: 1).
 - `[Figure] bEnabled` - 1: transfer the player's 3BA/CBBE body shape to UBE within about a second (default: 1).
 
 Logs: `UBEComp.log` and `UBEComp_Unconverted.txt` in the SKSE log folder,
@@ -42,6 +43,15 @@ the UBE eye mesh and TRIs with the mod's textures. Other eye mods stay hidden. T
 file that wear the same eye-mod head part also get the UBE eye mesh in UBE mode (base-game eyes are excluded).
 With `[Eyes] bEnabled=0`, a save that wears compatible eyes in UBE mode shows the eye mod's own mesh on the UBE head
 until other eyes are picked.
+
+## Head parts from mods
+
+In UBE mode RaceMenu also lists hair, hairlines, brows, scars and other head parts from mods. They are made for the
+vanilla head; UBEComp moves them onto the UBE head for the player within about half a second (extra parts such as
+lashes on eye mods included). Parts close to the head follow it fully; from `[HeadFit] fFadeStart` to `fFadeEnd`
+(distance from the head) the fit fades out, so long hair keeps its fall. NPCs and the mod files stay unchanged. Faces
+from mods stay hidden in UBE mode; eye mods follow the rules above. Turn it off with `[HeadFit] bEnabled=0`; then UBE
+mode lists only UBE's own parts and hair, as before.
 
 ## Figure transfer
 

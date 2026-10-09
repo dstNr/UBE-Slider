@@ -1,6 +1,7 @@
 #include "Records.h"
 
 #include "Eyes.h"
+#include "HeadFit.h"
 #include "Logic.h"
 
 #include <algorithm>
@@ -138,7 +139,8 @@ namespace UBEComp::Records {
     void FilterRaceMenu(bool ube) {
         std::size_t hidden = 0;
         for (const auto& [part, ubeMade] : g_menuParts) {
-            const bool hide = Logic::HideInRaceMenu(ube, part->type.underlying(), ubeMade, Eyes::UbeCompatible(part));
+            const bool hide = Logic::HideInRaceMenu(ube, part->type.underlying(), ubeMade, Eyes::UbeCompatible(part),
+                                                    HeadFit::Active());
             if (hide) {
                 part->flags.reset(RE::BGSHeadPart::Flag::kPlayable);
                 ++hidden;

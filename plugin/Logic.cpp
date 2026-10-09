@@ -219,9 +219,12 @@ namespace UBEComp::Logic {
         return std::format("{:X}|{}", sourceModel, path);
     }
 
-    bool HideInRaceMenu(bool ubeMode, std::uint32_t headPartType, bool ubeMade, bool ubeCompatible) {
-        constexpr std::uint32_t kHair = 3;
+    bool HideInRaceMenu(bool ubeMode, std::uint32_t headPartType, bool ubeMade, bool ubeCompatible, bool headFit) {
+        constexpr std::uint32_t kFace = 1, kEyes = 2, kHair = 3;
         if (!ubeMode) return ubeMade;
-        return !ubeMade && !ubeCompatible && headPartType != kHair;
+        if (ubeMade) return false;
+        if (headPartType == kFace) return true;
+        if (headPartType == kEyes) return !ubeCompatible;
+        return !headFit && headPartType != kHair;
     }
 }
