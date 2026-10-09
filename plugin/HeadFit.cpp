@@ -4,6 +4,7 @@
 #include "GameFiles.h"
 #include "Logic.h"
 #include "Records.h"
+#include "Seh.h"
 #include "State.h"
 
 #include <atomic>
@@ -14,6 +15,7 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace UBEComp::HeadFit {
 
@@ -30,6 +32,8 @@ namespace UBEComp::HeadFit {
         struct Done {
             const RE::NiPoint3* data = nullptr;
             std::uint64_t sum = 0;
+            std::vector<RE::NiPoint3> fitted;  // FOD content right after our write
+            std::vector<RE::NiPoint3> offset;  // the shape-space offsets we added
         };
         std::unordered_map<const RE::BSGeometry*, Done> g_done;  // shape -> its FOD after our last write (engine notes §12.4)
         std::unordered_set<std::string> g_skipLogged;
@@ -40,12 +44,14 @@ namespace UBEComp::HeadFit {
             const auto key = Logic::NormalizeMeshPath(model);
             nifly::NifFile nif;
             std::string error;
-            if (!GameFiles::LoadNif(key, nif, error)) {
+            std::vector<ubeconv::Vector3> verts;
+            const auto read = [&] {
+                if (auto* shape = ubeconv::LargestShape(nif)) verts = ubeconv::HeadBoneVerts(nif, shape);
+            };
+            if (!GameFiles::LoadNif(key, nif, error) || !Guarded(read, error)) {
                 logger::error("HeadFit: {}: {}", key, error);
                 return {};
             }
-            auto* shape = ubeconv::LargestShape(nif);
-            auto verts = shape ? ubeconv::HeadBoneVerts(nif, shape) : std::vector<ubeconv::Vector3>{};
             if (verts.empty()) logger::error("HeadFit: {}: no shape skinned to the head bone", key);
             return verts;
         }
@@ -100,13 +106,33 @@ namespace UBEComp::HeadFit {
             return mean < 1.0;
         }
 
-        void Apply(const RE::NiTransform& toBone, RE::BSFaceGenBaseMorphExtraData* fod, const ubeconv::HeadFit& field) {
+        // FOD without our offset. A rebuild drops it; SKEE and relative morphs edit FOD in place (`vertexData[i] += diff`,
+        // engine notes §12.2) and keep it: content nearer our last write than that write minus the offset still holds it.
+        std::vector<RE::NiPoint3> Base(const RE::BSFaceGenBaseMorphExtraData* fod, const Done* last) {
+            std::vector<RE::NiPoint3> base(fod->vertexData, fod->vertexData + fod->vertexCount);
+            if (!last || last->data != fod->vertexData || last->fitted.size() != base.size()) return base;
+            double toFitted = 0.0, toUnfitted = 0.0;  // sums: same vertex count, so the means compare alike
+            for (std::size_t i = 0; i < base.size(); ++i) {
+                toFitted += base[i].GetDistance(last->fitted[i]);
+                toUnfitted += base[i].GetDistance(last->fitted[i] - last->offset[i]);
+            }
+            if (toFitted < toUnfitted) {
+                for (std::size_t i = 0; i < base.size(); ++i) base[i] -= last->offset[i];
+            }
+            return base;
+        }
+
+        // Writes base + offset into FOD; `offset` receives the shape-space offsets.
+        void Apply(const RE::NiTransform& toBone, RE::BSFaceGenBaseMorphExtraData* fod, const ubeconv::HeadFit& field,
+                   const std::vector<RE::NiPoint3>& base, std::vector<RE::NiPoint3>& offset) {
             const auto& s = State::GetSettings();
             const auto toShape = toBone.Invert();
-            for (std::uint32_t i = 0; i < fod->vertexCount; ++i) {
-                const auto b = toBone * fod->vertexData[i];
+            offset.resize(base.size());
+            for (std::size_t i = 0; i < base.size(); ++i) {
+                const auto b = toBone * base[i];
                 const auto o = field.Offset({b.x, b.y, b.z}, s.headFitFadeStart, s.headFitFadeEnd);
-                fod->vertexData[i] += toShape.rotate * (RE::NiPoint3(o.x, o.y, o.z) * toShape.scale);
+                offset[i] = toShape.rotate * (RE::NiPoint3(o.x, o.y, o.z) * toShape.scale);
+                fod->vertexData[i] = base[i] + offset[i];
             }
         }
 
@@ -127,20 +153,26 @@ namespace UBEComp::HeadFit {
                 auto& ref = *fit->second;
                 for (auto& child : face->GetChildren()) {
                     if (ref.checked) break;
-                    auto* geo = child ? child->AsDynamicTriShape() : nullptr;
-                    const auto it = geo ? parts.find(geo->name.c_str()) : parts.end();
+                    const auto it = child ? parts.find(child->name.c_str()) : parts.end();
                     if (it == parts.end() || !Records::UbeMade(it->second) ||
                         it->second->type.get() != RE::BGSHeadPart::HeadPartType::kFace) {
                         continue;
                     }
-                    const auto toBone = ToHeadBone(geo);
-                    if (const auto* fod = UsableFod(geo); fod && toBone) {
-                        ref.checked = true;
-                        if (!SpaceMatches(*toBone, fod, ref.ube)) {
-                            logger::error("HeadFit: head parts are not in the reference space, fitting off");
-                            g_off = true;
-                            return;
+                    auto* geo = child->AsDynamicTriShape();
+                    const auto* fod = geo ? UsableFod(geo) : nullptr;
+                    const auto toBone = geo ? ToHeadBone(geo) : std::nullopt;
+                    if (!fod || !toBone) {
+                        if (g_skipLogged.emplace(child->name.c_str()).second) {
+                            logger::warn("HeadFit: UBE head {} unusable for the space check, {}", child->name.c_str(),
+                                         !geo ? "not a dynamic shape" : fod ? "not skinned to the head bone" : "no FOD matching its vertex count");
                         }
+                        continue;
+                    }
+                    ref.checked = true;
+                    if (!SpaceMatches(*toBone, fod, ref.ube)) {
+                        logger::error("HeadFit: head parts are not in the reference space, fitting off");
+                        g_off = true;
+                        return;
                     }
                 }
                 if (!ref.checked) return;  // no UBE head yet (the head is still being built)
@@ -150,29 +182,32 @@ namespace UBEComp::HeadFit {
                 std::unordered_map<const RE::BSGeometry*, Done> done;
                 std::size_t fitted = 0;
                 for (auto& child : face->GetChildren()) {
-                    auto* geo = child ? child->AsDynamicTriShape() : nullptr;
-                    const auto it = geo ? parts.find(geo->name.c_str()) : parts.end();
+                    const auto it = child ? parts.find(child->name.c_str()) : parts.end();
                     if (it == parts.end() || Records::UbeMade(it->second)) continue;
                     const auto type = it->second->type.get();
                     if (type == RE::BGSHeadPart::HeadPartType::kFace || type == RE::BGSHeadPart::HeadPartType::kEyes) continue;
-                    auto* fod = UsableFod(geo);
-                    const auto toBone = ToHeadBone(geo);
+                    auto* geo = child->AsDynamicTriShape();
+                    auto* fod = geo ? UsableFod(geo) : nullptr;
+                    const auto toBone = geo ? ToHeadBone(geo) : std::nullopt;
                     if (!fod || !toBone) {
-                        if (g_skipLogged.emplace(geo->name.c_str()).second) {
-                            logger::warn("HeadFit: {} skipped, {}", geo->name.c_str(),
-                                         fod ? "not skinned to the head bone" : "no FOD matching its vertex count");
+                        if (g_skipLogged.emplace(child->name.c_str()).second) {
+                            logger::warn("HeadFit: {} skipped, {}", child->name.c_str(),
+                                         !geo ? "not a dynamic shape" : fod ? "not skinned to the head bone" : "no FOD matching its vertex count");
                         }
                         continue;
                     }
                     const auto last = g_done.find(geo);
-                    if (last != g_done.end() && last->second.data == fod->vertexData &&
-                        last->second.sum == Checksum(fod->vertexData, fod->vertexCount)) {
-                        done.emplace(geo, last->second);
+                    const Done* prev = last != g_done.end() ? &last->second : nullptr;
+                    if (prev && prev->data == fod->vertexData && prev->sum == Checksum(fod->vertexData, fod->vertexCount)) {
+                        done.emplace(geo, std::move(last->second));
                         continue;
                     }
-                    Apply(*toBone, fod, ref.field);
+                    Done next{fod->vertexData};
+                    Apply(*toBone, fod, ref.field, Base(fod, prev), next.offset);
                     updateModelFace(geo);
-                    done.emplace(geo, Done{fod->vertexData, Checksum(fod->vertexData, fod->vertexCount)});
+                    next.fitted.assign(fod->vertexData, fod->vertexData + fod->vertexCount);
+                    next.sum = Checksum(fod->vertexData, fod->vertexCount);
+                    done.emplace(geo, std::move(next));
                     ++fitted;
                 }
                 g_done = std::move(done);

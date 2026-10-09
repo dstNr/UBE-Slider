@@ -992,4 +992,4 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 ## Bekannte Grenzen (ponytail)
 
-- Ein RaceMenu-Sculpt direkt an einer angepassten Frisur addiert auf die schon verschobenen Vertices. Die Prüfsumme ändert sich, und der Takt verschiebt ein zweites Mal. Frisuren werden selten gesculptet. Lösung bei Bedarf: die angepassten Positionen je Shape merken und nur die Sculpt-Differenz übernehmen.
+- In-place-Änderungen am FOD (Sculpt, relative Morphs) erkennt der Takt am Vergleich mit dem zuletzt angepassten Stand und nimmt den alten Offset vor dem erneuten Anpassen heraus. Grenze: die Entscheidung ist eine Nächster-von-zwei-Heuristik.
