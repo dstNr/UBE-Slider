@@ -103,11 +103,17 @@ Per shape it prints:
   on the UBE head exactly as on the vanilla head. `sitErr(ube)` measures the part unchanged, `sitErr(fit)` after the
   fit.
 - `maxOffset`: the largest vertex move
+- `poke`: points inside the part's triangles (a 1/5 barycentric grid) less than `fadeStart` above the vanilla head
+  that end up under the UBE skin, of all such points
 
 The fit moves each vertex along the UBE head's normal until its height over the UBE head equals its height over the
 vanilla head. It fades out linearly between `fadeStart` and `fadeEnd` (height over the vanilla head), so long hair
 keeps its fall. Vertices whose closest point lies on an open edge of either head (neck, eye and mouth holes) stay put:
-there the sign of the height is unreliable.
+there the sign of the height is unreliable. The UBE head is much denser than the vanilla head, so between a part's
+vertices its skin can still poke through the part's triangles. Two lift rounds follow: points inside each triangle
+(centroid, edge midpoints, points toward the corners) less than 0.5 above the vanilla head that sank under their height
+lift the triangle's vertices along the UBE normal by the deficit, if it is below 0.2 (deeper means a different head
+shape, not a sagging triangle).
 
 ```
 build\ubeconv-cli.exe headfit <vanilla femalehead.nif> <UBE femalehead.nif> <part.nif> <out.nif> [<fadeStart> <fadeEnd>]
@@ -115,12 +121,15 @@ build\ubeconv-cli.exe headfit <vanilla femalehead.nif> <UBE femalehead.nif> <par
 
 Run on 2026-10-09 with the vanilla female head, the UBE female head, two mod hairs and mod brows, fade 2..6:
 
-| part | near | sitErr unchanged | sitErr fit | max move |
-|---|---|---|---|---|
-| vanilla head itself | 776 | 0.1219 | 0.0006 | 1.57 |
-| a mod hair | 8089 | 0.1046 | 0.0184 | 0.74 |
-| a second mod hair | 4902 | 0.1086 | 0.0122 | 0.71 |
-| mod brows | 371 | 0.0639 | 0.0000 | 0.20 |
+| part | near | sitErr unchanged | sitErr fit | max move | poke |
+|---|---|---|---|---|---|
+| a mod hair | 8089 | 0.1046 | 0.0205 | 0.74 | 0 / 124654 |
+| a second mod hair | 4902 | 0.1086 | 0.0204 | 1.01 | 29 / 86558 |
+| a hairline (scalp) | 869 | 0.1169 | 0.0245 | 0.50 | 17 / 28565 |
+| mod brows | 371 | 0.0639 | 0.0096 | 0.21 | 0 / 11404 |
+
+The lift raises `sitErr` a little (the vertices end up slightly above their height) but stops the skin showing
+through, which the first in-game test of the per-vertex fit still showed at the hairline and the brows' inner ends.
 
 The first version moved parts by a smoothed field of nearest-vertex offsets between the two heads. Offline it only
 halved the error, and in game it left brows and scars under the skin: dumps of the player's head parts showed 78 % of a

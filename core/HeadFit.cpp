@@ -1,5 +1,6 @@
 #include "ubeconv.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
@@ -111,6 +112,65 @@ Vector3 FitOffset(const HeadSurface& ube, const Vector3& p, float height, float 
     const float now = ube.Height(p, &n);
     if (std::isnan(now)) return {};
     return n * ((height - now) * fade);
+}
+
+namespace {
+    constexpr std::array<std::array<float, 3>, PartHeights::kSamples> kWeights{{{1 / 3.0f, 1 / 3.0f, 1 / 3.0f},
+                                                                                {0.5f, 0.5f, 0.0f},
+                                                                                {0.0f, 0.5f, 0.5f},
+                                                                                {0.5f, 0.0f, 0.5f},
+                                                                                {2 / 3.0f, 1 / 6.0f, 1 / 6.0f},
+                                                                                {1 / 6.0f, 2 / 3.0f, 1 / 6.0f},
+                                                                                {1 / 6.0f, 1 / 6.0f, 2 / 3.0f}}};
+
+    Vector3 Sample(const std::vector<Vector3>& v, const nifly::Triangle& t, const std::array<float, 3>& w) {
+        return v[t.p1] * w[0] + v[t.p2] * w[1] + v[t.p3] * w[2];
+    }
+}  // namespace
+
+PartHeights MeasurePart(const HeadSurface& vanilla, const std::vector<Vector3>& verts, const std::vector<nifly::Triangle>& tris) {
+    PartHeights out{{}, tris, {}};
+    out.verts.reserve(verts.size());
+    for (const auto& v : verts) out.verts.push_back(vanilla.Height(v));
+    out.samples.reserve(tris.size() * PartHeights::kSamples);
+    for (const auto& t : tris) {
+        if (t.p1 >= verts.size() || t.p2 >= verts.size() || t.p3 >= verts.size()) throw std::invalid_argument("MeasurePart: bad triangle");
+        for (const auto& w : kWeights) out.samples.push_back(vanilla.Height(Sample(verts, t, w)));
+    }
+    return out;
+}
+
+std::vector<Vector3> FitPart(const HeadSurface& ube, const PartHeights& part, const std::vector<Vector3>& verts,
+                             float fadeStart, float fadeEnd) {
+    if (part.verts.size() != verts.size()) throw std::invalid_argument("FitPart: vertex count differs from the measured part");
+    std::vector<Vector3> q(verts.size());
+    for (std::size_t i = 0; i < verts.size(); ++i) q[i] = verts[i] + FitOffset(ube, verts[i], part.verts[i], fadeStart, fadeEnd);
+    // ponytail: two lift rounds over a fixed band; more rounds or a per-part band if pokes remain in game.
+    constexpr float kBand = 0.5f;
+    for (int round = 0; round < 2; ++round) {
+        std::vector<float> lift(q.size(), 0.0f);
+        for (std::size_t t = 0; t < part.tris.size(); ++t) {
+            const auto& tri = part.tris[t];
+            for (std::size_t k = 0; k < PartHeights::kSamples; ++k) {
+                const float h = part.samples[t * PartHeights::kSamples + k];
+                if (!(h > 0.0f && h < kBand)) continue;  // NaN fails too
+                const float d = h - ube.Height(Sample(q, tri, kWeights[k]));
+                if (!(d > 0.0f && d < 0.2f)) continue;  // deeper: a different head shape there, not a sagging triangle
+                for (const auto i : {tri.p1, tri.p2, tri.p3}) lift[i] = std::max(lift[i], d);
+            }
+        }
+        bool lifted = false;
+        for (std::size_t i = 0; i < q.size(); ++i) {
+            Vector3 n;
+            if (lift[i] > 0.0f && !std::isnan(ube.Height(q[i], &n))) {
+                q[i] += n * lift[i];
+                lifted = true;
+            }
+        }
+        if (!lifted) break;
+    }
+    for (std::size_t i = 0; i < q.size(); ++i) q[i] -= verts[i];
+    return q;
 }
 
 std::vector<Vector3> HeadBoneVerts(nifly::NifFile& nif, nifly::NiShape* shape) {

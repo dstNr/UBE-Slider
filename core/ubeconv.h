@@ -216,6 +216,20 @@ private:
 // the vanilla head in its part's nif. Times a fade over |height|: 1 up to fadeStart, linear to 0 at fadeEnd.
 // Zero if either height is NaN (an open edge).
 Vector3 FitOffset(const HeadSurface& ube, const Vector3& p, float height, float fadeStart, float fadeEnd);
+// A head part shape as made for the vanilla head: heights over it of its vertices and of points inside its triangles.
+struct PartHeights {
+    static constexpr std::size_t kSamples = 7;  // per triangle: centroid, edge midpoints, points toward the corners
+    std::vector<float> verts;
+    std::vector<nifly::Triangle> tris;
+    std::vector<float> samples;  // kSamples per triangle
+};
+PartHeights MeasurePart(const HeadSurface& vanilla, const std::vector<Vector3>& verts, const std::vector<nifly::Triangle>& tris);
+// Offsets that put the part (`verts`, same order as measured) on the UBE head: FitOffset per vertex, then the
+// vertices of triangles whose inner points sank under their measured height (the denser UBE head pokes through
+// between vertices) are lifted along the UBE normal by the largest deficit. Only for points less than 0.5 above
+// the vanilla head (thin parts on the skin such as brows, scars and hairlines) and deficits below 0.2.
+std::vector<Vector3> FitPart(const HeadSurface& ube, const PartHeights& part, const std::vector<Vector3>& verts,
+                             float fadeStart, float fadeEnd);
 // The shape with the most vertices (a head nif's head shape); nullptr if the nif has none.
 nifly::NiShape* LargestShape(nifly::NifFile& nif);
 // Head parts share the space of the head bone: .nif positions through the shape's skin-to-bone transform of

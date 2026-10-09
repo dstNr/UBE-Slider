@@ -2,14 +2,19 @@
 
 #include "ubeconv.h"
 
+#include <algorithm>
 #include <cmath>
 
 using namespace ubeconv;
 
 namespace {
+    struct Mesh {
+        std::vector<Vector3> verts;
+        std::vector<nifly::Triangle> tris;
+    };
+
     // UV sphere of radius r around the origin, `flip` reverses the winding, `open` leaves out the bottom cap.
-    HeadSurface Sphere(float r, bool flip = false, bool open = false) {
-        constexpr int rings = 48, segments = 96;
+    Mesh SphereMesh(float r, int rings, int segments, bool flip = false, bool open = false) {
         constexpr float pi = 3.14159265f;
         std::vector<Vector3> v{Vector3(0, 0, r), Vector3(0, 0, -r)};
         for (int i = 1; i < rings; ++i) {
@@ -19,7 +24,7 @@ namespace {
                 v.emplace_back(r * std::sin(a) * std::cos(b), r * std::sin(a) * std::sin(b), r * std::cos(a));
             }
         }
-        const auto at = [](int ring, int j) { return static_cast<std::uint16_t>(2 + (ring - 1) * segments + j % segments); };
+        const auto at = [&](int ring, int j) { return static_cast<std::uint16_t>(2 + (ring - 1) * segments + j % segments); };
         std::vector<nifly::Triangle> t;
         const auto add = [&](std::uint16_t a, std::uint16_t b, std::uint16_t c) { t.emplace_back(a, flip ? c : b, flip ? b : c); };
         for (int j = 0; j < segments; ++j) {
@@ -30,7 +35,11 @@ namespace {
                 add(at(i, j), at(i + 1, j + 1), at(i, j + 1));
             }
         }
-        return HeadSurface(std::move(v), t);
+        return {std::move(v), std::move(t)};
+    }
+    HeadSurface Sphere(float r, bool flip = false, bool open = false) {
+        auto m = SphereMesh(r, 48, 96, flip, open);
+        return HeadSurface(std::move(m.verts), m.tris);
     }
     float Length(const Vector3& v) { return std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z); }
 }  // namespace
@@ -77,4 +86,29 @@ TEST(FitOffset_FadesOverTheHeight) {
     CHECK(far.x == 0.0f && far.y == 0.0f && far.z == 0.0f);
     // 4 above the vanilla head, 3 above the UBE head: halfway in the fade, half of the 1 unit move.
     CHECK_NEAR(Length(FitOffset(ube, Vector3(0.0f, 0.0f, 14.0f), 4.0f, 2.0f, 6.0f)), 0.5f, 0.02f);
+}
+
+TEST(FitPart_LiftsTrianglesTheFinerHeadPokesThrough) {
+    // A coarse vanilla head and a part 0.02 above its vertices on the same triangles. The fine UBE head of the same
+    // radius bulges above the coarse triangles, so per-vertex heights alone leave it poking through the part.
+    auto coarse = SphereMesh(10.0f, 12, 24);
+    const HeadSurface vanilla(coarse.verts, coarse.tris);
+    const auto ube = Sphere(10.0f);
+    auto part = coarse.verts;
+    for (auto& v : part) v *= 10.02f / 10.0f;
+    const auto measured = MeasurePart(vanilla, part, coarse.tris);
+    const auto offsets = FitPart(ube, measured, part, 2.0f, 6.0f);
+    float lowest = 1.0f;
+    for (const auto& t : coarse.tris) {
+        const auto c = (part[t.p1] + offsets[t.p1] + part[t.p2] + offsets[t.p2] + part[t.p3] + offsets[t.p3]) / 3.0f;
+        lowest = std::min(lowest, ube.Height(c));
+    }
+    CHECK(lowest > -0.005f);
+    float plain = 1.0f;  // the per-vertex fit alone pokes through
+    for (const auto& t : coarse.tris) {
+        Vector3 c;
+        for (const auto i : {t.p1, t.p2, t.p3}) c += (part[i] + FitOffset(ube, part[i], measured.verts[i], 2.0f, 6.0f)) / 3.0f;
+        plain = std::min(plain, ube.Height(c));
+    }
+    CHECK(plain < -0.05f);
 }

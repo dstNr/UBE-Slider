@@ -30,7 +30,7 @@ namespace UBEComp::HeadFit {
             bool checked = false;                        // the player's UBE head was compared with `ube`
             std::optional<ubeconv::HeadSurface> player;  // the player's UBE head, from its FOD
             std::uint64_t playerSum = 0;                 // Checksum of that FOD
-            std::unordered_map<std::string, std::vector<float>> heights;  // "part nif|vertex count" -> Heights
+            std::unordered_map<std::string, std::optional<ubeconv::PartHeights>> parts;  // "part nif|vertex count" -> Measure
         };
         std::unordered_map<const RE::TESRace*, std::shared_ptr<Fit>> g_fits;  // vanilla race -> fit of its female heads
         std::atomic_bool g_off = false;                                       // the space check failed
@@ -74,28 +74,26 @@ namespace UBEComp::HeadFit {
             return mesh;
         }
 
-        // Per vertex of the part's nif shape with `count` vertices: its height over the vanilla head, the height it
-        // keeps over the UBE head. Morphs move a part with its head, so the nif holds the heights it was made for.
-        // Empty (logged once) if the nif has no such shape.
-        const std::vector<float>& Heights(Fit& fit, const RE::BGSHeadPart* part, std::uint32_t count) {
+        // The part's nif shape with `count` vertices as made for the vanilla head: the heights it keeps over the UBE head.
+        // Morphs move a part with its head, so the nif holds the heights it was made for. nullopt (logged once) if the
+        // nif has no such shape.
+        const std::optional<ubeconv::PartHeights>& Measure(Fit& fit, const RE::BGSHeadPart* part, std::uint32_t count) {
             const auto path = Logic::NormalizeMeshPath(part->model.c_str());
-            auto [it, added] = fit.heights.try_emplace(path + "|" + std::to_string(count));
+            auto [it, added] = fit.parts.try_emplace(path + "|" + std::to_string(count));
             if (!added) return it->second;
             nifly::NifFile nif;
-            std::string error = std::format("no shape skinned to the head bone with {} vertices", count);
-            std::vector<float> heights;
+            std::string error = std::format("no triangle shape skinned to the head bone with {} vertices", count);
             const auto read = [&] {
                 for (auto* shape : nif.GetShapes()) {
                     const auto verts = ubeconv::HeadBoneVerts(nif, shape);
-                    if (verts.size() != count) continue;
-                    heights.reserve(count);
-                    for (const auto& v : verts) heights.push_back(fit.vanilla.Height(v));
+                    std::vector<nifly::Triangle> tris;
+                    if (verts.size() != count || !shape->GetTriangles(tris)) continue;
+                    it->second = ubeconv::MeasurePart(fit.vanilla, verts, tris);
                     return;
                 }
             };
-            if (GameFiles::LoadNif(path, nif, error) && Guarded(read, error) && !heights.empty()) {
-                it->second = std::move(heights);
-            } else {
+            if (!GameFiles::LoadNif(path, nif, error) || !Guarded(read, error) || !it->second) {
+                it->second.reset();
                 logger::warn("HeadFit: {} skipped, {}: {}", part->formEditorID.c_str(), path, error);
             }
             return it->second;
@@ -169,14 +167,19 @@ namespace UBEComp::HeadFit {
 
         // Writes base + offset into FOD; `offset` receives the shape-space offsets.
         void Apply(const RE::NiTransform& toBone, RE::BSFaceGenBaseMorphExtraData* fod, const ubeconv::HeadSurface& ube,
-                   const std::vector<float>& heights, const std::vector<RE::NiPoint3>& base, std::vector<RE::NiPoint3>& offset) {
+                   const ubeconv::PartHeights& part, const std::vector<RE::NiPoint3>& base, std::vector<RE::NiPoint3>& offset) {
             const auto& s = State::GetSettings();
             const auto toShape = toBone.Invert();
+            std::vector<ubeconv::Vector3> verts;
+            verts.reserve(base.size());
+            for (const auto& p : base) {
+                const auto b = toBone * p;
+                verts.emplace_back(b.x, b.y, b.z);
+            }
+            const auto fit = ubeconv::FitPart(ube, part, verts, s.headFitFadeStart, s.headFitFadeEnd);
             offset.resize(base.size());
             for (std::size_t i = 0; i < base.size(); ++i) {
-                const auto b = toBone * base[i];
-                const auto o = ubeconv::FitOffset(ube, {b.x, b.y, b.z}, heights[i], s.headFitFadeStart, s.headFitFadeEnd);
-                offset[i] = toShape.rotate * (RE::NiPoint3(o.x, o.y, o.z) * toShape.scale);
+                offset[i] = toShape.rotate * (RE::NiPoint3(fit[i].x, fit[i].y, fit[i].z) * toShape.scale);
                 fod->vertexData[i] = base[i] + offset[i];
             }
         }
@@ -266,8 +269,8 @@ namespace UBEComp::HeadFit {
                         }
                         continue;
                     }
-                    const auto& heights = Heights(ref, it->second, fod->vertexCount);
-                    if (heights.empty()) continue;
+                    const auto& measured = Measure(ref, it->second, fod->vertexCount);
+                    if (!measured) continue;
                     seen.insert(geo);
                     const auto last = g_done.find(geo);
                     const Done* prev = last != g_done.end() ? &last->second : nullptr;
@@ -277,7 +280,7 @@ namespace UBEComp::HeadFit {
                     }
                     Done next{fod->vertexData};
                     next.head = ref.playerSum;
-                    Apply(*toBone, fod, *ube, heights, Base(fod, prev), next.offset);
+                    Apply(*toBone, fod, *ube, *measured, Base(fod, prev), next.offset);
                     next.fitted.assign(fod->vertexData, fod->vertexData + fod->vertexCount);
                     next.sum = Checksum(fod->vertexData, fod->vertexCount);
                     g_done[geo] = std::move(next);

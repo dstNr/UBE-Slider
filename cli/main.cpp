@@ -216,22 +216,45 @@ namespace {
                 std::printf("%-40s not skinned to the head bone, skipped\n", s->name.get().c_str());
                 continue;
             }
+            std::vector<nifly::Triangle> tris;
+            s->GetTriangles(tris);
+            const auto measured = MeasurePart(vanilla, verts, tris);
+            const auto offsets = FitPart(ube, measured, verts, fadeStart, fadeEnd);
+            const auto original = verts;
             std::size_t n = 0;
             double before = 0.0, after = 0.0;
             float maxOffset = 0.0f;
-            for (auto& v : verts) {
-                const float h = vanilla.Height(v);
-                const float unfitted = ube.Height(v);
-                const auto o = FitOffset(ube, v, h, fadeStart, fadeEnd);
-                maxOffset = std::max(maxOffset, o.length());
-                v += o;
+            for (std::size_t i = 0; i < verts.size(); ++i) {
+                const float h = measured.verts[i];
+                const float unfitted = ube.Height(verts[i]);
+                maxOffset = std::max(maxOffset, offsets[i].length());
+                verts[i] += offsets[i];
                 if (std::isnan(h) || std::isnan(unfitted) || std::fabs(h) >= fadeEnd) continue;  // open edges stay
                 ++n;
                 before += std::fabs(unfitted - h);
-                after += std::fabs(ube.Height(v) - h);
+                const float fitted = ube.Height(verts[i]);
+                after += std::isnan(fitted) ? 0.0 : std::fabs(fitted - h);
             }
-            std::printf("%-40s %7zu %7zu %12.4f %12.4f %10.4f\n", s->name.get().c_str(), verts.size(), n,
-                        n ? before / n : 0.0, n ? after / n : 0.0, maxOffset);
+            // poke: points inside the triangles (a 1/5 barycentric grid, other points than the fit's) less than
+            // fadeStart above the vanilla head that end up under the UBE skin.
+            std::size_t above = 0, poked = 0;
+            for (const auto& t : tris) {
+                for (int i = 0; i <= 5; ++i) {
+                    for (int j = 0; i + j <= 5; ++j) {
+                        const int k = 5 - i - j;
+                        if (i == 5 || j == 5 || k == 5) continue;
+                        const auto at = [&](const std::vector<Vector3>& p) {
+                            return (p[t.p1] * static_cast<float>(i) + p[t.p2] * static_cast<float>(j) + p[t.p3] * static_cast<float>(k)) / 5.0f;
+                        };
+                        const float h = vanilla.Height(at(original));
+                        if (!(h > 0.0f && h < fadeStart)) continue;
+                        ++above;
+                        if (ube.Height(at(verts)) < 0.0f) ++poked;
+                    }
+                }
+            }
+            std::printf("%-40s %7zu %7zu %12.4f %12.4f %10.4f  poke %zu/%zu\n", s->name.get().c_str(), verts.size(), n,
+                        n ? before / n : 0.0, n ? after / n : 0.0, maxOffset, poked, above);
             SetHeadBoneVerts(part, s, verts);
         }
         if (part.Save(a.positional[3]) != 0) throw std::runtime_error("cannot save " + a.positional[3]);
