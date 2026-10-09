@@ -194,7 +194,8 @@ struct ShapeClearance {
 std::vector<ShapeClearance> Clearance(const std::filesystem::path& nif, const SliderBody& body);
 
 // ---- Head fit (Spec E) ----
-// Moves points modelled for the vanilla head onto the UBE head. Both heads and all points in the same (global) space.
+// Moves points modelled for the vanilla head onto the UBE head. Both heads and all points in the same space
+// (head-bone space, see HeadBoneVerts).
 class HeadFit {
 public:
     // Per vanilla vertex: the nearest UBE vertex minus it, averaged over its `smoothK` nearest vanilla vertices

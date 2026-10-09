@@ -141,11 +141,12 @@ namespace UBEComp::HeadFit {
                 auto* player = RE::PlayerCharacter::GetSingleton();
                 auto* npc = player ? player->GetActorBase() : nullptr;
                 const auto fit = g_off || !npc || !BodySwap::UbeHead() ? g_fits.end() : g_fits.find(player->GetRace());
-                auto* face = fit != g_fits.end() ? player->GetFaceNode() : nullptr;
-                if (!face) {
-                    g_done.clear();
+                if (fit == g_fits.end()) {
+                    g_done.clear();  // UBE off or male: the head is rebuilt without our offsets
                     return;
                 }
+                auto* face = player->GetFaceNode();
+                if (!face) return;  // keep g_done: the 3D may come back with the same fitted shapes
                 std::unordered_map<std::string_view, RE::BGSHeadPart*> parts;
                 for (std::int8_t i = 0; npc->headParts && i < npc->numHeadParts; ++i) Collect(npc->headParts[i], parts);
 
@@ -172,14 +173,16 @@ namespace UBEComp::HeadFit {
                     if (!SpaceMatches(*toBone, fod, ref.ube)) {
                         logger::error("HeadFit: head parts are not in the reference space, fitting off");
                         g_off = true;
+                        Records::FilterRaceMenu(BodySwap::UbeHead());  // Active() is false now
                         return;
                     }
                 }
                 if (!ref.checked) return;  // no UBE head yet (the head is still being built)
 
-                // Pass 2: fit every eligible shape whose FOD changed since our last write.
+                // Pass 2: fit every eligible shape whose FOD changed since our last write. Each write is recorded at
+                // once, so a later exception in this tick cannot lose it; shapes gone from the face node are dropped at the end.
                 static const REL::Relocation<UpdateModelFace> updateModelFace{RELOCATION_ID(26458, 27044)};
-                std::unordered_map<const RE::BSGeometry*, Done> done;
+                std::unordered_set<const RE::BSGeometry*> seen;
                 std::size_t fitted = 0;
                 for (auto& child : face->GetChildren()) {
                     const auto it = child ? parts.find(child->name.c_str()) : parts.end();
@@ -196,21 +199,21 @@ namespace UBEComp::HeadFit {
                         }
                         continue;
                     }
+                    seen.insert(geo);
                     const auto last = g_done.find(geo);
                     const Done* prev = last != g_done.end() ? &last->second : nullptr;
                     if (prev && prev->data == fod->vertexData && prev->sum == Checksum(fod->vertexData, fod->vertexCount)) {
-                        done.emplace(geo, last->second);  // a copy: g_done must stay whole if the tick throws later
                         continue;
                     }
                     Done next{fod->vertexData};
                     Apply(*toBone, fod, ref.field, Base(fod, prev), next.offset);
-                    updateModelFace(geo);
                     next.fitted.assign(fod->vertexData, fod->vertexData + fod->vertexCount);
                     next.sum = Checksum(fod->vertexData, fod->vertexCount);
-                    done.emplace(geo, std::move(next));
+                    g_done[geo] = std::move(next);
+                    updateModelFace(geo);
                     ++fitted;
                 }
-                g_done = std::move(done);
+                std::erase_if(g_done, [&](const auto& e) { return !seen.contains(e.first); });
                 if (fitted) logger::info("HeadFit: {} head part shapes fitted", fitted);
             } catch (const std::exception& e) {
                 logger::error("HeadFit: exception in tick: {}", e.what());
