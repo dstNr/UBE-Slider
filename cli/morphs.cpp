@@ -18,6 +18,43 @@ using namespace ubeconv;
 std::vector<fs::path> Mo2Roots(const fs::path& mo2, const std::string& profile, const fs::path& gameData);  // dryrun.cpp
 
 namespace {
+    // The converted UBE body against the 3BA target: largest move of the neck vertices, mean move along the normal.
+    struct Shape {
+        float neckUbe = 0, neck3ba = 0, shrinkUbe = 0, shrink3ba = 0;
+    };
+    Shape Measure(const FigureTable& t, const SliderBody& ube, const std::map<std::string, float>& input,
+                  const std::map<std::string, float>& output, const std::vector<std::uint32_t>& neck) {
+        std::vector<Vector3> got(ube.base.size()), want(ube.base.size());
+        for (std::size_t i = 0; i < t.ube.size(); ++i) {
+            const auto& name = t.ube[i];
+            float total = 0.0f;
+            if (const auto it = output.find(name); it != output.end()) total += it->second;
+            if (std::ranges::binary_search(t.src, name)) {
+                if (const auto it = input.find(name); it != input.end()) total += it->second;
+            }
+            if (total == 0.0f) continue;
+            for (const auto& [v, d] : ube.sliders.at(name))
+                if (v < got.size()) got[v] += d * total;
+        }
+        for (const auto& [name, value] : input) {
+            const auto it = t.transferred.find(name);
+            if (it == t.transferred.end()) continue;
+            for (const auto& [v, d] : it->second) want[v] += d * value;
+        }
+        Shape r;
+        for (const auto v : neck) {
+            r.neckUbe = std::max(r.neckUbe, got[v].length());
+            r.neck3ba = std::max(r.neck3ba, want[v].length());
+        }
+        for (std::size_t v = 0; v < got.size(); ++v) {
+            r.shrinkUbe += got[v].dot(ube.normals[v]);
+            r.shrink3ba += want[v].dot(ube.normals[v]);
+        }
+        r.shrinkUbe /= static_cast<float>(got.size());
+        r.shrink3ba /= static_cast<float>(got.size());
+        return r;
+    }
+
     std::string Quote(const std::string& s) {
         std::string q = "\"";
         for (const char c : s) q += c == '"' ? std::string("\"\"") : std::string(1, c);
@@ -39,6 +76,7 @@ int Morphs(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--reg")) opt.regularization = std::stof(argv[i + 1]);
         else if (!std::strcmp(argv[i], "--min")) opt.lo = std::stof(argv[i + 1]);
         else if (!std::strcmp(argv[i], "--max")) opt.hi = std::stof(argv[i + 1]);
+        else if (!std::strcmp(argv[i], "--neck")) opt.neckWeight = std::stof(argv[i + 1]);
         else throw std::runtime_error(std::string("unknown option ") + argv[i]);
     }
     if (mo2.empty() || profile.empty() || gameData.empty() || out.empty())
@@ -57,9 +95,15 @@ int Morphs(int argc, char** argv) {
 
     std::ofstream csv(out);
     if (!csv) throw std::runtime_error("cannot write " + PathText(out));
-    csv << "file,preset,set,inputs,meanError,maxError,atBound\n";
+    csv << "file,preset,set,weight,inputs,meanError,maxError,atBound,neckUbe,neck3ba,shrinkUbe,shrink3ba\n";
+    std::vector<std::uint32_t> neck;  // the top 1.5 units of the UBE torso (FigureOptions::neckBand)
+    float top = -1e9f;
+    for (const auto& b : assets->torso.base) top = std::max(top, b.z);
+    for (std::uint32_t v = 0; v < assets->torso.base.size(); ++v)
+        if (assets->torso.base[v].z > top - opt.neckBand) neck.push_back(v);
+    std::printf("neck vertices %zu, top %.2f\n", neck.size(), top);
     std::set<fs::path> seen;  // first root wins, as in the game's Data view
-    std::size_t count = 0;
+    std::size_t count = 0, native = 0;
     double meanSum = 0.0;
     float worst = 0.0f;
     for (const auto& r : bodySlide) {
@@ -73,21 +117,28 @@ int Morphs(int argc, char** argv) {
                 std::fprintf(stderr, "skip %s: %s\n", PathText(e.path().filename()).c_str(), ex.what());
                 continue;
             }
-            for (const auto& p : presets) {
+            for (const auto& p : presets) for (const int weight : {0, 100}) {
                 std::map<std::string, float> input;
-                for (const auto& [name, value] : p.bigValues)
+                for (const auto& [name, value] : weight ? p.bigValues : p.smallValues)
                     if (std::ranges::binary_search(table.src, name)) input[name] = value;
                 if (input.empty()) continue;
+                if (UbeNative(table, weight ? p.bigValues : p.smallValues)) {
+                    ++native;
+                    continue;
+                }
                 const auto output = ConvertFigure(table, input);
                 const auto err = FigureError(table, assets->torso, input, output);
-                csv << Quote(PathText(e.path().filename())) << ',' << Quote(p.name) << ',' << Quote(p.set) << ','
-                    << input.size() << ',' << err.mean << ',' << err.max << ',' << err.atBound << '\n';
+                const auto m = Measure(table, assets->torso, input, output, neck);
+                csv << Quote(PathText(e.path().filename())) << ',' << Quote(p.name) << ',' << Quote(p.set) << ',' << weight << ','
+                    << input.size() << ',' << err.mean << ',' << err.max << ',' << err.atBound << ',' << m.neckUbe << ','
+                    << m.neck3ba << ',' << m.shrinkUbe << ',' << m.shrink3ba << '\n';
                 ++count;
                 meanSum += err.mean;
                 worst = std::max(worst, err.max);
             }
         }
     }
-    std::printf("%zu presets, mean error %.4f, worst %.4f\n", count, count ? meanSum / count : 0.0, worst);
+    std::printf("%zu presets, mean error %.4f, worst %.4f, %zu made for UBE skipped\n", count, count ? meanSum / count : 0.0,
+                worst, native);
     return 0;
 }

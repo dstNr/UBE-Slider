@@ -28,10 +28,13 @@ Result on 2026-10-07, NYA list with UBE 2.0 added via `--extra`, 800 projects sp
 ## Offline figure calibration (no game needed)
 
 `ubeconv-cli morphs` converts every 3BA/CBBE BodySlide preset of an MO2 profile with the figure table and writes one
-CSV row per preset (`file,preset,set,inputs,meanError,maxError,atBound`):
+CSV row per preset and weight (0 and 100): `file,preset,set,weight,inputs,meanError,maxError,atBound,neckUbe,neck3ba,
+shrinkUbe,shrink3ba`. `neckUbe`/`neck3ba` are the largest move of the UBE torso's top 1.5 units (the neck seam) on the
+converted body and in the 3BA target; `shrinkUbe`/`shrink3ba` the mean move along the normal (negative = thinner).
+Presets made for UBE (`UbeNative`) are skipped and counted.
 
 ```
-build\ubeconv-cli.exe morphs --mo2 <MO2 instance> --profile "<profile>" --data "<game root>\Data" --out <csv> --extra <UBE mod folder> --extra <folder with the 3BA to UBE 2.0 reference> [--reg R] [--min L] [--max H]
+build\ubeconv-cli.exe morphs --mo2 <MO2 instance> --profile "<profile>" --data "<game root>\Data" --out <csv> --extra <UBE mod folder> --extra <folder with the 3BA to UBE 2.0 reference> [--reg R] [--min L] [--max H] [--neck W]
 ```
 
 Result on 2026-10-07, the test modlist with UBE 2.0 and the reference added via `--extra`: table of 154 3BA sliders to
@@ -55,6 +58,29 @@ Selection rule: the setting with the smallest mean error whose average atBound s
 (9.8 of 196). Chosen: `fRegularization=0.01`, `fMin=-2.0`, `fMax=2.0` (mean error 0.4882, atBound 0.6). Allowing
 negative values helps most (0.559 to 0.496); a wider range lowers atBound. Lower regularization fits slightly better
 but pins over 5 % of the sliders to a bound.
+
+Rerun on 2026-10-09 after a first in-game test (some presets gave a neck seam, others a very thin body), with the
+modlist's 99 presets at weights 0 and 100:
+- 61 of the 198 rows came from presets made for UBE (sets "UBE SE 2.0 Release Preview", "UBE 3.0 Release Preview",
+  "UBE 2.0 Yarin Chest"). Their names shared with 3BA were read as 3BA input and converted on top of the UBE preset.
+  These presets set 35 to 129 sliders only UBE has and none only 3BA has; 3BA presets set at most 2 UBE-only sliders.
+  `UbeNative` (at least 10 UBE-only sliders, more than 3BA-only ones) now leaves such morphs unconverted.
+- The thinness of the converted bodies matched the 3BA targets (mean move along the normal within 0.06), so the
+  conversion itself does not shrink bodies.
+- The neck seam moved: least squares let the few neck vertices drift. Weighting the vertices in the top 1.5 units
+  (`FigureOptions::neckWeight`):
+
+| neckWeight | neck move median / p90 / max | worst excess over the 3BA target | mean error (all 198 rows) |
+|---|---|---|---|
+| 1 | 0.068 / 0.150 / 0.328 | 0.226 | 0.2690 |
+| 50 | 0.049 / 0.119 / 0.200 | 0.113 | 0.2689 |
+| 200 | 0.040 / 0.091 / 0.149 | 0.079 | 0.2692 |
+| 1000 | 0.031 / 0.064 / 0.136 | 0.048 | 0.2701 |
+| 5000 | | | 0.2729 |
+| 20000 | | | 0.2813 |
+
+The 3BA target itself moves those vertices by 0.013 (median). Chosen: 1000, the largest weight before the body error
+grows by more than 1 %. Without the UBE presets the mean error is 0.3864 (137 rows, worst 3.74).
 
 ## Offline eye calibration (no game needed)
 

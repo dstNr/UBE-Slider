@@ -266,6 +266,10 @@ struct FigureOptions {
     float lo = -2.0f;              // UBE slider bounds, calibrated (plugin [Figure] fMin/fMax); "n|p" sliders get
     float hi = 2.0f;               // [-hi, hi] (engine notes §11.5)
     std::size_t k = 8;             // neighbours for the transfer through the reference
+    // The head does not follow body morphs: vertices within neckBand of the torso's top count neckWeight times,
+    // so the neck seam stays where the 3BA preset puts it.
+    float neckBand = 1.5f;
+    float neckWeight = 1000.0f;  // calibrated, docs/TESTING.md
 };
 struct FigureTable {
     std::vector<std::string> ube;  // UBE slider names, sorted
@@ -283,6 +287,10 @@ FigureTable BuildFigureTable(const SliderBody& ube, const SliderBody& src, const
 // Returns the values to set under the plugin's own key: the UBE slider totals, minus the input for names
 // the UBE body has itself (those already act directly). Values below 1e-4 are left out.
 std::map<std::string, float> ConvertFigure(const FigureTable& table, const std::map<std::string, float>& input, int iterations = 200);
+// The morphs (name -> value, any names) come from a preset made for UBE: at least 10 sliders only UBE has, and more of
+// them than sliders only 3BA has. Such morphs act on the UBE body as they are and must not be converted. On 198
+// presets: UBE presets 35..129 UBE-only and no 3BA-only sliders, 3BA presets at most 2 UBE-only.
+bool UbeNative(const FigureTable& table, const std::map<std::string, float>& morphs);
 struct FigureErrorStat {
     float mean = 0.0f;         // per UBE vertex, game units
     float max = 0.0f;

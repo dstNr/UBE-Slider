@@ -31,6 +31,7 @@ namespace UBEComp::Figure {
         std::map<std::string, float> g_last;   // 3BA input of the last conversion
         bool g_applied = false;                // the morphs under kKey match g_last
         bool g_logNext = true;                 // log the next conversion (after a toggle or load)
+        bool g_native = false;                 // the last check found a preset made for UBE
         Clock::time_point g_lastApply{};
         std::unordered_set<std::string> g_unknown;
 
@@ -128,6 +129,20 @@ namespace UBEComp::Figure {
                     if (std::ranges::binary_search(table->ube, name)) value -= morphs->GetMorph(player, name.c_str(), kKey);
                     if (std::abs(value) > 1e-6f) input[name] = value;
                 }
+                // A preset made for UBE already fits the UBE body: nothing to convert, our morphs go.
+                auto all = input;
+                for (const auto& name : table->ube) {
+                    if (std::ranges::binary_search(table->src, name)) continue;
+                    const float value = morphs->GetBodyMorphs(player, name.c_str()) - morphs->GetMorph(player, name.c_str(), kKey);
+                    if (std::abs(value) > 1e-6f) all[name] = value;
+                }
+                const bool native = ubeconv::UbeNative(*table, all);
+                if (native != g_native || (native && g_logNext)) {
+                    if (native) logger::info("Figure: the body morphs come from a preset made for UBE, not converted");
+                    else logger::info("Figure: the body morphs come from a 3BA/CBBE preset again, converted");
+                }
+                g_native = native;
+                if (native) input.clear();
                 if (g_applied && Same(input, g_last)) return;
                 const auto now = Clock::now();
                 if (g_applied && now - g_lastApply < std::chrono::seconds(1)) return;  // the next tick catches up

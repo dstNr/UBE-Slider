@@ -4,6 +4,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <string>
 
 using namespace ubeconv;
 
@@ -71,6 +72,34 @@ TEST(Figure_UbeOnlyInputIsLeftAlone) {
     const auto src = Body({{"S1", {{0, Vector3(1, 0, 0)}}}});
     const auto out = ConvertFigure(Table(ube, src), {{"S1", 0.5f}, {"U1", 0.3f}});
     CHECK_NEAR(Get(out, "U1"), 0.5f, 1e-3f);
+}
+
+TEST(Figure_NeckWeightKeepsTheTopStill) {
+    // U1 moves vertex 0 and the top vertex 3 alike; the 3BA slider moves only vertex 0. Unweighted, least squares
+    // splits the difference (0.5); with the neck weighted, the top stays nearly still.
+    const auto ube = Body({{"U1", {{0, Vector3(1, 0, 0)}, {3, Vector3(1, 0, 0)}}}});
+    const auto src = Body({{"S1", {{0, Vector3(1, 0, 0)}}}});
+    FigureOptions plain;
+    plain.neckWeight = 1.0f;
+    CHECK_NEAR(Get(ConvertFigure(Table(ube, src, plain), {{"S1", 1.0f}}), "U1"), 0.5f, 1e-3f);
+    FigureOptions neck;
+    neck.neckWeight = 50.0f;
+    CHECK(Get(ConvertFigure(Table(ube, src, neck), {{"S1", 1.0f}}), "U1") < 0.05f);
+}
+
+TEST(Figure_UbePresetIsRecognised) {
+    std::map<std::string, SparseDiff> ubeSliders{{"S1", {{0, Vector3(1, 0, 0)}}}};
+    std::map<std::string, float> ubePreset{{"S1", 0.5f}};
+    for (int i = 0; i < 10; ++i) {
+        ubeSliders["U" + std::to_string(i)] = {{0, Vector3(1, 0, 0)}};
+        ubePreset["U" + std::to_string(i)] = 0.3f;
+    }
+    const auto t = Table(Body(ubeSliders), Body({{"S1", {{0, Vector3(1, 0, 0)}}}, {"S2", {{1, Vector3(1, 0, 0)}}}}));
+    CHECK(UbeNative(t, ubePreset));
+    // A 3BA preset with two UBE-only sliders, as one in the calibration set.
+    CHECK(!UbeNative(t, {{"S1", 0.5f}, {"S2", 0.2f}, {"U0", 0.8f}, {"U1", 0.4f}}));
+    ubePreset["U9"] = 0.0f;  // nine set: too few
+    CHECK(!UbeNative(t, ubePreset));
 }
 
 TEST(Figure_NoInputNoMorphs) {

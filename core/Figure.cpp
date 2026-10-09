@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace ubeconv {
 
@@ -48,12 +49,15 @@ FigureTable BuildFigureTable(const SliderBody& ube, const SliderBody& src, const
             if (v < a.size()) a[v].emplace_back(j, d);
     for (std::uint32_t k = 0; k < m; ++k)
         for (const auto& [v, d] : *out[k]) b[v].emplace_back(k, d);
+    float top = -std::numeric_limits<float>::max();
+    for (const auto& p : ube.base) top = std::max(top, p.z);
     t.h.assign(n * n, 0.0);
     t.c.assign(n * m, 0.0);
     for (std::size_t v = 0; v < a.size(); ++v) {
+        const double w = ube.base[v].z > top - o.neckBand ? o.neckWeight : 1.0;
         for (const auto& [i, di] : a[v]) {
-            for (const auto& [j, dj] : a[v]) t.h[i * n + j] += di.dot(dj);
-            for (const auto& [k, dk] : b[v]) t.c[i * m + k] += di.dot(dk);
+            for (const auto& [j, dj] : a[v]) t.h[i * n + j] += w * di.dot(dj);
+            for (const auto& [k, dk] : b[v]) t.c[i * m + k] += w * di.dot(dk);
         }
     }
     double diag = 0.0;
@@ -103,6 +107,17 @@ std::map<std::string, float> ConvertFigure(const FigureTable& t, const std::map<
         if (std::abs(w) > 1e-4f) result[t.ube[i]] = w;
     }
     return result;
+}
+
+bool UbeNative(const FigureTable& t, const std::map<std::string, float>& morphs) {
+    int ubeOnly = 0, srcOnly = 0;
+    for (const auto& [name, value] : morphs) {
+        if (std::abs(value) <= 1e-6f) continue;
+        const bool inSrc = Has(t.src, name), inUbe = Has(t.ube, name);
+        ubeOnly += inUbe && !inSrc;
+        srcOnly += inSrc && !inUbe;
+    }
+    return ubeOnly >= 10 && ubeOnly > srcOnly;
 }
 
 FigureErrorStat FigureError(const FigureTable& t, const SliderBody& ube, const std::map<std::string, float>& input,
