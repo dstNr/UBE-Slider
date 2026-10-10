@@ -42,11 +42,17 @@ namespace UBEComp::HeadFit {
             std::vector<RE::NiPoint3> fitted;  // FOD content right after our write
             std::vector<RE::NiPoint3> offset;  // the shape-space offsets we added
             std::uint64_t head = 0;            // the UBE head and lashes they were fitted to (Tick's headSum)
+            bool provisional = false;          // the last offset put back at once, not yet fitted (Tick)
         };
         std::unordered_map<const RE::BSGeometry*, Done> g_done;  // shape -> its FOD after our last write (engine notes §12.4)
         std::unordered_set<std::string> g_skipLogged;
 
-        using UpdateModelFace = std::uint32_t(RE::NiAVObject*);  // engine notes §12.2
+        // Copies the shape's FOD into its dynamic data (engine notes §12.2).
+        void UpdateModelFace(RE::NiAVObject* geo) {
+            using Fn = std::uint32_t(RE::NiAVObject*);
+            static const REL::Relocation<Fn> fn{RELOCATION_ID(26458, 27044)};
+            fn(geo);
+        }
 
         struct Mesh {
             std::vector<ubeconv::Vector3> verts;
@@ -288,10 +294,12 @@ namespace UBEComp::HeadFit {
         }
 
         // Main thread: queues a job for every eligible shape whose FOD or UBE head changed since our last write.
+        // A RaceMenu face slider rebuilds the FOD of the parts it morphs, which drops our offset, and shows other parts
+        // unfitted although their FOD keeps it (second in-game test). So on every change: a rebuilt part gets its last
+        // offset back at once (provisional, the job refines it) and every fitted part is shown from its FOD again.
         void Tick() {
             g_queued = false;
             try {
-                if (g_busy) return;  // the running job's Commit comes first
                 auto* player = RE::PlayerCharacter::GetSingleton();
                 const auto fit = CurrentFit(player);
                 if (!fit) {
@@ -306,6 +314,7 @@ namespace UBEComp::HeadFit {
 
                 auto job = std::make_shared<Job>();
                 std::unordered_set<const RE::BSGeometry*> seen;
+                std::vector<RE::NiAVObject*> current;  // fitted shapes whose FOD still holds our last write
                 for (auto& child : face->GetChildren()) {
                     const auto it = child ? parts.find(child->name.c_str()) : parts.end();
                     if (it == parts.end() || Records::UbeMade(it->second)) continue;
@@ -326,14 +335,29 @@ namespace UBEComp::HeadFit {
                     const auto* measured = lashes ? nullptr : &Measure(*fit, it->second, fod->vertexCount);
                     if (measured && !*measured) continue;
                     seen.insert(geo);
-                    const auto sum = Checksum(fod->vertexData, fod->vertexCount);
+                    auto sum = Checksum(fod->vertexData, fod->vertexCount);
                     const auto last = g_done.find(geo);
                     const Done* prev = last != g_done.end() ? &last->second : nullptr;
-                    if (prev && prev->data == fod->vertexData && prev->head == head->sum && prev->sum == sum) continue;
-                    job->parts.push_back({geo, fod->vertexData, sum, *toBone, measured ? &**measured : nullptr, Base(fod, prev), {}});
+                    const bool held = prev && prev->data == fod->vertexData && prev->sum == sum;
+                    if (held) current.push_back(geo);
+                    if (held && !prev->provisional && prev->head == head->sum) continue;
+                    auto base = Base(fod, prev);
+                    if (prev && !held && prev->offset.size() == base.size()) {
+                        Done guess{fod->vertexData};
+                        guess.offset = prev->offset;
+                        for (std::size_t i = 0; i < base.size(); ++i) fod->vertexData[i] = base[i] + guess.offset[i];
+                        guess.fitted.assign(fod->vertexData, fod->vertexData + fod->vertexCount);
+                        guess.sum = sum = Checksum(fod->vertexData, fod->vertexCount);
+                        guess.provisional = true;
+                        g_done[geo] = std::move(guess);  // prev is gone from here on
+                        UpdateModelFace(geo);
+                    }
+                    job->parts.push_back({geo, fod->vertexData, sum, *toBone, measured ? &**measured : nullptr, std::move(base), {}});
                 }
                 std::erase_if(g_done, [&](const auto& e) { return !seen.contains(e.first); });
                 if (job->parts.empty()) return;
+                for (auto* geo : current) UpdateModelFace(geo);
+                if (g_busy) return;  // the running job's Commit comes first; provisional parts go into the next job
                 const auto& s = State::GetSettings();
                 job->fit = fit;
                 job->head = std::move(*head);
@@ -381,7 +405,6 @@ namespace UBEComp::HeadFit {
                 auto* face = !job->failed && CurrentFit(player) == job->fit ? player->GetFaceNode() : nullptr;
                 const auto head = face ? PlayerHead(*job->fit, face, PlayerParts(player)) : std::nullopt;
                 if (head && head->sum == job->head.sum) {
-                    static const REL::Relocation<UpdateModelFace> updateModelFace{RELOCATION_ID(26458, 27044)};
                     std::size_t fitted = 0;
                     for (auto& child : face->GetChildren()) {
                         auto* geo = child ? child->AsDynamicTriShape() : nullptr;
@@ -399,7 +422,7 @@ namespace UBEComp::HeadFit {
                         next.fitted.assign(fod->vertexData, fod->vertexData + fod->vertexCount);
                         next.sum = Checksum(fod->vertexData, fod->vertexCount);
                         g_done[geo] = std::move(next);
-                        updateModelFace(geo);
+                        UpdateModelFace(geo);
                         ++fitted;
                     }
                     if (fitted) logger::info("HeadFit: {} head part shapes fitted ({} ms)", fitted, job->ms);
@@ -459,9 +482,8 @@ namespace UBEComp::HeadFit {
                     Compute(*job);
                     job->ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin).count();
                     SKSE::GetTaskInterface()->AddTask([job] { Commit(job); });
-                } else if (!g_busy && !g_queued.exchange(true)) {
-                    SKSE::GetTaskInterface()->AddTask(Tick);
                 }
+                if (!g_queued.exchange(true)) SKSE::GetTaskInterface()->AddTask(Tick);
             }
         }).detach();
     }
