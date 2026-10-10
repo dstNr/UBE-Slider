@@ -82,10 +82,25 @@ TEST(Figure_NeckWeightKeepsTheTopStill) {
     const auto src = Body({{"S1", {{0, Vector3(1, 0, 0)}}}});
     FigureOptions plain;
     plain.neckWeight = 1.0f;
+    plain.neckReach = 0.0f;
     CHECK_NEAR(Get(ConvertFigure(Table(ube, src, plain), {{"S1", 1.0f}}), "U1"), 0.5f, 1e-3f);
     FigureOptions neck;
     neck.neckWeight = 50.0f;
+    neck.neckReach = 0.0f;
     CHECK(Get(ConvertFigure(Table(ube, src, neck), {{"S1", 1.0f}}), "U1") < 0.05f);
+}
+
+TEST(Figure_NeckReachHoldsTheNeckBelowTheSeam) {
+    // U1 moves vertex 0 (10 from the neck vertex 3) and vertex 1 (14.1 from it) alike; the 3BA slider moves only
+    // vertex 1. Within a reach of 12, vertex 0 counts about 168 times, so U1 stays nearly 0 instead of 0.5.
+    const auto ube = Body({{"U1", {{0, Vector3(1, 0, 0)}, {1, Vector3(1, 0, 0)}}}});
+    const auto src = Body({{"S1", {{1, Vector3(1, 0, 0)}}}});
+    FigureOptions o;
+    o.neckWeight = 1000.0f;
+    o.neckReach = 0.0f;
+    CHECK_NEAR(Get(ConvertFigure(Table(ube, src, o), {{"S1", 1.0f}}), "U1"), 0.5f, 1e-3f);
+    o.neckReach = 12.0f;
+    CHECK(Get(ConvertFigure(Table(ube, src, o), {{"S1", 1.0f}}), "U1") < 0.05f);
 }
 
 TEST(Figure_UbePresetIsRecognised) {

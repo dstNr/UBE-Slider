@@ -274,6 +274,9 @@ struct FigureOptions {
     // The head does not follow body morphs: the torso's neck seam vertices (SliderBody::neck) count neckWeight times,
     // so the seam stays where the 3BA preset puts it.
     float neckWeight = 1000.0f;  // calibrated, docs/TESTING.md
+    // Vertices nearer than neckReach to the seam count too, fading linearly from neckWeight to 1, so the neck below the
+    // seam follows the 3BA target instead of bulging against the held seam.
+    float neckReach = 4.0f;  // calibrated, docs/TESTING.md
 };
 struct FigureTable {
     std::vector<std::string> ube;  // UBE slider names, sorted

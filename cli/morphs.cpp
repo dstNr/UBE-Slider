@@ -77,6 +77,7 @@ int Morphs(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--min")) opt.lo = std::stof(argv[i + 1]);
         else if (!std::strcmp(argv[i], "--max")) opt.hi = std::stof(argv[i + 1]);
         else if (!std::strcmp(argv[i], "--neck")) opt.neckWeight = std::stof(argv[i + 1]);
+        else if (!std::strcmp(argv[i], "--reach")) opt.neckReach = std::stof(argv[i + 1]);
         else throw std::runtime_error(std::string("unknown option ") + argv[i]);
     }
     if (mo2.empty() || profile.empty() || gameData.empty() || out.empty())

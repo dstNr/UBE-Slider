@@ -51,6 +51,14 @@ FigureTable BuildFigureTable(const SliderBody& ube, const SliderBody& src, const
     std::vector<double> weight(ube.base.size(), 1.0);
     for (const auto v : ube.neck)
         if (v < weight.size()) weight[v] = o.neckWeight;
+    if (o.neckReach > 0.0f) {
+        for (std::size_t v = 0; v < weight.size(); ++v) {
+            float d = o.neckReach;
+            for (const auto s : ube.neck)
+                if (s < weight.size()) d = std::min(d, (ube.base[v] - ube.base[s]).length());
+            weight[v] = std::max(weight[v], 1.0 + (o.neckWeight - 1.0) * (1.0 - d / o.neckReach));
+        }
+    }
     t.h.assign(n * n, 0.0);
     t.c.assign(n * m, 0.0);
     for (std::size_t v = 0; v < a.size(); ++v) {

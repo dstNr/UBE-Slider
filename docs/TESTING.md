@@ -34,7 +34,7 @@ body and in the 3BA target; `shrinkUbe`/`shrink3ba` the mean move along the norm
 Presets made for UBE (`UbeNative`) are skipped and counted.
 
 ```
-build\ubeconv-cli.exe morphs --mo2 <MO2 instance> --profile "<profile>" --data "<game root>\Data" --out <csv> --extra <UBE mod folder> --extra <folder with the 3BA to UBE 2.0 reference> [--reg R] [--min L] [--max H] [--neck W]
+build\ubeconv-cli.exe morphs --mo2 <MO2 instance> --profile "<profile>" --data "<game root>\Data" --out <csv> --extra <UBE mod folder> --extra <folder with the 3BA to UBE 2.0 reference> [--reg R] [--min L] [--max H] [--neck W] [--reach D]
 ```
 
 Result on 2026-10-07, the test modlist with UBE 2.0 and the reference added via `--extra`: table of 154 3BA sliders to
@@ -96,6 +96,20 @@ no BODYTRI, so the head follows none of them. Rerun over the 137 rows of 3BA pre
 | 1000 | 0.006 / 0.018 / 0.057 | 0.004 | 0.3864 |
 
 Kept: 1000. The 3BA target moves the seam by up to 0.17.
+
+Second in-game report: the seam still showed with thick 3BA presets, not with thin ones or UBE presets. The seam held,
+but 2 to 4 edge rings below it (about 1 to 2 units; seam-to-first-ring edges 0.47 long) the converted neck bulged up to
+0.31 beyond the 3BA target, mostly from `Juicy_body` (0.3 to 0.4 there), which the conversion uses to thicken the body.
+Vertices nearer than `FigureOptions::neckReach` to the seam now count too, fading from `neckWeight` to 1. Bulge over the
+3BA target on rings 1 to 4 (137 rows):
+
+| neckReach | bulge median / p90 / max | seam move max | mean error |
+|---|---|---|---|
+| 0 | 0.102 / 0.263 / 0.312 | 0.057 | 0.3864 |
+| 4 | 0.013 / 0.067 / 0.108 | 0.069 | 0.3889 |
+| 6 | 0.003 / 0.034 / 0.064 | | 0.4005 |
+
+Kept: 4 (error +0.7 %; 6 costs +3.6 %).
 
 ## Offline eye calibration (no game needed)
 
