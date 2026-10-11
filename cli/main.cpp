@@ -70,9 +70,15 @@ namespace {
         if (a.positional[0].ends_with(".tri")) {
             for (const auto& shape : ReadTri(a.positional[0])) {
                 std::uint32_t maxIndex = 0;
+                float maxLen = 0;
+                std::string maxMorph;
                 for (const auto& m : shape.morphs)
-                    for (const auto& [i, d] : m.diff) maxIndex = std::max(maxIndex, static_cast<std::uint32_t>(i));
-                std::printf("%-48s %5zu morphs  max vertex index %u\n", shape.name.c_str(), shape.morphs.size(), maxIndex);
+                    for (const auto& [i, d] : m.diff) {
+                        maxIndex = std::max(maxIndex, static_cast<std::uint32_t>(i));
+                        if (d.length() > maxLen) maxLen = d.length(), maxMorph = m.name;
+                    }
+                std::printf("%-48s %5zu morphs  max vertex index %u  max offset %.2f (%s)\n", shape.name.c_str(),
+                            shape.morphs.size(), maxIndex, maxLen, maxMorph.c_str());
             }
             return 0;
         }
@@ -82,7 +88,27 @@ namespace {
             std::string tex;
             nif.GetTextureSlot(s, tex, 0);
             const auto verts = GlobalVerts(nif, s);
-            std::printf("%-48s %7zu %-6s %s\n", s->name.get().c_str(), verts.size(), KindName(ClassifyShape(nif, s)), tex.c_str());
+            const auto b = s->GetBounds();
+            std::printf("%-48s %7zu %-6s %s  bounds (%.1f %.1f %.1f) r %.1f\n", s->name.get().c_str(), verts.size(),
+                        KindName(ClassifyShape(nif, s)), tex.c_str(), b.center.x, b.center.y, b.center.z, b.radius);
+            // Skinning blocks the renderer reads: skeleton root, bones, SSE partition vertex data.
+            if (const auto* ref = s->SkinInstanceRef()) {
+                const auto& hdr = nif.GetHeader();
+                if (auto* skin = hdr.GetBlock<nifly::NiSkinInstance>(*ref)) {
+                    std::size_t nullBones = 0;
+                    for (auto& bone : skin->boneRefs) nullBones += hdr.GetBlock(bone) ? 0 : 1;
+                    const auto* target = hdr.GetBlock<nifly::NiNode>(skin->targetRef);
+                    std::printf("  skin: root '%s' (block %u), %zu bones, %zu missing\n",
+                                target ? target->name.get().c_str() : "?", skin->targetRef.index, static_cast<std::size_t>(skin->boneRefs.GetSize()), nullBones);
+                    if (const auto* part = hdr.GetBlock<nifly::NiSkinPartition>(skin->skinPartitionRef)) {
+                        std::size_t tris = 0;
+                        for (const auto& p : part->partitions) tris += p.triangles.size();
+                        std::printf("  skin partition: %zu vert data, %u verts, data size %u, vertex size %u, %zu tris in %zu parts\n",
+                                    part->vertData.size(), part->numVertices, part->dataSize, part->vertexSize, tris,
+                                    part->partitions.size());
+                    }
+                }
+            }
             // Dismember partitions: the engine draws a partition only if its slot is in the armor addon's slots.
             nifly::NiVector<nifly::BSDismemberSkinInstance::PartitionInfo> parts;
             std::vector<int> triParts;
