@@ -8,8 +8,11 @@
 #include <cstring>
 #include <exception>
 #include <limits>
+#include <map>
+#include <set>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -203,9 +206,103 @@ namespace {
         return s;
     }
 
+    // Per bone, the skin-to-bone translation of every shape that uses it: shapes of one outfit bound in different
+    // poses (3BA clothes next to a UBE body) deform apart in game.
+    int BonesCmd(const Args& a) {
+        if (a.positional.size() != 1) return Usage();
+        nifly::NifFile nif;
+        if (nif.Load(a.positional[0]) != 0) throw std::runtime_error("cannot load " + a.positional[0]);
+        std::map<std::string, std::vector<std::string>> rows;
+        for (auto* s : nif.GetShapes()) {
+            std::vector<std::string> bones;
+            nif.GetShapeBoneList(s, bones);
+            for (const auto& b : bones) {
+                nifly::MatTransform t;
+                if (!nif.GetShapeTransformSkinToBone(s, b, t)) continue;
+                char buf[160];
+                std::snprintf(buf, sizeof buf, "%s (%.2f %.2f %.2f)", s->name.get().c_str(), t.translation.x, t.translation.y,
+                              t.translation.z);
+                rows[b].push_back(buf);
+            }
+        }
+        for (const auto& [bone, shapes] : rows) {
+            std::printf("%-28s", bone.c_str());
+            for (const auto& x : shapes) std::printf("  %s", x.c_str());
+            std::printf("\n");
+        }
+
+        // Weights of the other shapes against the body shape's (nearest vertex), for the vertices within 2 units of
+        // it: physics bones weighted differently move cloth and skin apart.
+        nifly::NiShape* body = nullptr;
+        for (auto* s : nif.GetShapes()) {
+            std::string tex;
+            nif.GetTextureSlot(s, tex, 0);
+            if (IsBodyTexture(tex) || tex.find("!UBE\\Body") != std::string::npos) body = s;
+        }
+        if (!body) return 0;
+        const auto weights = [&](nifly::NiShape* s, std::size_t count) {
+            std::map<std::string, std::vector<float>> out;
+            std::vector<std::string> bones;
+            nif.GetShapeBoneList(s, bones);
+            for (std::uint32_t b = 0; b < bones.size(); ++b) {
+                std::unordered_map<std::uint16_t, float> w;
+                nif.GetShapeBoneWeights(s, b, w);
+                auto& v = out[bones[b]];
+                v.assign(count, 0.0f);
+                for (const auto& [i, x] : w) if (i < count) v[i] = x;
+            }
+            return out;
+        };
+        const auto bodyVerts = GlobalVerts(nif, body);
+        const PointIndex index(bodyVerts);
+        const auto bodyW = weights(body, bodyVerts.size());
+        for (auto* s : nif.GetShapes()) {
+            if (s == body) continue;
+            const auto verts = GlobalVerts(nif, s);
+            const auto w = weights(s, verts.size());
+            std::map<std::string, double> diff;
+            std::size_t near = 0;
+            for (std::uint32_t i = 0; i < verts.size(); ++i) {
+                if (index.NearestDistance(verts[i]) > 2.0f) continue;
+                ++near;
+                const auto j = index.Query(verts[i], 1).front().index;
+                std::set<std::string> names;
+                for (const auto& [n, v] : w) names.insert(n);
+                for (const auto& [n, v] : bodyW) names.insert(n);
+                for (const auto& n : names) {
+                    const auto a = w.contains(n) ? w.at(n)[i] : 0.0f;
+                    const auto b = bodyW.contains(n) ? bodyW.at(n)[j] : 0.0f;
+                    diff[n] += std::fabs(a - b);
+                }
+            }
+            std::printf("\n%s: %zu of %zu vertices within 2 of %s, mean weight difference per bone:\n", s->name.get().c_str(), near,
+                        verts.size(), body->name.get().c_str());
+            for (const auto& [n, d] : diff) {
+                if (near && d / near >= 0.005) std::printf("  %-28s %.3f\n", n.c_str(), d / near);
+            }
+        }
+        return 0;
+    }
+
     int ClipCmd(const Args& a) {
         if (a.roots.empty() || a.positional.empty() || a.positional.size() > 2) return Usage();
         const auto assets = LoadAssets(a.roots);
+        // Body shapes of the source against the zeroed 3BA reference: near 0 if the mesh was built with Zeroed Sliders.
+        {
+            nifly::NifFile src;
+            if (src.Load(a.positional[0]) != 0) throw std::runtime_error("cannot load " + a.positional[0]);
+            for (auto* s : src.GetShapes()) {
+                std::string tex;
+                src.GetTextureSlot(s, tex, 0);
+                if (!IsBodyTexture(tex)) continue;
+                const auto d = SignedDistances(GlobalVerts(src, s), assets->ref.base, assets->ref.normals);
+                double sum = 0.0;
+                float worst = 0.0f;
+                for (const float x : d) sum += std::fabs(x), worst = std::max(worst, std::fabs(x));
+                std::printf("body %-35s %7zu verts, off the zeroed 3BA reference: mean %.3f, max %.3f\n", s->name.get().c_str(),
+                            d.size(), d.empty() ? 0.0 : sum / static_cast<double>(d.size()), worst);
+            }
+        }
         const auto ca = Clearance(a.positional[0], assets->ref);  // 3BA source vs full 3BA reference
         std::vector<ShapeClearance> cb;
         if (a.positional.size() == 2) cb = Clearance(a.positional[1], assets->ube);  // converted vs UBE body
@@ -236,8 +333,92 @@ namespace {
             }
             std::printf("\n");
         }
+        // Where the vertices inside the body are: count per 10-unit height band, source (a) / converted (b).
+        const auto bands = [](const std::string& path, const std::vector<ShapeClearance>& c) {
+            nifly::NifFile nif;
+            std::map<std::string, std::map<int, std::size_t>> out;
+            if (nif.Load(path) != 0) return out;
+            for (const auto& sc : c) {
+                auto* s = FindShape(nif, sc.shape);
+                if (!s) continue;
+                const auto verts = GlobalVerts(nif, s);
+                for (std::size_t i = 0; i < verts.size() && i < sc.distances.size(); ++i)
+                    if (sc.distances[i] < 0.0f) ++out[sc.shape][static_cast<int>(std::floor(verts[i].z / 10.0f)) * 10];
+            }
+            return out;
+        };
+        const auto ba = bands(a.positional[0], ca);
+        const auto bb = a.positional.size() == 2 ? bands(a.positional[1], cb) : decltype(ba){};
+        for (const auto& [shape, za] : ba) {
+            std::printf("%s inside by height:", shape.c_str());
+            std::set<int> zs;
+            for (const auto& [z, n] : za) zs.insert(z);
+            if (bb.contains(shape))
+                for (const auto& [z, n] : bb.at(shape)) zs.insert(z);
+            for (const int z : zs) {
+                const auto n1 = za.contains(z) ? za.at(z) : 0;
+                const auto n2 = bb.contains(shape) && bb.at(shape).contains(z) ? bb.at(shape).at(z) : 0;
+                std::printf("  z%d: %zu/%zu", z, n1, n2);
+            }
+            std::printf("\n");
+        }
         return 0;
     }
+    // Do the converted shapes follow the body under each RaceMenu morph? Per morph at `value`, the vertices of the
+    // other shapes inside the morphed body (the converted body shape, !UBE texture), against none at 0.
+    int MorphClipCmd(const Args& a) {
+        if (a.positional.size() < 2 || a.positional.size() > 3) return Usage();
+        const float value = a.positional.size() == 3 ? std::stof(a.positional[2]) : 1.0f;
+        const auto tri = ReadTri(a.positional[1]);
+        nifly::NifFile nif;
+        if (nif.Load(a.positional[0]) != 0) throw std::runtime_error("cannot load " + a.positional[0]);
+        nifly::NiShape* body = nullptr;
+        for (auto* s : nif.GetShapes()) {
+            std::string tex;
+            nif.GetTextureSlot(s, tex, 0);
+            if (tex.find("!UBE\\Body") != std::string::npos) body = s;
+        }
+        if (!body) throw std::runtime_error("no UBE body shape");
+        std::map<std::string, std::vector<Vector3>> rest;
+        for (auto* s : nif.GetShapes()) {
+            std::vector<Vector3> v;
+            nif.GetVertsForShape(s, v);
+            rest[s->name.get()] = std::move(v);
+        }
+        std::set<std::string> names;
+        for (const auto& ts : tri)
+            for (const auto& m : ts.morphs) names.insert(m.name);
+        const auto inside = [&](const std::string& morph) {
+            for (auto* s : nif.GetShapes()) {
+                auto v = rest[s->name.get()];
+                for (const auto& ts : tri) {
+                    if (ts.name != s->name.get()) continue;
+                    for (const auto& m : ts.morphs)
+                        if (m.name == morph)
+                            for (const auto& [i, d] : m.diff)
+                                if (i < v.size()) v[i] += d * value;
+                }
+                nif.SetVertsForShape(s, v);
+            }
+            nif.CalcNormalsForShape(body);
+            const auto bv = GlobalVerts(nif, body);
+            const auto bn = GlobalNormals(nif, body);
+            std::size_t n = 0;
+            for (auto* s : nif.GetShapes()) {
+                if (s == body) continue;
+                for (const float d : SignedDistances(GlobalVerts(nif, s), bv, bn)) n += d < -0.1f ? 1 : 0;
+            }
+            return n;
+        };
+        const auto base = inside("");
+        std::vector<std::pair<std::size_t, std::string>> rows;
+        for (const auto& name : names) rows.emplace_back(inside(name), name);
+        std::ranges::sort(rows, std::greater{});
+        std::printf("inside the body deeper than 0.1 at 0: %zu; per morph at %.2f, worst first:\n", base, value);
+        for (std::size_t i = 0; i < rows.size() && i < 25; ++i) std::printf("  %6zu  %s\n", rows[i].first, rows[i].second.c_str());
+        return 0;
+    }
+
     // Head-bone space surface of a head nif's largest shape.
     HeadSurface Surface(nifly::NifFile& nif) {
         auto* shape = LargestShape(nif);
@@ -333,6 +514,8 @@ int main(int argc, char** argv) {
         const auto args = Parse(argc, argv);
         const std::string cmd = argv[1];
         if (cmd == "inspect") return Inspect(args);
+        if (cmd == "bones") return BonesCmd(args);
+        if (cmd == "morphclip") return MorphClipCmd(args);
         if (cmd == "refsign") return RefSign(args);
         if (cmd == "convert") return ConvertCmd(args);
         if (cmd == "compare") return CompareCmd(args);
