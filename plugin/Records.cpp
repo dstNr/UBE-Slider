@@ -3,9 +3,11 @@
 #include "Eyes.h"
 #include "HeadFit.h"
 #include "Logic.h"
+#include "State.h"
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -19,8 +21,14 @@ namespace UBEComp::Records {
 
         bool g_enabled = false;
         RE::TESObjectARMO* g_skin = nullptr;
-        std::unordered_map<RE::TESRace*, RE::TESRace*> g_map;  // vanilla -> UBE
+        std::unordered_map<RE::TESRace*, RE::TESRace*> g_map;  // race -> UBE (vanilla and custom races, Spec F)
         std::unordered_set<const RE::TESRace*> g_ubeRaces;     // values of g_map
+
+        std::string Lower(std::string_view s) {
+            std::string r(s);
+            std::ranges::transform(r, r.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            return r;
+        }
 
         bool FromUbePlugin(const RE::TESForm* f) {
             const auto* file = f ? f->GetFile(0) : nullptr;
@@ -54,7 +62,7 @@ namespace UBEComp::Records {
             logger::info("Records: {} playable head parts, {} of them UBE-made", g_menuParts.size(), ube);
         }
 
-        // UBE head parts list only UBE races as valid; add the mapped vanilla races.
+        // UBE head parts list only UBE races as valid; add the mapped races.
         void PatchHeadParts() {
             std::size_t added = 0;
             for (auto* hp : RE::TESDataHandler::GetSingleton()->GetFormArray<RE::BGSHeadPart>()) {
@@ -69,7 +77,7 @@ namespace UBEComp::Records {
             logger::info("Records: {} head part race entries added", added);
         }
 
-        // The UBE skin's addons are valid for UBE races only; allow the mapped vanilla races.
+        // The UBE skin's addons are valid for UBE races only; allow the mapped races.
         void PatchSkinAddons() {
             for (auto* aa : g_skin->armorAddons) {
                 if (!aa) continue;
@@ -95,21 +103,52 @@ namespace UBEComp::Records {
             logger::error("Records: 00UBE_SkinNaked not found, UBEComp disabled");
             return false;
         }
-        std::unordered_map<std::string, RE::TESRace*> byEdid;
+        std::unordered_map<std::string, RE::TESRace*> ubeByEdid;  // lowercase EditorID
         for (auto* race : dh->GetFormArray<RE::TESRace>()) {
-            if (const char* edid = race->GetFormEditorID(); edid && *edid) byEdid.emplace(edid, race);
+            const char* edid = race ? race->GetFormEditorID() : nullptr;
+            if (edid && *edid && FromUbePlugin(race)) ubeByEdid.emplace(Lower(edid), race);
         }
-        for (const auto& [edid, race] : byEdid) {
-            const auto ubeEdid = Logic::UbeRaceEditorId(edid);
-            if (!ubeEdid) continue;
-            if (const auto it = byEdid.find(*ubeEdid); it != byEdid.end()) g_map.emplace(race, it->second);
+        // Spec F: the vanilla rule, a custom race through its MorphRace, both overridden by [Races] in the ini.
+        const auto& ini = State::GetSettings().races;
+        std::unordered_set<std::string> playable;  // lowercase EditorIDs
+        for (auto* race : dh->GetFormArray<RE::TESRace>()) {
+            const char* edid = race ? race->GetFormEditorID() : nullptr;
+            if (edid && *edid && race->data.flags.all(RE::RACE_DATA::Flag::kPlayable)) playable.insert(Lower(edid));
+        }
+        // A race the player can have: playable, or the vampire variant of a playable race ("<EditorID>Vampire").
+        const auto playerRace = [&](std::string edid) {
+            if (playable.contains(edid)) return true;
+            return edid.ends_with("vampire") && playable.contains(edid.substr(0, edid.size() - 7));
+        };
+        std::size_t byName = 0;
+        for (auto* race : dh->GetFormArray<RE::TESRace>()) {
+            const char* edid = race ? race->GetFormEditorID() : nullptr;
+            if (!edid || !*edid || FromUbePlugin(race)) continue;
+            const auto entry = ini.find(Lower(edid));
+            const std::string iniTarget = entry != ini.end() ? entry->second : "";
+            const char* morph = race->morphRace ? race->morphRace->GetFormEditorID() : nullptr;
+            for (const auto& candidate : Logic::UbeRaceCandidates(edid, morph ? morph : "", iniTarget, playerRace(Lower(edid)))) {
+                const auto ube = ubeByEdid.find(Lower(candidate));
+                if (ube == ubeByEdid.end()) {
+                    if (candidate == iniTarget) logger::warn("Records: [Races] {}: {} is no UBE race, ignored", edid, iniTarget);
+                    continue;
+                }
+                g_map.emplace(race, ube->second);
+                if (candidate != iniTarget && Logic::UbeRaceEditorId(edid)) {
+                    ++byName;
+                } else {
+                    logger::info("Records: {} mapped to {} ({})", edid, candidate,
+                                 candidate == iniTarget ? "ini" : std::string("MorphRace ") + morph);
+                }
+                break;
+            }
         }
         if (g_map.empty()) {
             logger::error("Records: no UBE races found, UBEComp disabled");
             g_skin = nullptr;
             return false;
         }
-        logger::info("Records: {} vanilla races mapped to UBE", g_map.size());
+        logger::info("Records: {} races mapped to UBE, {} of them vanilla", g_map.size(), byName);
         for (const auto& [vanilla, ube] : g_map) g_ubeRaces.insert(ube);
         // The player keeps the vanilla race and switches with the "UBE Body" slider; RaceMenu lists playable races only.
         std::size_t hiddenRaces = 0;
@@ -201,7 +240,8 @@ namespace UBEComp::Records {
         std::vector<std::string> out;
         for (const auto& m : g_map) {
             const auto* vanilla = m.first;
-            if (!vanilla) continue;
+            // Custom races (Spec F) may bring eyes with their own UV layout: not a reference.
+            if (!vanilla || !Logic::UbeRaceEditorId(vanilla->GetFormEditorID())) continue;
             for (const auto* face : vanilla->faceRelatedData) {
                 if (!face || !face->headParts) continue;
                 for (const auto* part : *face->headParts) {
@@ -214,7 +254,7 @@ namespace UBEComp::Records {
         return out;
     }
 
-    std::vector<RE::TESRace*> VanillaRaces() {
+    std::vector<RE::TESRace*> MappedRaces() {
         std::vector<RE::TESRace*> out;
         for (const auto& m : g_map) out.push_back(m.first);
         return out;

@@ -1,5 +1,8 @@
 #pragma once
 
+#include <string>
+#include <unordered_map>
+
 namespace UBEComp::State {
     bool IsUBE();
     void SetUBE(bool on);  // flag only; BodySwap applies it
@@ -19,6 +22,8 @@ namespace UBEComp::State {
         bool headFit = true;             // [HeadFit] bEnabled: foreign head parts fitted to the UBE head (Spec E)
         float headFitFadeStart = 2.0f;   // [HeadFit] fFadeStart: full offset up to this distance from the head (calibrated)
         float headFitFadeEnd = 6.0f;     // [HeadFit] fFadeEnd: no offset from this distance on (calibrated)
+        // [Races] race EditorID (lowercase) -> UBE race EditorID or "none" (Spec F)
+        std::unordered_map<std::string, std::string> races;
     };
     const Settings& GetSettings();
     void LoadSettings();

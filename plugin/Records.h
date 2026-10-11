@@ -8,13 +8,13 @@ namespace UBEComp::Records {
     // RaceMenu shows playable head parts only: UBE on, UBE-made ones, all hair, and with head fit the other
     // foreign parts except faces and incompatible eyes; UBE off, no UBE-made ones. Touches only parts that were playable at data load; NPCs keep their parts either way.
     void FilterRaceMenu(bool ube);
-    // Spec C: playable eye head parts (at data load) that are not UBE-made and valid for a mapped vanilla race.
+    // Spec C: playable eye head parts (at data load) that are not UBE-made and valid for a mapped race.
     std::vector<RE::BGSHeadPart*> ForeignEyes();
-    // Spec C reference: model paths (relative to meshes\) of the default eyes of every mapped vanilla race, both
+    // Spec C reference: model paths (relative to meshes\) of the default eyes of every vanilla race (by name, not custom races), both
     // sexes, deduplicated. Read at data load, before any TintSwap redirect.
     std::vector<std::string> VanillaDefaultEyeMeshes();
-    // Every mapped vanilla race.
-    std::vector<RE::TESRace*> VanillaRaces();
+    // Every mapped race, vanilla and custom (Spec F).
+    std::vector<RE::TESRace*> MappedRaces();
     // Model path of the race's default face head part for `sex`; nullptr if none. Call at data load: TintSwap may
     // swap a race's face data later.
     const char* DefaultFaceModel(const RE::TESRace* race, RE::SEX sex);

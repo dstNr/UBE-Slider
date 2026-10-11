@@ -346,3 +346,19 @@ Hair, hairlines, brows, scars and other head parts from mods are listed in UBE m
 | An NPC with the same hairstyle. | Unchanged (no fit). | | H8 |
 | `[HeadFit] bEnabled=0`. | Log `HeadFit: off (bEnabled=0)`; UBE mode lists only UBE parts, hair and compatible eye mods, as before. | | H9 |
 | With a fitted mod hair, switch to first person and back a few times; also open and close the inventory. | The hair stays on the head and does not drift outward. | | H10 |
+
+## 9. Custom races
+
+Needs a playable custom race whose MorphRace is a vanilla race (`[Races]` in `UBEComp.ini`, Spec F).
+
+| Do | Expected | Result | Id |
+|---|---|---|---|
+| Start the game, read the log. | `Records: N races mapped to UBE, 16 of them vanilla`; one line `Records: <race> mapped to 00UBE_… (MorphRace …)` per custom race, its vampire variant on the UBE vampire race. | | R1 |
+| New game or RaceMenu, pick the custom race (female), UBE on. | UBE body and head; UBE skin and face textures, skin tone from the tints; no `has no UBE counterpart` in the log. | | R2 |
+| Mod hair, brows, a scar; drag a face slider. | Fitted to the UBE head as in section 8. | | R3 |
+| A BodySlide or OBody preset. | Figure transferred as in section 6. | | R4 |
+| Race parts of the race (tail, claws) and normal armor. | Shown; converted like any other armor where needed. | | R5 |
+| UBE off, then on again. | Vanilla race body, head and textures back; then UBE again. | | R6 |
+| Become a vampire, then cure it. | UBE stays on through both race changes (log `BodySwap: UBE reapplied for …`). | | R7 |
+| `[Races] <race>=none`, restart. | The race is not in the log; in RaceMenu the UBE switch does nothing for it. | | R8 |
+| `[Races] <race>=00UBE_DarkElfRace`, restart. | Log `mapped to 00UBE_DarkElfRace (ini)`. A misspelled target logs `is no UBE race, ignored`. | | R9 |

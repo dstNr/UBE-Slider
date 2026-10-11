@@ -17,6 +17,12 @@ namespace UBEComp::Logic {
     // "NordRace" -> "00UBE_NordRace", "NordRaceVampire" -> "00UBE_NordRaceVampire"; nullopt if unsupported.
     std::optional<std::string> UbeRaceEditorId(std::string_view vanillaEdid);
 
+    // Spec F: the UBE race EditorIDs to try for a race, best first; empty: no UBE race. `ini` is its [Races]
+    // entry (empty: none, "none": excluded), `morphEdid` the EditorID of its MorphRace (empty: none), used only for a
+    // race the player can have (`playerRace`: playable, or the vampire variant of a playable race).
+    std::vector<std::string> UbeRaceCandidates(std::string_view edid, std::string_view morphEdid, std::string_view ini,
+                                               bool playerRace);
+
     // Lowercase, backslashes, no leading "meshes\".
     std::string NormalizeMeshPath(std::string_view path);
 

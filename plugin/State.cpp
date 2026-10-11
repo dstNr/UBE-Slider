@@ -2,7 +2,9 @@
 
 #include <SimpleIni.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 
 namespace UBEComp::State {
 
@@ -66,10 +68,18 @@ namespace UBEComp::State {
         g_settings.headFit = ini.GetBoolValue("HeadFit", "bEnabled", g_settings.headFit);
         g_settings.headFitFadeStart = static_cast<float>(ini.GetDoubleValue("HeadFit", "fFadeStart", g_settings.headFitFadeStart));
         g_settings.headFitFadeEnd = static_cast<float>(ini.GetDoubleValue("HeadFit", "fFadeEnd", g_settings.headFitFadeEnd));
+        CSimpleIniA::TNamesDepend races;
+        ini.GetAllKeys("Races", races);
+        for (const auto& key : races) {
+            std::string edid = key.pItem;
+            std::ranges::transform(edid, edid.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            g_settings.races[edid] = ini.GetValue("Races", key.pItem, "");
+        }
         logger::info("Settings: slot53Rule {}, autoConvert {}, convertUnknown {}, eyes {} ({}), figure {}, headFit {} ({}..{})",
                      g_settings.slot53Rule, g_settings.autoConvert, g_settings.convertUnknown, g_settings.eyes,
                      g_settings.eyesUVIoU, g_settings.figure, g_settings.headFit,
                      g_settings.headFitFadeStart, g_settings.headFitFadeEnd);
+        if (!g_settings.races.empty()) logger::info("Settings: {} [Races] entries", g_settings.races.size());
     }
 
     void Install() {

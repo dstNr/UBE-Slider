@@ -15,6 +15,30 @@ TEST(UbeRaceEditorId_MapsSupportedAndVampire) {
     CHECK(!UbeRaceEditorId("00UBE_NordRace"));
 }
 
+TEST(UbeRaceCandidates_IniThenNameThenMorphRace) {
+    using V = std::vector<std::string>;
+    // Vanilla rule; MorphRace is not consulted.
+    CHECK(UbeRaceCandidates("NordRace", "", "", true) == V{"00UBE_NordRace"});
+    // Custom race on a vanilla MorphRace.
+    CHECK(UbeRaceCandidates("MyCustomRace", "NordRace", "", true) == V{"00UBE_NordRace"});
+    // Vampire variant: the UBE vampire race first, the plain one as fallback.
+    CHECK(UbeRaceCandidates("MyCustomRaceVampire", "NordRace", "", true) == V({"00UBE_NordRaceVampire", "00UBE_NordRace"}));
+    CHECK(UbeRaceCandidates("MyCustomRaceVAMPIRE", "NordRaceVampire", "", true) == V{"00UBE_NordRaceVampire"});
+    // No usable MorphRace.
+    CHECK(UbeRaceCandidates("MyCustomRace", "DefaultRace", "", true).empty());
+    CHECK(UbeRaceCandidates("MyCustomRace", "", "", true).empty());
+    // The ini entry comes first; the rules stay as fallback for a target that does not exist.
+    CHECK(UbeRaceCandidates("MyCustomRace", "NordRace", "00UBE_DarkElfRace", true) == V({"00UBE_DarkElfRace", "00UBE_NordRace"}));
+    CHECK(UbeRaceCandidates("MyCustomRace", "DefaultRace", "00UBE_DarkElfRace", true) == V{"00UBE_DarkElfRace"});
+    // NPC-only races (not playable, no vampire of a playable race) only through the ini.
+    CHECK(UbeRaceCandidates("MyNpcRace", "NordRace", "", false).empty());
+    CHECK(UbeRaceCandidates("MyNpcRace", "NordRace", "00UBE_NordRace", false) == V{"00UBE_NordRace"});
+    CHECK(UbeRaceCandidates("NordRace", "", "", false) == V{"00UBE_NordRace"});
+    // "none" excludes, also a vanilla race.
+    CHECK(UbeRaceCandidates("MyCustomRace", "NordRace", "None", true).empty());
+    CHECK(UbeRaceCandidates("NordRace", "", "none", true).empty());
+}
+
 TEST(NormalizeMeshPath_LowerBackslashNoPrefix) {
     CHECK(NormalizeMeshPath("Meshes/Armor/Iron/Cuirass_1.nif") == "armor\\iron\\cuirass_1.nif");
     CHECK(NormalizeMeshPath("armor\\iron\\cuirass_1.nif") == "armor\\iron\\cuirass_1.nif");

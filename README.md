@@ -1,6 +1,6 @@
 # UBE Unbound
 
-UBE body and head for the vanilla races, without a custom race. An SKSE plugin that lets the UBE 2.0 body work with vanilla races and with armor that was never made for it. A
+UBE body and head for the vanilla races, without a custom race. An SKSE plugin that lets the UBE 2.0 body work with vanilla races, custom races built on them, and with armor that was never made for it. A
 RaceMenu slider "UBE Body" switches the player between the vanilla body and UBE. Armor follows: converted armor is
 picked automatically, and unconverted 3BA armor is converted in the background on first equip.
 
@@ -43,6 +43,22 @@ the UBE eye mesh and TRIs with the mod's textures. Other eye mods stay hidden. T
 file that wear the same eye-mod head part also get the UBE eye mesh in UBE mode (base-game eyes are excluded).
 With `[Eyes] bEnabled=0`, a save that wears compatible eyes in UBE mode shows the eye mod's own mesh on the UBE head
 until other eyes are picked.
+
+## Custom races
+
+A playable custom race whose MorphRace is a vanilla race (most human and elf race mods use Nord) gets that race's UBE
+race automatically; its vampire variant (EditorID `<race>Vampire`) gets the UBE vampire race where UBE has one.
+Races the player cannot pick need an entry. Set or exclude a race in `UBEComp.ini`:
+
+```ini
+[Races]
+MyCustomRace = 00UBE_DarkElfRace
+MyOtherRace = none
+```
+
+The log lists every custom race and the UBE race it got. In UBE mode a custom race wears UBE skin and face textures
+(its skin tone comes from the tints); its own textures are made for 3BA and do not fit the UBE body. Race parts such
+as tails or claws are armor and are handled like any other armor.
 
 ## Head parts from mods
 
@@ -88,6 +104,7 @@ Set the slider to 0 and save before removing the mod. Then remove `UBEComp` and,
 - Parts without 3BA evidence are assumed 3BA (`bConvertUnknown`).
 - Dynamic Armor Variants works on SE/AE 1.6.x/1.7.x only where its patch is recognised; with Devious Devices NG
   the toggle is disabled and UBE is switched off on load.
+- Custom races wear UBE textures in UBE mode, not their own; races without a vanilla MorphRace need a `[Races]` entry.
 - "Racial Skin Variance - SPID" may conflict (not yet tested).
 - Expected to work with Race Compatibility SKSE and RaceMenu (untested; to be confirmed after the first in-game test).
 

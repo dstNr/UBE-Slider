@@ -519,7 +519,7 @@ namespace UBEComp::HeadFit {
         }
         const auto start = std::chrono::steady_clock::now();
         std::unordered_map<std::string, std::shared_ptr<Fit>> byPair;  // "vanilla|ube" mesh keys
-        for (auto* vanilla : Records::VanillaRaces()) {
+        for (auto* vanilla : Records::MappedRaces()) {
             const char* from = Records::DefaultFaceModel(vanilla, RE::SEX::kFemale);
             const char* to = Records::DefaultFaceModel(Records::UbeFor(vanilla), RE::SEX::kFemale);
             if (!from || !to) continue;

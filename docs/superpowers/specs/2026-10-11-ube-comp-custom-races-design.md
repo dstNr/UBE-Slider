@@ -37,6 +37,9 @@ Feature.
 - Eine der Testrassen: Kopf-Mesh mit eigener Textur, aber Vanilla-Geometrie (gleiche `.tri`,
   Partitionen und Knochen). Körper ist ein 3BA-Body. Ihre Vampir-Variante hat ebenfalls
   `MorphRace = NordRace`.
+- In derselben Modliste haben rund 60 reine NPC-Rassen (Dremora, Puppen, Doppelgänger, Varianten
+  aus Quest-Mods) ebenfalls eine Vanilla-`MorphRace`. Sie automatisch zuzuordnen brächte nichts und
+  kostete beim Start je ein Head-Fit-Paar; daher gilt Schritt 3 nur für Spieler-Rassen.
 - Rassenteile wie Schwanz oder Klauen sind Rüstungen, deren Addons meist `DefaultRace` und die
   `MorphRace` mit aufführen. Sie laufen wie jede Fremdrüstung durch `ArmorSelect`.
 
@@ -48,8 +51,9 @@ Für jede Rasse, die nicht aus `UBE_AllRace.esp` stammt, in dieser Reihenfolge:
    Rasse aus. Ein Ziel, das keine Rasse aus `UBE_AllRace.esp` ist, wird mit Warnung ignoriert;
    dann gelten die Schritte 2 und 3.
 2. **Vanilla-Regel** wie bisher (`Logic::UbeRaceEditorId`).
-3. **MorphRace:** Ergibt die Vanilla-Regel für die EditorID der `MorphRace` ein Ziel, gilt
-   dieses. Endet die EditorID der Rasse auf `Vampire` (ohne Rücksicht auf Groß-/Kleinschreibung)
+3. **MorphRace:** Nur für Rassen, die der Spieler haben kann: spielbar, oder die Vampir-Variante
+   einer spielbaren Rasse (EditorID `<spielbare EditorID>Vampire`). Ergibt die Vanilla-Regel für
+   die EditorID der `MorphRace` ein Ziel, gilt dieses. Endet die EditorID der Rasse auf `Vampire` (ohne Rücksicht auf Groß-/Kleinschreibung)
    und das Ziel nicht, wird zuerst `<Ziel>Vampire` versucht, dann das Ziel selbst.
 
 EditorIDs werden ohne Rücksicht auf Groß-/Kleinschreibung verglichen. Die Regel ist eine reine
@@ -75,7 +79,7 @@ RaceMenu-Schalter (`IsSupported`) folgen der Zuordnung von selbst.
 
 ## Tests
 
-- `test_logic.cpp`: ini-Vorrang, `none`, ungültiges ini-Ziel fällt auf die Regeln zurück,
+- `test_logic.cpp`: ini-Vorrang, `none`, NPC-Rasse nur per ini, ungültiges ini-Ziel fällt auf die Regeln zurück,
   Vanilla-Regel, MorphRace, Vampir-Bevorzugung mit Rückfall, Groß-/Kleinschreibung, Rasse ohne
   passende MorphRace.
 - Im Spiel (TESTING.md): eigene Rasse mit UBE an und aus, Vampir werden und heilen, Head Fit,

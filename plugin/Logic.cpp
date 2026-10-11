@@ -37,6 +37,20 @@ namespace UBEComp::Logic {
         return std::nullopt;
     }
 
+    std::vector<std::string> UbeRaceCandidates(std::string_view edid, std::string_view morphEdid, std::string_view ini,
+                                               bool playerRace) {
+        if (Lower(ini) == "none") return {};
+        std::vector<std::string> out;
+        if (!ini.empty()) out.emplace_back(ini);
+        if (auto own = UbeRaceEditorId(edid)) {
+            out.push_back(std::move(*own));
+        } else if (auto base = playerRace ? UbeRaceEditorId(morphEdid) : std::nullopt) {
+            if (Lower(edid).ends_with("vampire") && !base->ends_with("Vampire")) out.push_back(*base + "Vampire");
+            out.push_back(std::move(*base));
+        }
+        return out;
+    }
+
     std::string NormalizeMeshPath(std::string_view path) { return StripMeshes(Lower(path)); }
 
     Redirect PickRedirect(std::string_view normalized, const std::function<bool(const std::string&)>& exists) {
