@@ -40,9 +40,14 @@ namespace UBEComp::HeadFit {
             const RE::NiPoint3* data = nullptr;
             std::uint64_t sum = 0;
             std::vector<RE::NiPoint3> fitted;  // FOD content right after our write
-            std::vector<RE::NiPoint3> offset;  // the shape-space offsets we added
-            std::uint64_t head = 0;            // the UBE head and lashes they were fitted to (Tick's headSum)
-            bool provisional = false;          // the last offset put back at once, not yet fitted (Tick)
+            std::vector<RE::NiPoint3> offset;  // the shape-space offsets we added: fitOffset plus the head's move since
+            std::uint64_t head = 0;            // the UBE head and lashes the full fit was for (Tick's headSum)
+            std::uint64_t followed = 0;        // the head `offset` follows
+            bool provisional = false;          // FOD changed under us; the last offset was put back, a full fit is due
+            // The last full fit: its offsets, and each vertex bound to the head it was fitted to (followed until the next).
+            std::vector<RE::NiPoint3> fitOffset;
+            std::vector<ubeconv::HeadBinding> bind;
+            std::shared_ptr<const std::vector<ubeconv::Vector3>> boundHead;
         };
         std::unordered_map<const RE::BSGeometry*, Done> g_done;  // shape -> its FOD after our last write (engine notes §12.4)
         std::unordered_set<std::string> g_skipLogged;
@@ -193,7 +198,8 @@ namespace UBEComp::HeadFit {
         // long for a frame while a RaceMenu slider moves), written back by Commit on the main thread.
         struct Job {
             std::shared_ptr<Fit> fit;
-            Head head;
+            Head head;  // its verts moved into headVerts
+            std::shared_ptr<const std::vector<ubeconv::Vector3>> headVerts;
             float fadeStart = 0.0f, fadeEnd = 0.0f;
             struct Part {
                 const RE::BSGeometry* geo = nullptr;  // compared only, never dereferenced off the main thread
@@ -203,6 +209,7 @@ namespace UBEComp::HeadFit {
                 const ubeconv::PartHeights* measured = nullptr;  // nullptr: lashes, placed with FitLashes
                 std::vector<RE::NiPoint3> base;                  // FOD without our offset
                 std::vector<RE::NiPoint3> offset;                // shape space, the result
+                std::vector<ubeconv::HeadBinding> bind;          // the fitted vertices bound to the head
             };
             std::vector<Part> parts;
             bool failed = false;
@@ -213,22 +220,8 @@ namespace UBEComp::HeadFit {
         std::atomic_bool g_busy = false;    // a job is between Tick and Commit
         std::atomic_bool g_queued = false;  // a Tick task is queued
         std::atomic_bool g_raceMenu = false;  // RaceMenu is open: tick about every frame
-        int g_diagLines = 0;                  // RaceMenu diagnostics logged so far (capped)
-
-        // Whether the shown shape matches its FOD (first 64 vertices). RaceMenu diagnostics: a face slider showed fitted
-        // parts unfitted for a moment although their FOD kept our offset.
-        bool ShowsFod(RE::BSDynamicTriShape* geo, const RE::BSFaceGenBaseMorphExtraData* fod) {
-            auto& rt = geo->GetDynamicTrishapeRuntimeData();
-            RE::BSSpinLockGuard guard(rt.lock);
-            const auto* v = static_cast<const float*>(rt.dynamicData);
-            if (!v) return true;
-            const std::uint32_t n = std::min({rt.dataSize / 16, fod->vertexCount, 64u});
-            for (std::uint32_t i = 0; i < n; ++i) {
-                const auto& f = fod->vertexData[i];
-                if (std::abs(v[4 * i] - f.x) + std::abs(v[4 * i + 1] - f.y) + std::abs(v[4 * i + 2] - f.z) > 0.01f) return false;
-            }
-            return true;
-        }
+        std::uint64_t g_lastHead = 0;                           // main thread: the head seen by the last tick
+        std::chrono::steady_clock::time_point g_headSince;    // and since when
 
         using Parts = std::unordered_map<std::string_view, RE::BGSHeadPart*>;
 
@@ -310,10 +303,11 @@ namespace UBEComp::HeadFit {
             return head;
         }
 
-        // Main thread: queues a job for every eligible shape whose FOD or UBE head changed since our last write.
-        // A RaceMenu face slider rebuilds the FOD of the parts it morphs, which drops our offset, and shows other parts
-        // unfitted although their FOD keeps it (second in-game test). So on every change: a rebuilt part gets its last
-        // offset back at once (provisional, the job refines it) and every fitted part is shown from its FOD again.
+        // Main thread: keeps every eligible shape on the player's UBE head. A face slider moves the head in every frame
+        // while it is dragged, and a full fit takes 30 ms or more (in game, 4 parts), so a part whose head moved first
+        // follows the head's move at once (its vertices are bound to the head of the last full fit; microseconds). A part
+        // whose FOD changed under us gets its last offset back at once. The full fit runs on the ticker thread once the
+        // head has held still for 200 ms; its result differs from the followed one only slightly.
         void Tick() {
             g_queued = false;
             try {
@@ -330,12 +324,14 @@ namespace UBEComp::HeadFit {
                 const auto parts = PlayerParts(player);
                 auto head = PlayerHead(*fit, face, parts);
                 if (!head) return;
+                const auto now = std::chrono::steady_clock::now();
+                if (head->sum != g_lastHead) {
+                    g_lastHead = head->sum;
+                    g_headSince = now;
+                }
 
                 auto job = std::make_shared<Job>();
                 std::unordered_set<const RE::BSGeometry*> seen;
-                std::vector<RE::NiAVObject*> current;  // fitted shapes whose FOD still holds our last write
-                std::vector<RE::NiAVObject*> stale;    // of those, shown without their FOD (RaceMenu only)
-                std::size_t predicted = 0;
                 for (auto& child : face->GetChildren()) {
                     const auto it = child ? parts.find(child->name.c_str()) : parts.end();
                     if (it == parts.end() || Records::UbeMade(it->second)) continue;
@@ -360,35 +356,34 @@ namespace UBEComp::HeadFit {
                     const auto last = g_done.find(geo);
                     const Done* prev = last != g_done.end() ? &last->second : nullptr;
                     const bool held = prev && prev->data == fod->vertexData && prev->sum == sum;
-                    if (held) current.push_back(geo);
-                    if (held && g_raceMenu && !ShowsFod(geo, fod)) stale.push_back(geo);
-                    if (held && !prev->provisional && prev->head == head->sum) continue;
+                    if (held && !prev->provisional && prev->head == head->sum && prev->followed == head->sum) continue;
                     auto base = Base(fod, prev);
-                    if (prev && !held && prev->offset.size() == base.size()) {
-                        Done guess{fod->vertexData};
-                        guess.offset = prev->offset;
-                        for (std::size_t i = 0; i < base.size(); ++i) fod->vertexData[i] = base[i] + guess.offset[i];
-                        guess.fitted.assign(fod->vertexData, fod->vertexData + fod->vertexCount);
-                        guess.sum = sum = Checksum(fod->vertexData, fod->vertexCount);
-                        guess.provisional = true;
-                        g_done[geo] = std::move(guess);  // prev is gone from here on
+                    if (prev && (!held || prev->followed != head->sum) && prev->offset.size() == base.size()) {
+                        Done next = *prev;
+                        if (next.boundHead && next.boundHead->size() == head->verts.size() && next.fitOffset.size() == base.size() &&
+                            next.bind.size() == base.size()) {
+                            const auto move = ubeconv::FollowHead(next.bind, fit->ubeTris, *next.boundHead, head->verts);
+                            const auto toShape = toBone->Invert();
+                            for (std::size_t i = 0; i < base.size(); ++i) {
+                                next.offset[i] = next.fitOffset[i] + toShape.rotate * (RE::NiPoint3(move[i].x, move[i].y, move[i].z) * toShape.scale);
+                            }
+                        }
+                        next.data = fod->vertexData;
+                        for (std::size_t i = 0; i < base.size(); ++i) fod->vertexData[i] = base[i] + next.offset[i];
+                        next.fitted.assign(fod->vertexData, fod->vertexData + fod->vertexCount);
+                        next.sum = sum = Checksum(fod->vertexData, fod->vertexCount);
+                        next.followed = head->sum;
+                        next.provisional = prev->provisional || !held;
+                        g_done[geo] = std::move(next);  // prev is gone from here on
                         UpdateModelFace(geo);
-                        ++predicted;
                     }
-                    job->parts.push_back({geo, fod->vertexData, sum, *toBone, measured ? &**measured : nullptr, std::move(base), {}});
+                    job->parts.push_back({geo, fod->vertexData, sum, *toBone, measured ? &**measured : nullptr, std::move(base), {}, {}});
                 }
                 std::erase_if(g_done, [&](const auto& e) { return !seen.contains(e.first); });
-                if ((predicted || !stale.empty()) && g_diagLines < 300) {
-                    ++g_diagLines;
-                    logger::info("HeadFit: RaceMenu: {} parts rebuilt (last offset put back), {} fitted parts shown without "
-                                 "their FOD, {} to refit",
-                                 predicted, stale.size(), job->parts.size());
-                }
-                for (auto* geo : job->parts.empty() ? stale : current) UpdateModelFace(geo);
-                if (job->parts.empty()) return;
-                if (g_busy) return;  // the running job's Commit comes first; provisional parts go into the next job
+                if (job->parts.empty() || g_busy || now - g_headSince < std::chrono::milliseconds(200)) return;
                 const auto& s = State::GetSettings();
                 job->fit = fit;
+                job->headVerts = std::make_shared<const std::vector<ubeconv::Vector3>>(std::move(head->verts));
                 job->head = std::move(*head);
                 job->fadeStart = s.headFitFadeStart;
                 job->fadeEnd = s.headFitFadeEnd;
@@ -402,18 +397,20 @@ namespace UBEComp::HeadFit {
             }
         }
 
-        // Ticker thread: the shape-space offsets of every part of the job.
+        // Ticker thread: the shape-space offsets of every part of the job, and its fitted vertices bound to the head.
         void Compute(Job& job) {
             try {
-                const ubeconv::HeadSurface ube(std::move(job.head.verts), job.fit->ubeTris);
+                const ubeconv::HeadSurface ube(*job.headVerts, job.fit->ubeTris);
                 for (auto& part : job.parts) {
                     const auto verts = HeadBone(part.toBone, part.base.data(), part.base.size());
                     const auto fit = part.measured ? ubeconv::FitPart(ube, *part.measured, verts, job.fadeStart, job.fadeEnd)
                                                    : ubeconv::FitLashes(verts, job.head.lashes);
                     const auto toShape = part.toBone.Invert();
                     part.offset.resize(fit.size());
+                    part.bind.resize(fit.size());
                     for (std::size_t i = 0; i < fit.size(); ++i) {
                         part.offset[i] = toShape.rotate * (RE::NiPoint3(fit[i].x, fit[i].y, fit[i].z) * toShape.scale);
+                        part.bind[i] = ube.Bind(verts[i] + fit[i], job.fadeStart, job.fadeEnd);
                     }
                 }
             } catch (const std::exception& e) {
@@ -445,8 +442,11 @@ namespace UBEComp::HeadFit {
                             continue;
                         }
                         Done next{fod->vertexData};
-                        next.head = job->head.sum;
+                        next.head = next.followed = job->head.sum;
                         next.offset = std::move(part->offset);
+                        next.fitOffset = next.offset;
+                        next.bind = std::move(part->bind);
+                        next.boundHead = job->headVerts;
                         for (std::size_t i = 0; i < next.offset.size(); ++i) fod->vertexData[i] = part->base[i] + next.offset[i];
                         next.fitted.assign(fod->vertexData, fod->vertexData + fod->vertexCount);
                         next.sum = Checksum(fod->vertexData, fod->vertexCount);

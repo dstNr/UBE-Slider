@@ -114,6 +114,12 @@ nicht kompatibel (Spec C). Alle anderen Typen sind sichtbar. UBE aus: unverände
   Eingaben; gerechnet wird im Ticker-Thread. Zurückgeschrieben wird im Haupt-Thread nur auf Shapes, deren FOD und UBE-Kopf
   noch dem Stand der Kopie entsprechen; sonst passt der nächste Takt neu an. Solange ein Slider bewegt wird, wird so
   nichts geschrieben, kurz nach dem Loslassen einmal.
+- **Teile folgen dem Kopf (vierter und fünfter Spieltest).** Beim Ziehen eines Gesichts-Sliders flackerten Brauen, Haare
+  und Narben. Diagnose im Spiel: RaceMenu ändert dabei nur den Kopf, nicht die FOD der Teile; die Teile hingen bis zum
+  nächsten vollen Fit hinterher. Jetzt bindet der volle Fit jeden Vertex an den nächsten Punkt des UBE-Kopfes (Dreieck,
+  baryzentrische Gewichte, Abklingen über die Höhe wie beim Fit). Bewegt sich der Kopf, folgt jedes Teil im selben Takt
+  dessen Bewegung (`FollowHead`, Mikrosekunden). Der volle Fit läuft erst, wenn der Kopf 200 ms stillsteht. Solange
+  RaceMenu offen ist, läuft der Takt alle 10 ms statt alle 100 ms.
 
 ## Offene Punkte für den Plan
 

@@ -76,37 +76,78 @@ HeadSurface::HeadSurface(std::vector<Vector3> verts, const std::vector<nifly::Tr
     }
 }
 
-float HeadSurface::Height(const Vector3& p, Vector3* normal) const {
+void HeadSurface::Closest(const Vector3& p, std::uint32_t& tri, std::array<float, 3>& w, float& distance, bool& open) const {
     const auto& v = index_.Points();
-    float best = std::numeric_limits<float>::max();
-    Vector3 point, n;
-    bool open = false;
+    distance = std::numeric_limits<float>::max();
+    open = false;
     for (const auto i : index_.Nearest(p, 8)) {
         for (const auto t : incident_[i]) {
-            const auto& tri = tris_[t];
-            const auto w = ClosestOnTriangle(p, v[tri.p1], v[tri.p2], v[tri.p3]);
-            const auto c = v[tri.p1] * w[0] + v[tri.p2] * w[1] + v[tri.p3] * w[2];
-            const float d = c.DistanceTo(p);
-            if (d < best) {
-                best = d;
-                point = c;
-                n = normals_[tri.p1] * w[0] + normals_[tri.p2] * w[1] + normals_[tri.p3] * w[2];
+            const auto& f = tris_[t];
+            const auto b = ClosestOnTriangle(p, v[f.p1], v[f.p2], v[f.p3]);
+            const float d = (v[f.p1] * b[0] + v[f.p2] * b[1] + v[f.p3] * b[2]).DistanceTo(p);
+            if (d < distance) {
+                distance = d;
+                tri = t;
+                w = b;
                 // On an edge or a corner (a zero weight) whose vertices are all open.
-                open = (w[0] == 0 || w[1] == 0 || w[2] == 0) && (w[0] == 0 || open_[tri.p1]) &&
-                       (w[1] == 0 || open_[tri.p2]) && (w[2] == 0 || open_[tri.p3]);
+                open = (b[0] == 0 || b[1] == 0 || b[2] == 0) && (b[0] == 0 || open_[f.p1]) &&
+                       (b[1] == 0 || open_[f.p2]) && (b[2] == 0 || open_[f.p3]);
             }
         }
     }
+}
+
+float HeadSurface::Height(const Vector3& p, Vector3* normal) const {
+    const auto& v = index_.Points();
+    std::uint32_t t = 0;
+    std::array<float, 3> w{};
+    float best = 0.0f;
+    bool open = false;
+    Closest(p, t, w, best, open);
+    const auto& f = tris_[t];
+    const auto point = v[f.p1] * w[0] + v[f.p2] * w[1] + v[f.p3] * w[2];
+    auto n = normals_[f.p1] * w[0] + normals_[f.p2] * w[1] + normals_[f.p3] * w[2];
     n.Normalize();
     if (normal) *normal = n;
     if (open) return std::numeric_limits<float>::quiet_NaN();
     return (p - point).dot(n) < 0.0f ? -best : best;
 }
 
+namespace {
+    // 1 up to fadeStart, linear to 0 at fadeEnd.
+    float Fade(float d, float fadeStart, float fadeEnd) {
+        return d <= fadeStart ? 1.0f : d >= fadeEnd ? 0.0f : (fadeEnd - d) / (fadeEnd - fadeStart);
+    }
+}
+
+HeadBinding HeadSurface::Bind(const Vector3& p, float fadeStart, float fadeEnd) const {
+    HeadBinding b;
+    float d = 0.0f;
+    bool open = false;
+    Closest(p, b.tri, b.w, d, open);
+    b.follow = Fade(d, fadeStart, fadeEnd);
+    return b;
+}
+
+std::vector<Vector3> FollowHead(const std::vector<HeadBinding>& bind, const std::vector<nifly::Triangle>& tris,
+                                const std::vector<Vector3>& from, const std::vector<Vector3>& to) {
+    if (from.size() != to.size()) throw std::invalid_argument("FollowHead: the heads differ in vertex count");
+    std::vector<Vector3> out(bind.size());
+    for (std::size_t i = 0; i < bind.size(); ++i) {
+        const auto& b = bind[i];
+        if (b.follow == 0.0f) continue;
+        if (b.tri >= tris.size()) throw std::invalid_argument("FollowHead: bad triangle");
+        const auto& f = tris[b.tri];
+        if (f.p1 >= to.size() || f.p2 >= to.size() || f.p3 >= to.size()) throw std::invalid_argument("FollowHead: bad triangle");
+        out[i] = ((to[f.p1] - from[f.p1]) * b.w[0] + (to[f.p2] - from[f.p2]) * b.w[1] + (to[f.p3] - from[f.p3]) * b.w[2]) * b.follow;
+    }
+    return out;
+}
+
 Vector3 FitOffset(const HeadSurface& ube, const Vector3& p, float height, float fadeStart, float fadeEnd) {
     const float d = std::fabs(height);
     if (std::isnan(d)) return {};
-    const float fade = d <= fadeStart ? 1.0f : d >= fadeEnd ? 0.0f : (fadeEnd - d) / (fadeEnd - fadeStart);
+    const float fade = Fade(d, fadeStart, fadeEnd);
     if (fade == 0.0f) return {};
     Vector3 n;
     const float now = ube.Height(p, &n);

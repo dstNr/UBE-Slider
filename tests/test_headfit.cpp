@@ -72,6 +72,25 @@ TEST(HeadSurface_OpenEdgeHasNoHeight) {
     CHECK(o.x == 0.0f && o.y == 0.0f && o.z == 0.0f);
 }
 
+TEST(FollowHead_MovesBoundPointsWithTheHead) {
+    auto m = SphereMesh(10.0f, 24, 48);
+    const HeadSurface head(m.verts, m.tris);
+    const std::vector<Vector3> points{Vector3(0.1f, 0.2f, 10.5f), Vector3(0.0f, 0.3f, 14.0f), Vector3(0.0f, 0.0f, 30.0f)};
+    std::vector<HeadBinding> bind;
+    for (const auto& p : points) bind.push_back(head.Bind(p, 2.0f, 6.0f));
+    CHECK_NEAR(bind[0].follow, 1.0f, 1e-6f);
+    CHECK_NEAR(bind[1].follow, 0.5f, 0.02f);  // 4 above the skin: halfway through the fade
+    CHECK(bind[2].follow == 0.0f);
+    // The top of the head rises by 1 (a slider), the rest stays.
+    auto to = m.verts;
+    for (auto& v : to) v.z += v.z > 8.0f ? 1.0f : 0.0f;
+    const auto move = FollowHead(bind, head.Triangles(), m.verts, to);
+    CHECK_NEAR(move[0].z, 1.0f, 1e-4f);
+    CHECK_NEAR(move[1].z, 0.5f, 0.02f);
+    CHECK(Length(move[2]) == 0.0f);
+    CHECK_NEAR(Length(FollowHead(bind, head.Triangles(), m.verts, m.verts)[0]), 0.0f, 1e-6f);
+}
+
 TEST(FitOffset_KeepsTheHeightOverTheNewHead) {
     const auto vanilla = Sphere(10.0f), ube = Sphere(11.0f);
     for (const auto& p : {Vector3(0.1f, 0.2f, 10.01f), Vector3(7.08f, 0.0f, 7.08f), Vector3(0.0f, -9.5f, 0.0f)}) {

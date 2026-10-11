@@ -201,6 +201,14 @@ std::vector<ShapeClearance> Clearance(const std::filesystem::path& nif, const Sl
 // ---- Head fit (Spec E) ----
 // A head mesh for closest-point queries, in head-bone space (see HeadBoneVerts). Normals point out of the head:
 // the winding is flipped if the mesh encloses a negative volume.
+// A point bound to a head surface: the closest head triangle, the barycentric weights of the closest point on it, and
+// how much the point follows the head there (1 near the skin, fading with the distance).
+struct HeadBinding {
+    std::uint32_t tri = 0;
+    std::array<float, 3> w{};
+    float follow = 0.0f;
+};
+
 class HeadSurface {
 public:
     // Throws std::invalid_argument if there are no vertices or triangles, or a triangle index is out of range.
@@ -209,8 +217,15 @@ public:
     // (interpolated vertex) normal there. Searches the triangles around the 8 nearest vertices. NaN if that point
     // lies on an open edge (neck, eye and mouth holes): there the sign is unreliable.
     float Height(const Vector3& p, Vector3* normal = nullptr) const;
+    // p's closest surface point; follow: 1 up to fadeStart from the surface, linear to 0 at fadeEnd. Open edges count
+    // too: lashes on the eye rim follow the lids.
+    HeadBinding Bind(const Vector3& p, float fadeStart, float fadeEnd) const;
+    const std::vector<nifly::Triangle>& Triangles() const { return tris_; }
 
 private:
+    // The closest surface point: triangle, weights, distance; `open` if it lies on an open edge.
+    void Closest(const Vector3& p, std::uint32_t& tri, std::array<float, 3>& w, float& distance, bool& open) const;
+
     PointIndex index_;
     std::vector<nifly::Triangle> tris_;
     std::vector<std::vector<std::uint32_t>> incident_;  // per vertex: its triangles
@@ -239,6 +254,11 @@ std::vector<Vector3> FitPart(const HeadSurface& ube, const PartHeights& part, co
 // each side's bounding box onto the reference side's. The vanilla head has closed lids and UBE open eyes, so the
 // skin height does not place lashes. Zero for a side either shape lacks.
 std::vector<Vector3> FitLashes(const std::vector<Vector3>& lashes, const std::vector<Vector3>& reference);
+// Moves of bound points when the head (`tris`) goes from `from` to `to` (same vertex order): each point follows the
+// move of its bound surface point, times its `follow`. A face slider moves the head every frame while it is dragged;
+// this keeps the parts on it until a full fit can run.
+std::vector<Vector3> FollowHead(const std::vector<HeadBinding>& bind, const std::vector<nifly::Triangle>& tris,
+                                const std::vector<Vector3>& from, const std::vector<Vector3>& to);
 // The shape with the most vertices (a head nif's head shape); nullptr if the nif has none.
 nifly::NiShape* LargestShape(nifly::NifFile& nif);
 // Head parts share the space of the head bone: .nif positions through the shape's skin-to-bone transform of
