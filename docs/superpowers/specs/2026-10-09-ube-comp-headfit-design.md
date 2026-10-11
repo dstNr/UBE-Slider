@@ -122,6 +122,9 @@ nicht kompatibel (Spec C). Alle anderen Typen sind sichtbar. UBE aus: unverände
   RaceMenu offen ist, läuft der Takt alle 10 ms statt alle 100 ms. Auf AE folgen die Teile zusätzlich im selben Frame:
   ein Hook auf den Aufruf der Slider-Morphs (AE 26831+0x27 → 26845, engine-notes §10.1 W3; RaceMenus Chargen-Slider und
   SKEEs `SetMorph`) führt den Takt direkt nach dem Morph aus. Installiert nur, wenn dort ein Aufruf genau auf 26845 steht.
+  Beim Folgen zählt die Lage nach dem letzten vollen Fit plus die Kopfbewegung; der eigene Chargen-Morph eines Teils
+  (Brauen haben einen) bleibt dabei außen vor, sonst bewegten sich die Brauen doppelt. Solange RaceMenu offen ist, bekommen
+  nur neue Teile einen vollen Fit, die übrigen beim Schließen des Menüs: sonst sprangen die Teile bei jeder Slider-Pause.
 
 ## Offene Punkte für den Plan
 

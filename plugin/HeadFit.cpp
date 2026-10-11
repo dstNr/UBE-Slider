@@ -41,12 +41,13 @@ namespace UBEComp::HeadFit {
             const RE::NiPoint3* data = nullptr;
             std::uint64_t sum = 0;
             std::vector<RE::NiPoint3> fitted;  // FOD content right after our write
-            std::vector<RE::NiPoint3> offset;  // the shape-space offsets we added: fitOffset plus the head's move since
+            std::vector<RE::NiPoint3> offset;  // the shape-space offsets we added: content minus our base
             std::uint64_t head = 0;            // the UBE head and lashes the full fit was for (Tick's headSum)
             std::uint64_t followed = 0;        // the head `offset` follows
             bool provisional = false;          // FOD changed under us; the last offset was put back, a full fit is due
-            // The last full fit: its offsets, and each vertex bound to the head it was fitted to (followed until the next).
-            std::vector<RE::NiPoint3> fitOffset;
+            // The last full fit: FOD right after it, and each vertex bound to the head it was fitted to (followed until the
+            // next full fit).
+            std::vector<RE::NiPoint3> fullFitted;
             std::vector<ubeconv::HeadBinding> bind;
             std::shared_ptr<const std::vector<ubeconv::Vector3>> boundHead;
         };
@@ -305,10 +306,12 @@ namespace UBEComp::HeadFit {
         }
 
         // Main thread: keeps every eligible shape on the player's UBE head. A face slider moves the head in every frame
-        // while it is dragged, and a full fit takes 30 ms or more (in game, 4 parts), so a part whose head moved first
-        // follows the head's move at once (its vertices are bound to the head of the last full fit; microseconds). A part
-        // whose FOD changed under us gets its last offset back at once. The full fit runs on the ticker thread once the
-        // head has held still for 200 ms; its result differs from the followed one only slightly.
+        // while it is dragged, and a full fit takes 30 ms or more (in game, 4 parts), so a fitted part follows the head:
+        // its position after the last full fit plus the move of the head under each vertex since then (microseconds).
+        // The part's own chargen morph (brows have one) is left out while following: on top of the head's move it moved
+        // the brows twice. While RaceMenu is open, only new parts get a full fit, so the parts do not jump at every pause
+        // of a slider; the others get it once the menu is closed. The full fit runs on the ticker thread once the head
+        // has held still for 200 ms. Called each tick and right after every slider morph (ApplySliderMorphHook).
         void Tick() {
             g_queued = false;
             try {
@@ -361,12 +364,13 @@ namespace UBEComp::HeadFit {
                     auto base = Base(fod, prev);
                     if (prev && (!held || prev->followed != head->sum) && prev->offset.size() == base.size()) {
                         Done next = *prev;
-                        if (next.boundHead && next.boundHead->size() == head->verts.size() && next.fitOffset.size() == base.size() &&
+                        if (next.boundHead && next.boundHead->size() == head->verts.size() && next.fullFitted.size() == base.size() &&
                             next.bind.size() == base.size()) {
                             const auto move = ubeconv::FollowHead(next.bind, fit->ubeTris, *next.boundHead, head->verts);
                             const auto toShape = toBone->Invert();
                             for (std::size_t i = 0; i < base.size(); ++i) {
-                                next.offset[i] = next.fitOffset[i] + toShape.rotate * (RE::NiPoint3(move[i].x, move[i].y, move[i].z) * toShape.scale);
+                                next.offset[i] = next.fullFitted[i] - base[i] +
+                                                 toShape.rotate * (RE::NiPoint3(move[i].x, move[i].y, move[i].z) * toShape.scale);
                             }
                         }
                         next.data = fod->vertexData;
@@ -378,7 +382,9 @@ namespace UBEComp::HeadFit {
                         g_done[geo] = std::move(next);  // prev is gone from here on
                         UpdateModelFace(geo);
                     }
-                    job->parts.push_back({geo, fod->vertexData, sum, *toBone, measured ? &**measured : nullptr, std::move(base), {}, {}});
+                    if (!prev || !g_raceMenu) {
+                        job->parts.push_back({geo, fod->vertexData, sum, *toBone, measured ? &**measured : nullptr, std::move(base), {}, {}});
+                    }
                 }
                 std::erase_if(g_done, [&](const auto& e) { return !seen.contains(e.first); });
                 if (job->parts.empty() || g_busy || now - g_headSince < std::chrono::milliseconds(200)) return;
@@ -445,11 +451,12 @@ namespace UBEComp::HeadFit {
                         Done next{fod->vertexData};
                         next.head = next.followed = job->head.sum;
                         next.offset = std::move(part->offset);
-                        next.fitOffset = next.offset;
+
                         next.bind = std::move(part->bind);
                         next.boundHead = job->headVerts;
                         for (std::size_t i = 0; i < next.offset.size(); ++i) fod->vertexData[i] = part->base[i] + next.offset[i];
                         next.fitted.assign(fod->vertexData, fod->vertexData + fod->vertexCount);
+                        next.fullFitted = next.fitted;
                         next.sum = Checksum(fod->vertexData, fod->vertexCount);
                         g_done[geo] = std::move(next);
                         UpdateModelFace(geo);
