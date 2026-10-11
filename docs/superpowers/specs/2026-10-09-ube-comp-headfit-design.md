@@ -119,7 +119,9 @@ nicht kompatibel (Spec C). Alle anderen Typen sind sichtbar. UBE aus: unverände
   nächsten vollen Fit hinterher. Jetzt bindet der volle Fit jeden Vertex an den nächsten Punkt des UBE-Kopfes (Dreieck,
   baryzentrische Gewichte, Abklingen über die Höhe wie beim Fit). Bewegt sich der Kopf, folgt jedes Teil im selben Takt
   dessen Bewegung (`FollowHead`, Mikrosekunden). Der volle Fit läuft erst, wenn der Kopf 200 ms stillsteht. Solange
-  RaceMenu offen ist, läuft der Takt alle 10 ms statt alle 100 ms.
+  RaceMenu offen ist, läuft der Takt alle 10 ms statt alle 100 ms. Auf AE folgen die Teile zusätzlich im selben Frame:
+  ein Hook auf den Aufruf der Slider-Morphs (AE 26831+0x27 → 26845, engine-notes §10.1 W3; RaceMenus Chargen-Slider und
+  SKEEs `SetMorph`) führt den Takt direkt nach dem Morph aus. Installiert nur, wenn dort ein Aufruf genau auf 26845 steht.
 
 ## Offene Punkte für den Plan
 

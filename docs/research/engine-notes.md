@@ -495,7 +495,7 @@ Consequence for the swap [I]: it must replace the model path **and** the three `
 | W2 AE 27063+0xBE and +0xE6 (0x43D79E `e8 ed fc ff ff`, 0x43D7C6 `e8 c5 fc ff ff`) | AE 27061 `void (Actor* actor, BGSHeadPart* part)`; it gets the face node via vfunc 0x61 (`GetFaceNodeSkinned`, CL `include/RE/T/TESObjectREFR.h:277`) and the NPC via AE 37683 | single-part rebuild (26836, 24714, 26838) |
 | W3 AE 26831+0x27 (0x4329C7 `e8 d4 18 00 00`) | AE 26845 `void (TESNPC* npc, Ctx* c)`, `Ctx { BSFaceGenNiNode* faceNode; TESNPC* npc; BSFixedString* morph; float relative; }` (built at 26831+0x0D..0x22) | slider morphs on all parts (chargen menu, SKEE `SetMorph`) |
 
-- All three are intact E8 calls on 1.7.104 [V]. Known conflicts: none. SKEE patches 26835+0xB7, 27061+0x7E, 26836+0x124 and the entry of 26838; RSW patches 26837+0x7D. All of these sites are different from W1–W3.
+- All three are intact E8 calls on 1.7.104 [V]. W3 is hooked by HeadFit (plan 5) so parts follow a slider morph in the same frame; the hook checks the E8 and its target 26845 at install. Known conflicts: none. SKEE patches 26835+0xB7, 27061+0x7E, 26836+0x124 and the entry of 26838; RSW patches 26837+0x7D. All of these sites are different from W1–W3.
 - SE: W1's function AE 25366 has no SE ID; W2's caller AE 27063 = SE 26468 [I: next ID after the 27061/26466 pair, plus a matching 0x70-byte function between them]; W3's AE 26831 = SE 26252 [V: SKEE-SE `:101` `FaceGenApplyMorph(0x3D2220)` = VRAL SE 26252, SKEE-1170 `:125` 26831]. No SE offsets.
 
 ### §10.3 Thread safety of variant (b)

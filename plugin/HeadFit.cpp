@@ -2,6 +2,7 @@
 
 #include "BodySwap.h"
 #include "GameFiles.h"
+#include "Hook.h"
 #include "Logic.h"
 #include "Records.h"
 #include "Seh.h"
@@ -463,6 +464,45 @@ namespace UBEComp::HeadFit {
             }
             g_busy = false;
         }
+
+        // Slider morphs on all parts of a face (RaceMenu's chargen sliders, SKEE's SetMorph): AE 26831+0x27 calls
+        // AE 26845 (engine notes §10.1, W3). The parts follow the head right after the morph, in the same frame.
+        struct SliderMorph {
+            RE::NiNode* faceNode;
+            RE::TESNPC* npc;
+            RE::BSFixedString* morph;
+            float relative;
+        };
+        using ApplySliderMorph = void(RE::TESNPC*, SliderMorph*);
+        ApplySliderMorph* g_applySliderMorph = nullptr;
+        std::thread::id g_mainThread;
+
+        void ApplySliderMorphHook(RE::TESNPC* npc, SliderMorph* ctx) {
+            g_applySliderMorph(npc, ctx);
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            if (!ctx || !player || std::this_thread::get_id() != g_mainThread ||
+                static_cast<const void*>(ctx->faceNode) != static_cast<const void*>(player->GetFaceNode())) {
+                return;
+            }
+            Tick();
+        }
+
+        void InstallSliderHook() {
+            if (!REL::Module::IsAE()) {
+                logger::info("Hook SliderMorph: no SE offset known, parts follow the head on the next tick");
+                return;
+            }
+            const auto site = REL::ID(26831).address() + 0x27;
+            const auto* code = reinterpret_cast<const std::uint8_t*>(site);
+            const auto target = site + 5 + *reinterpret_cast<const std::int32_t*>(site + 1);
+            if (code[0] != 0xE8 || target != REL::ID(26845).address()) {
+                logger::error("Hook SliderMorph: unexpected code at {:X} ({}), skipped", site - REL::Module::get().base(),
+                              Hook::HexDump({code, 5}));
+                return;
+            }
+            g_applySliderMorph = reinterpret_cast<ApplySliderMorph*>(
+                Hook::WriteCallChecked(site, reinterpret_cast<std::uintptr_t>(&ApplySliderMorphHook), "SliderMorph"));
+        }
     }  // namespace
 
     void Install() {
@@ -498,6 +538,8 @@ namespace UBEComp::HeadFit {
             return;
         }
         logger::info("HeadFit: {} head mesh pairs, {} races ({} ms)", byPair.size(), g_fits.size(), ms);
+        g_mainThread = std::this_thread::get_id();  // kDataLoaded runs on the main thread
+        InstallSliderHook();
         std::thread([] {
             for (;;) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(g_raceMenu ? 10 : 100));
