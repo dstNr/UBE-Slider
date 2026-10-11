@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cctype>
 #include <cstring>
 #include <string>
@@ -90,6 +91,34 @@ namespace UBEComp::Records {
                 }
             }
         }
+
+        // UBE's skin addons have no first-person models: in first person nothing is drawn. Take those of the vanilla
+        // skin addon for the same body part (lowest slot); each first-person mesh brings its own textures.
+        void PatchFirstPerson() {
+            const RE::TESRace* donor = nullptr;  // lowest form ID, so the pick does not depend on map order
+            for (const auto& [race, ube] : g_map) {
+                if (race->skin && Logic::UbeRaceEditorId(race->GetFormEditorID()) && (!donor || race->formID < donor->formID))
+                    donor = race;
+            }
+            if (!donor) return;
+            const auto lowestSlot = [](const RE::TESObjectARMA* aa) { return std::countr_zero(aa->GetSlotMask().underlying()); };
+            std::size_t patched = 0;
+            for (auto* aa : g_skin->armorAddons) {
+                if (!IsUbeAddon(aa)) continue;  // the skin also holds vanilla addons (elves, beasts, horses)
+                for (std::size_t sex = 0; sex < RE::SEXES::kTotal; ++sex) {
+                    const char* own = aa->bipedModel1stPersons[sex].GetModel();
+                    if (own && *own) continue;
+                    for (const auto* from : donor->skin->armorAddons) {
+                        const char* model = from ? from->bipedModel1stPersons[sex].GetModel() : nullptr;
+                        if (!model || !*model || lowestSlot(from) != lowestSlot(aa)) continue;
+                        aa->bipedModel1stPersons[sex].SetModel(model);
+                        ++patched;
+                        break;
+                    }
+                }
+            }
+            logger::info("Records: {} first-person models taken from {}", patched, donor->skin->GetFormEditorID());
+        }
     }  // namespace
 
     bool Init() {
@@ -162,6 +191,7 @@ namespace UBEComp::Records {
         RecordMenuParts();
         PatchHeadParts();
         PatchSkinAddons();
+        PatchFirstPerson();
         g_enabled = true;
         return true;
     }

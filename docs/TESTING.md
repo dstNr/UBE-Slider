@@ -223,6 +223,7 @@ Outfit Studio.
 | Load with the `races.ini` entry in place (RaceMenu open in UBE mode). | UBE face sliders listed (path `:UBE_AllRace.esp\sliders\...` resolves across plugin folders). | | P4 |
 | Save and load in UBE-on and UBE-off states. | State is kept in both. | | |
 | Start with UBE not installed or disabled. | Clean off, no crash (see section 0). | | |
+| UBE on, vanilla first person (no first-person body mod, or such a mod switched off), naked and in clothes. | Arms and hands visible; log `Records: N first-person models taken from SkinNaked` (N = 4: torso and hands, both sexes). | | P5 |
 
 ## 2. Faces and tints
 
