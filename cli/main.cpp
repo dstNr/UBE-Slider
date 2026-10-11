@@ -55,6 +55,8 @@ namespace {
         std::fprintf(stderr,
                      "usage:\n"
                      "  ubeconv-cli inspect <nif|tri>\n"
+                     "  ubeconv-cli bones <nif> [max height]\n"
+                     "  ubeconv-cli morphclip <nif> <tri> [value | <preset.xml> [weight]]\n"
                      "  ubeconv-cli refsign --root <BodySlide dir> [--root ...]\n"
                      "  ubeconv-cli convert --root <dir> [--root ...] <in.nif> <out.nif> <out.tri> <bodyTriPath> [--cut D]\n"
                      "  ubeconv-cli compare <a.nif> <b.nif>\n"
@@ -209,7 +211,8 @@ namespace {
     // Per bone, the skin-to-bone translation of every shape that uses it: shapes of one outfit bound in different
     // poses (3BA clothes next to a UBE body) deform apart in game.
     int BonesCmd(const Args& a) {
-        if (a.positional.size() != 1) return Usage();
+        if (a.positional.empty() || a.positional.size() > 2) return Usage();
+        const float maxZ = a.positional.size() == 2 ? std::stof(a.positional[1]) : std::numeric_limits<float>::max();
         nifly::NifFile nif;
         if (nif.Load(a.positional[0]) != 0) throw std::runtime_error("cannot load " + a.positional[0]);
         std::map<std::string, std::vector<std::string>> rows;
@@ -263,7 +266,7 @@ namespace {
             std::map<std::string, double> diff;
             std::size_t near = 0;
             for (std::uint32_t i = 0; i < verts.size(); ++i) {
-                if (index.NearestDistance(verts[i]) > 2.0f) continue;
+                if (verts[i].z > maxZ || index.NearestDistance(verts[i]) > 2.0f) continue;
                 ++near;
                 const auto j = index.Query(verts[i], 1).front().index;
                 std::set<std::string> names;
@@ -364,12 +367,14 @@ namespace {
         }
         return 0;
     }
-    // Do the converted shapes follow the body under each RaceMenu morph? Per morph at `value`, the vertices of the
-    // other shapes inside the morphed body (the converted body shape, !UBE texture), against none at 0.
+    // Do the converted shapes follow the body under the RaceMenu morphs? The vertices of the other shapes inside the
+    // morphed body (the converted body shape, !UBE texture) by height: at rest, then per morph at `value`, or for a
+    // BodySlide preset (.xml) at weight `value` (0..1).
     int MorphClipCmd(const Args& a) {
-        if (a.positional.size() < 2 || a.positional.size() > 3) return Usage();
-        const float value = a.positional.size() == 3 ? std::stof(a.positional[2]) : 1.0f;
+        if (a.positional.size() < 2 || a.positional.size() > 4) return Usage();
         const auto tri = ReadTri(a.positional[1]);
+        const bool preset = a.positional.size() >= 3 && a.positional[2].ends_with(".xml");
+        const float value = a.positional.size() == (preset ? 4u : 3u) ? std::stof(a.positional.back()) : 1.0f;
         nifly::NifFile nif;
         if (nif.Load(a.positional[0]) != 0) throw std::runtime_error("cannot load " + a.positional[0]);
         nifly::NiShape* body = nullptr;
@@ -385,18 +390,18 @@ namespace {
             nif.GetVertsForShape(s, v);
             rest[s->name.get()] = std::move(v);
         }
-        std::set<std::string> names;
-        for (const auto& ts : tri)
-            for (const auto& m : ts.morphs) names.insert(m.name);
-        const auto inside = [&](const std::string& morph) {
+        // Applies `values` (morph -> factor) and counts; `report` prints the height bands.
+        const auto inside = [&](const std::map<std::string, float>& values, bool report) {
             for (auto* s : nif.GetShapes()) {
                 auto v = rest[s->name.get()];
                 for (const auto& ts : tri) {
                     if (ts.name != s->name.get()) continue;
-                    for (const auto& m : ts.morphs)
-                        if (m.name == morph)
-                            for (const auto& [i, d] : m.diff)
-                                if (i < v.size()) v[i] += d * value;
+                    for (const auto& m : ts.morphs) {
+                        const auto it = values.find(m.name);
+                        if (it == values.end()) continue;
+                        for (const auto& [i, d] : m.diff)
+                            if (i < v.size()) v[i] += d * it->second;
+                    }
                 }
                 nif.SetVertsForShape(s, v);
             }
@@ -406,15 +411,38 @@ namespace {
             std::size_t n = 0;
             for (auto* s : nif.GetShapes()) {
                 if (s == body) continue;
-                for (const float d : SignedDistances(GlobalVerts(nif, s), bv, bn)) n += d < -0.1f ? 1 : 0;
+                const auto gv = GlobalVerts(nif, s);
+                const auto ds = SignedDistances(gv, bv, bn);
+                std::map<int, std::size_t> band;
+                for (std::size_t i = 0; i < ds.size(); ++i)
+                    if (ds[i] < -0.1f) ++n, ++band[static_cast<int>(std::floor(gv[i].z / 10.0f)) * 10];
+                if (report) {
+                    std::printf("  %s inside by height:", s->name.get().c_str());
+                    for (const auto& [z, c] : band) std::printf("  z%d: %zu", z, c);
+                    std::printf("\n");
+                }
             }
             return n;
         };
-        const auto base = inside("");
+        std::printf("at rest:\n");
+        const auto base = inside({}, true);
+        if (preset) {
+            for (const auto& p : ReadPresets(a.positional[2])) {
+                std::map<std::string, float> values;
+                for (const auto& [k, v] : p.smallValues) values[k] += v * (1.0f - value);
+                for (const auto& [k, v] : p.bigValues) values[k] += v * value;
+                std::printf("preset %s at weight %.2f:\n", p.name.c_str(), value);
+                std::printf("  %zu inside (at rest %zu)\n", inside(values, true), base);
+            }
+            return 0;
+        }
+        std::set<std::string> names;
+        for (const auto& ts : tri)
+            for (const auto& m : ts.morphs) names.insert(m.name);
         std::vector<std::pair<std::size_t, std::string>> rows;
-        for (const auto& name : names) rows.emplace_back(inside(name), name);
+        for (const auto& name : names) rows.emplace_back(inside({{name, value}}, false), name);
         std::ranges::sort(rows, std::greater{});
-        std::printf("inside the body deeper than 0.1 at 0: %zu; per morph at %.2f, worst first:\n", base, value);
+        std::printf("inside the body deeper than 0.1 at rest: %zu; per morph at %.2f, worst first:\n", base, value);
         for (std::size_t i = 0; i < rows.size() && i < 25; ++i) std::printf("  %6zu  %s\n", rows[i].first, rows[i].second.c_str());
         return 0;
     }
