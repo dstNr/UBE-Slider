@@ -212,6 +212,23 @@ namespace UBEComp::HeadFit {
         std::shared_ptr<Job> g_pending;  // built, not yet taken by the ticker thread
         std::atomic_bool g_busy = false;    // a job is between Tick and Commit
         std::atomic_bool g_queued = false;  // a Tick task is queued
+        std::atomic_bool g_raceMenu = false;  // RaceMenu is open: tick about every frame
+        int g_diagLines = 0;                  // RaceMenu diagnostics logged so far (capped)
+
+        // Whether the shown shape matches its FOD (first 64 vertices). RaceMenu diagnostics: a face slider showed fitted
+        // parts unfitted for a moment although their FOD kept our offset.
+        bool ShowsFod(RE::BSDynamicTriShape* geo, const RE::BSFaceGenBaseMorphExtraData* fod) {
+            auto& rt = geo->GetDynamicTrishapeRuntimeData();
+            RE::BSSpinLockGuard guard(rt.lock);
+            const auto* v = static_cast<const float*>(rt.dynamicData);
+            if (!v) return true;
+            const std::uint32_t n = std::min({rt.dataSize / 16, fod->vertexCount, 64u});
+            for (std::uint32_t i = 0; i < n; ++i) {
+                const auto& f = fod->vertexData[i];
+                if (std::abs(v[4 * i] - f.x) + std::abs(v[4 * i + 1] - f.y) + std::abs(v[4 * i + 2] - f.z) > 0.01f) return false;
+            }
+            return true;
+        }
 
         using Parts = std::unordered_map<std::string_view, RE::BGSHeadPart*>;
 
@@ -300,6 +317,8 @@ namespace UBEComp::HeadFit {
         void Tick() {
             g_queued = false;
             try {
+                auto* ui = RE::UI::GetSingleton();
+                g_raceMenu = ui && ui->IsMenuOpen(RE::RaceSexMenu::MENU_NAME);
                 auto* player = RE::PlayerCharacter::GetSingleton();
                 const auto fit = CurrentFit(player);
                 if (!fit) {
@@ -315,6 +334,8 @@ namespace UBEComp::HeadFit {
                 auto job = std::make_shared<Job>();
                 std::unordered_set<const RE::BSGeometry*> seen;
                 std::vector<RE::NiAVObject*> current;  // fitted shapes whose FOD still holds our last write
+                std::vector<RE::NiAVObject*> stale;    // of those, shown without their FOD (RaceMenu only)
+                std::size_t predicted = 0;
                 for (auto& child : face->GetChildren()) {
                     const auto it = child ? parts.find(child->name.c_str()) : parts.end();
                     if (it == parts.end() || Records::UbeMade(it->second)) continue;
@@ -340,6 +361,7 @@ namespace UBEComp::HeadFit {
                     const Done* prev = last != g_done.end() ? &last->second : nullptr;
                     const bool held = prev && prev->data == fod->vertexData && prev->sum == sum;
                     if (held) current.push_back(geo);
+                    if (held && g_raceMenu && !ShowsFod(geo, fod)) stale.push_back(geo);
                     if (held && !prev->provisional && prev->head == head->sum) continue;
                     auto base = Base(fod, prev);
                     if (prev && !held && prev->offset.size() == base.size()) {
@@ -351,12 +373,19 @@ namespace UBEComp::HeadFit {
                         guess.provisional = true;
                         g_done[geo] = std::move(guess);  // prev is gone from here on
                         UpdateModelFace(geo);
+                        ++predicted;
                     }
                     job->parts.push_back({geo, fod->vertexData, sum, *toBone, measured ? &**measured : nullptr, std::move(base), {}});
                 }
                 std::erase_if(g_done, [&](const auto& e) { return !seen.contains(e.first); });
+                if ((predicted || !stale.empty()) && g_diagLines < 300) {
+                    ++g_diagLines;
+                    logger::info("HeadFit: RaceMenu: {} parts rebuilt (last offset put back), {} fitted parts shown without "
+                                 "their FOD, {} to refit",
+                                 predicted, stale.size(), job->parts.size());
+                }
+                for (auto* geo : job->parts.empty() ? stale : current) UpdateModelFace(geo);
                 if (job->parts.empty()) return;
-                for (auto* geo : current) UpdateModelFace(geo);
                 if (g_busy) return;  // the running job's Commit comes first; provisional parts go into the next job
                 const auto& s = State::GetSettings();
                 job->fit = fit;
@@ -471,7 +500,7 @@ namespace UBEComp::HeadFit {
         logger::info("HeadFit: {} head mesh pairs, {} races ({} ms)", byPair.size(), g_fits.size(), ms);
         std::thread([] {
             for (;;) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                std::this_thread::sleep_for(std::chrono::milliseconds(g_raceMenu ? 10 : 100));
                 std::shared_ptr<Job> job;
                 {
                     std::scoped_lock lock(g_jobLock);
