@@ -144,6 +144,14 @@ std::vector<Vector3> FollowHead(const std::vector<HeadBinding>& bind, const std:
     return out;
 }
 
+Vector3 CombineMoves(const Vector3& own, const Vector3& head) {
+    const float len = head.length();
+    if (len < 1e-6f) return own;
+    const auto dir = head / len;
+    const float along = own.dot(dir);
+    return dir * (along > 0.0f ? std::max(len, along) : len + along) + (own - dir * along);
+}
+
 Vector3 FitOffset(const HeadSurface& ube, const Vector3& p, float height, float fadeStart, float fadeEnd) {
     const float d = std::fabs(height);
     if (std::isnan(d)) return {};

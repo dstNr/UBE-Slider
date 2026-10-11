@@ -48,6 +48,7 @@ namespace UBEComp::HeadFit {
             // The last full fit: FOD right after it, and each vertex bound to the head it was fitted to (followed until the
             // next full fit).
             std::vector<RE::NiPoint3> fullFitted;
+            std::vector<RE::NiPoint3> fullBase;  // our base then: the part's own chargen morph since is base minus this
             std::vector<ubeconv::HeadBinding> bind;
             std::shared_ptr<const std::vector<ubeconv::Vector3>> boundHead;
         };
@@ -308,8 +309,8 @@ namespace UBEComp::HeadFit {
         // Main thread: keeps every eligible shape on the player's UBE head. A face slider moves the head in every frame
         // while it is dragged, and a full fit takes 30 ms or more (in game, 4 parts), so a fitted part follows the head:
         // its position after the last full fit plus the move of the head under each vertex since then (microseconds).
-        // The part's own chargen morph (brows have one) is left out while following: on top of the head's move it moved
-        // the brows twice. While RaceMenu is open, only new parts get a full fit, so the parts do not jump at every pause
+        // The part's own chargen morph (brows have one) is kept, but along the head's move only the larger of the two
+        // counts (ubeconv::CombineMoves): most sliders morph head and brows alike, the sum moved the brows twice. While RaceMenu is open, only new parts get a full fit, so the parts do not jump at every pause
         // of a slider; the others get it once the menu is closed. The full fit runs on the ticker thread once the head
         // has held still for 200 ms. Called each tick and right after every slider morph (ApplySliderMorphHook).
         void Tick() {
@@ -365,12 +366,14 @@ namespace UBEComp::HeadFit {
                     if (prev && (!held || prev->followed != head->sum) && prev->offset.size() == base.size()) {
                         Done next = *prev;
                         if (next.boundHead && next.boundHead->size() == head->verts.size() && next.fullFitted.size() == base.size() &&
-                            next.bind.size() == base.size()) {
+                            next.fullBase.size() == base.size() && next.bind.size() == base.size()) {
                             const auto move = ubeconv::FollowHead(next.bind, fit->ubeTris, *next.boundHead, head->verts);
                             const auto toShape = toBone->Invert();
                             for (std::size_t i = 0; i < base.size(); ++i) {
-                                next.offset[i] = next.fullFitted[i] - base[i] +
-                                                 toShape.rotate * (RE::NiPoint3(move[i].x, move[i].y, move[i].z) * toShape.scale);
+                                const auto m = toShape.rotate * (RE::NiPoint3(move[i].x, move[i].y, move[i].z) * toShape.scale);
+                                const auto own = base[i] - next.fullBase[i];
+                                const auto both = ubeconv::CombineMoves({own.x, own.y, own.z}, {m.x, m.y, m.z});
+                                next.offset[i] = next.fullFitted[i] - base[i] + RE::NiPoint3(both.x, both.y, both.z);
                             }
                         }
                         next.data = fod->vertexData;
@@ -457,6 +460,7 @@ namespace UBEComp::HeadFit {
                         for (std::size_t i = 0; i < next.offset.size(); ++i) fod->vertexData[i] = part->base[i] + next.offset[i];
                         next.fitted.assign(fod->vertexData, fod->vertexData + fod->vertexCount);
                         next.fullFitted = next.fitted;
+                        next.fullBase = std::move(part->base);
                         next.sum = Checksum(fod->vertexData, fod->vertexCount);
                         g_done[geo] = std::move(next);
                         UpdateModelFace(geo);

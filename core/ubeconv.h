@@ -259,6 +259,10 @@ std::vector<Vector3> FitLashes(const std::vector<Vector3>& lashes, const std::ve
 // this keeps the parts on it until a full fit can run.
 std::vector<Vector3> FollowHead(const std::vector<HeadBinding>& bind, const std::vector<nifly::Triangle>& tris,
                                 const std::vector<Vector3>& from, const std::vector<Vector3>& to);
+// A followed part vertex: `own` is the move of the part's own chargen morph since the full fit, `head` the head's move
+// under it. Most face sliders morph head and part alike, so along the head's move the larger of the two counts, not
+// the sum; the rest of `own` (a brow angle the head lacks) is kept.
+Vector3 CombineMoves(const Vector3& own, const Vector3& head);
 // The shape with the most vertices (a head nif's head shape); nullptr if the nif has none.
 nifly::NiShape* LargestShape(nifly::NifFile& nif);
 // Head parts share the space of the head bone: .nif positions through the shape's skin-to-bone transform of

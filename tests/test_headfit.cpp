@@ -91,6 +91,17 @@ TEST(FollowHead_MovesBoundPointsWithTheHead) {
     CHECK_NEAR(Length(FollowHead(bind, head.Triangles(), m.verts, m.verts)[0]), 0.0f, 1e-6f);
 }
 
+TEST(CombineMoves_KeepsThePartsOwnMorphWithoutMovingTwice) {
+    const auto near = [](const Vector3& a, const Vector3& b) { return Length(a - b) < 1e-5f; };
+    const Vector3 up(0.0f, 0.0f, 1.0f), side(1.0f, 0.0f, 0.0f);
+    CHECK(near(CombineMoves(side, {}), side));             // only the part's own morph (brow angle on a still head)
+    CHECK(near(CombineMoves({}, up), up));                 // only the head moved
+    CHECK(near(CombineMoves(up, up), up));                 // one slider on head and part: once, not twice
+    CHECK(near(CombineMoves(up * 2.0f, up), up * 2.0f));   // the larger of the two along the head's move
+    CHECK(near(CombineMoves(up * -1.0f, up), Vector3()));  // against it: both
+    CHECK(near(CombineMoves(side, up), side + up));        // across it: both
+}
+
 TEST(FitOffset_KeepsTheHeightOverTheNewHead) {
     const auto vanilla = Sphere(10.0f), ube = Sphere(11.0f);
     for (const auto& p : {Vector3(0.1f, 0.2f, 10.01f), Vector3(7.08f, 0.0f, 7.08f), Vector3(0.0f, -9.5f, 0.0f)}) {
