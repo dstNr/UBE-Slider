@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstring>
 #include <exception>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -50,7 +51,7 @@ namespace {
     int Usage() {
         std::fprintf(stderr,
                      "usage:\n"
-                     "  ubeconv-cli inspect <nif>\n"
+                     "  ubeconv-cli inspect <nif|tri>\n"
                      "  ubeconv-cli refsign --root <BodySlide dir> [--root ...]\n"
                      "  ubeconv-cli convert --root <dir> [--root ...] <in.nif> <out.nif> <out.tri> <bodyTriPath> [--cut D]\n"
                      "  ubeconv-cli compare <a.nif> <b.nif>\n"
@@ -66,13 +67,40 @@ namespace {
 
     int Inspect(const Args& a) {
         if (a.positional.size() != 1) return Usage();
+        if (a.positional[0].ends_with(".tri")) {
+            for (const auto& shape : ReadTri(a.positional[0])) {
+                std::uint32_t maxIndex = 0;
+                for (const auto& m : shape.morphs)
+                    for (const auto& [i, d] : m.diff) maxIndex = std::max(maxIndex, static_cast<std::uint32_t>(i));
+                std::printf("%-48s %5zu morphs  max vertex index %u\n", shape.name.c_str(), shape.morphs.size(), maxIndex);
+            }
+            return 0;
+        }
         nifly::NifFile nif;
         if (nif.Load(a.positional[0]) != 0) throw std::runtime_error("cannot load " + a.positional[0]);
         for (auto* s : nif.GetShapes()) {
             std::string tex;
             nif.GetTextureSlot(s, tex, 0);
-            std::printf("%-48s %7zu %-6s %s\n", s->name.get().c_str(), GlobalVerts(nif, s).size(),
-                        KindName(ClassifyShape(nif, s)), tex.c_str());
+            const auto verts = GlobalVerts(nif, s);
+            std::printf("%-48s %7zu %-6s %s\n", s->name.get().c_str(), verts.size(), KindName(ClassifyShape(nif, s)), tex.c_str());
+            // Dismember partitions: the engine draws a partition only if its slot is in the armor addon's slots.
+            nifly::NiVector<nifly::BSDismemberSkinInstance::PartitionInfo> parts;
+            std::vector<int> triParts;
+            std::vector<nifly::Triangle> tris;
+            if (!nif.GetShapePartitions(s, parts, triParts) || !s->GetTriangles(tris)) continue;
+            for (std::size_t p = 0; p < parts.size(); ++p) {
+                std::size_t count = 0;
+                float lo = std::numeric_limits<float>::max(), hi = std::numeric_limits<float>::lowest();
+                for (std::size_t t = 0; t < tris.size() && t < triParts.size(); ++t) {
+                    if (triParts[t] != static_cast<int>(p)) continue;
+                    ++count;
+                    for (const auto v : {tris[t].p1, tris[t].p2, tris[t].p3}) {
+                        lo = std::min(lo, verts[v].z);
+                        hi = std::max(hi, verts[v].z);
+                    }
+                }
+                std::printf("  partition %3u  %7zu tris  z %.2f..%.2f\n", parts[p].partID, count, count ? lo : 0.0f, count ? hi : 0.0f);
+            }
         }
         return 0;
     }
