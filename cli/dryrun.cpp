@@ -178,6 +178,25 @@ namespace {
             return r;
         }
         const auto* project = PickProject(list);
+        // As the plugin: a project for another body does not build the 3BA mesh the game shows.
+        if (project && !project->evidence) {
+            if (const int at = Find(data, fs::path("meshes") / Utf8Path(mesh)); at >= 0) {
+                std::vector<Logic::ShapeInfo> shapes;
+                std::string error;
+                const auto file = data[at] / "meshes" / Utf8Path(mesh);
+                const bool read = Guarded(
+                    [&] {
+                        nifly::NifFile nif;
+                        if (nif.Load(file) != 0) throw std::runtime_error("cannot load");
+                        for (auto* s : nif.GetShapes()) shapes.push_back({s->name.get(), s->GetNumVertices()});
+                    },
+                    error);
+                if (read && Logic::Has3BAEvidence(shapes, {})) {
+                    r.detail += "no 3BA project, game mesh used; ";
+                    project = nullptr;
+                }
+            }
+        }
         fs::path source;
         if (project) {
             source = project->source;

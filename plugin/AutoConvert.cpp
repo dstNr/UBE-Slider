@@ -201,6 +201,22 @@ namespace UBEComp::AutoConvert {
             return pick;
         }
 
+        // The loose nif has a 3BA body part (Logic::Has3BAEvidence); false if missing or unreadable.
+        bool MeshHas3BA(const fs::path& file) {
+            std::error_code ec;
+            if (!fs::is_regular_file(file, ec)) return false;
+            std::vector<Logic::ShapeInfo> shapes;
+            std::string error;
+            const bool read = Guarded(
+                [&] {
+                    nifly::NifFile nif;
+                    if (nif.Load(file) != 0) throw std::runtime_error("cannot load");
+                    for (auto* s : nif.GetShapes()) shapes.push_back({s->name.get(), s->GetNumVertices()});
+                },
+                error);
+            return read && Logic::Has3BAEvidence(shapes, {});
+        }
+
         void Process(const std::string& mesh) {
             const auto meshText = SafeText(mesh);
             const auto outs = Logic::GeneratedOutputs(mesh);
@@ -209,6 +225,12 @@ namespace UBEComp::AutoConvert {
                 return;
             }
             const auto* project = PickProject(Logic::ProjectKeyForMesh(mesh));
+            // Only projects for another body (CBBE) found, but the game mesh has a 3BA body: the 3BA project is hidden,
+            // e.g. by another mod's slider set file of the same name. Convert what the game shows.
+            if (project && !project->evidence && MeshHas3BA(MeshesDir() / fs::path(mesh))) {
+                logger::info("AutoConvert: {}: no 3BA BodySlide project found, converting the 3BA game mesh", meshText);
+                project = nullptr;
+            }
             const auto source = project ? project->source : MeshesDir() / fs::path(mesh);
             std::error_code ec;
             if (!fs::is_regular_file(source, ec)) {

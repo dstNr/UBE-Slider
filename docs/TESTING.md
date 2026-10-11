@@ -283,6 +283,7 @@ Outfit Studio.
 | `[AutoConvert] bEnabled=0`. | Log `AutoConvert: off`; nothing written. | | |
 | Remove the UBE BodySlide references. | Exactly one HUD message, auto conversion off, no crash. | | |
 | Under MO2: converted file in Overwrite. | Visible right after conversion; manifest rewrite works (see above). | | |
+| A 3BA outfit whose 3BA slider set file is replaced by another mod's file of the same name (only the CBBE project is left), e.g. vanilla clothes. | Log `no 3BA BodySlide project found, converting the 3BA game mesh`; no extra `Bra` shape, the outfit moves with body physics. | | |
 
 ## 6. Figure on the UBE body
 
