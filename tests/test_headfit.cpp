@@ -143,6 +143,28 @@ TEST(FitPart_LiftsTrianglesTheFinerHeadPokesThrough) {
     CHECK(plain < -0.05f);
 }
 
+TEST(FitPartMorphed_FollowsSidewaysHeadMoves) {
+    // The morphed head is the reference turned by 0.1 rad about x: a slider that moves the skin sideways under a brow.
+    auto m = SphereMesh(10.0f, 24, 48);
+    const HeadSurface ref(m.verts, m.tris);
+    const auto turn = [](const Vector3& v) {
+        const float c = std::cos(0.1f), s = std::sin(0.1f);
+        return Vector3(v.x, c * v.y - s * v.z, s * v.y + c * v.z);
+    };
+    auto turned = m.verts;
+    for (auto& v : turned) v = turn(v);
+    const HeadSurface ube(turned, m.tris);
+    const std::vector<Vector3> part{Vector3(0.5f, 0.3f, 10.05f), Vector3(-0.4f, 1.0f, 10.0f), Vector3(0.2f, -0.8f, 10.03f)};
+    const auto measured = MeasurePart(ref, part, {{0, 1, 2}});
+    const auto offsets = FitPartMorphed(ref, ube, measured, part, 2.0f, 6.0f);
+    for (std::size_t i = 0; i < part.size(); ++i) CHECK(Length(part[i] + offsets[i] - turn(part[i])) < 0.02f);
+    // The part's own morph (here sideways in x) is kept on top.
+    auto own = part;
+    for (auto& v : own) v.x += 0.3f;
+    const auto withOwn = FitPartMorphed(ref, ube, measured, own, 2.0f, 6.0f);
+    for (std::size_t i = 0; i < part.size(); ++i) CHECK(std::fabs((own[i] + withOwn[i]).x - (turn(part[i]).x + 0.3f)) < 0.02f);
+}
+
 TEST(FitLashes_MapsEachSideOntoTheReferenceBox) {
     // Two lash sides; the reference is shifted by (0, 1, -1) and half as deep in y.
     const std::vector<Vector3> lashes{Vector3(1, 0, 0), Vector3(3, 2, 1), Vector3(-1, 0, 0), Vector3(-3, 2, 1)};

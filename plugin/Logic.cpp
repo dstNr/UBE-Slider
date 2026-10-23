@@ -134,6 +134,44 @@ namespace UBEComp::Logic {
         return out;
     }
 
+    namespace {
+        // Where StampedName puts the stamp: before the weight suffix, else before the extension.
+        std::size_t StampAt(std::string_view name) {
+            std::string tail(name.substr(name.size() < 6 ? 0 : name.size() - 6));
+            std::ranges::transform(tail, tail.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (tail == "_0.nif" || tail == "_1.nif") return name.size() - 6;
+            const auto dot = name.find_last_of(".\\");
+            return dot == std::string_view::npos || name[dot] == '\\' ? name.size() : dot;
+        }
+
+        // The stamp of `file` as a conversion of `name`: "" for `name` itself, nullopt for another file.
+        std::optional<std::string> StampOf(std::string_view name, std::string_view file) {
+            const auto n = Lower(name), f = Lower(file);
+            if (f == n) return std::string();
+            const auto at = StampAt(n);
+            if (f.size() != n.size() + 17 || !f.starts_with(n.substr(0, at) + ".") || !f.ends_with(n.substr(at))) return std::nullopt;
+            const auto hex = f.substr(at + 1, 16);
+            if (!std::ranges::all_of(hex, [](char c) { return std::isxdigit(static_cast<unsigned char>(c)); })) return std::nullopt;
+            return hex;
+        }
+    }
+
+    std::string StampedName(std::string_view name, std::uint64_t stamp) {
+        const auto at = StampAt(name);
+        return std::format("{}.{:016x}{}", name.substr(0, at), stamp, name.substr(at));
+    }
+
+    bool IsGeneratedOf(std::string_view name, std::string_view file) { return StampOf(name, file).has_value(); }
+
+    std::optional<std::string> PickGenerated(std::string_view name, const std::vector<std::string>& files) {
+        std::optional<std::string> best, bestStamp;
+        for (const auto& f : files) {
+            const auto stamp = StampOf(name, f);
+            if (stamp && (!bestStamp || *stamp > *bestStamp)) best = f, bestStamp = stamp;
+        }
+        return best;
+    }
+
     bool IsZeroedBuild(const std::vector<ubeconv::Vector3>& built, const std::vector<ubeconv::Vector3>& base, float tol) {
         if (built.size() != base.size()) return false;
         for (std::size_t i = 0; i < built.size(); ++i) {

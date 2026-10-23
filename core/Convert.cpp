@@ -1,7 +1,11 @@
 #include <fstream>
 #include "ubeconv.h"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <set>
+#include <unordered_map>
 #include <stdexcept>
 
 namespace ubeconv {
@@ -18,24 +22,77 @@ namespace {
     constexpr PartSpec kHands{"SliderSets/UBE SE 2.0 Release Hands.osp", "UBE SE 2.0 Release Hands", "Hands"};
     constexpr PartSpec kFeet{"SliderSets/UBE SE 2.0 Release Feet.osp", "UBE SE 2.0 Release Feet", "Feet"};
 
+    constexpr std::uint32_t kHidden = 1;  // NiAVObject flag: not drawn
+    constexpr float kSeamBand = 3.0f;  // kept around a seam the outfit shows, so its triangles survive the cut
+
     SliderBody LoadPart(const std::vector<std::filesystem::path>& roots, const PartSpec& p) {
         return LoadSliderBody(roots, p.osp, p.set, p.shape);
     }
 
-    // Splices the UBE part into `nif`, cut to where the converted 3BA body was, and returns its morphs.
-    TriShape SpliceBody(nifly::NifFile& nif, const SliderBody& part, std::vector<Vector3> cutCloud, float cutDistance) {
-        nifly::NifFile src;
-        if (src.Load(part.nif) != 0) throw std::runtime_error("cannot load " + PathText(part.nif));
-        auto* srcShape = FindShape(src, part.shape);
-        if (!srcShape) throw std::runtime_error("UBE shape missing: " + part.shape);
-        auto* shape = nif.CloneShape(srcShape, part.shape, &src);
-        if (!shape) throw std::runtime_error("cloning UBE shape failed: " + part.shape);
-
+    // The vertices of a UBE part (at `pos`) cut away: farther than cutDistance from the converted 3BA body.
+    std::vector<std::uint32_t> CutAway(const SliderBody& part, const std::vector<Vector3>& pos, std::vector<Vector3> cutCloud,
+                                       float cutDistance) {
         const PointIndex cut(std::move(cutCloud));
         std::vector<std::uint32_t> dropped;
-        for (std::uint32_t i = 0; i < part.base.size(); ++i) {
-            if (cut.NearestDistance(part.base[i]) > cutDistance) dropped.push_back(i);
+        for (std::uint32_t i = 0; i < pos.size(); ++i) {
+            if (cut.NearestDistance(pos[i]) > cutDistance) dropped.push_back(i);
         }
+        // The top seam (neck, wrist) meets the head or the arm: when the outfit shows most of it, keep all of it and a
+        // band below. The 3BA seam lies elsewhere than UBE's, so the plain cut frays it into gaps.
+        if (!part.neck.empty()) {
+            std::vector<bool> drop(pos.size(), false);
+            for (const auto i : dropped) drop[i] = true;
+            const auto shown = std::ranges::count_if(part.neck, [&](std::uint32_t v) { return v < pos.size() && !drop[v]; });
+            if (static_cast<std::size_t>(shown) * 2 >= part.neck.size()) {
+                std::vector<Vector3> seam;
+                for (const auto v : part.neck)
+                    if (v < pos.size()) seam.push_back(pos[v]);
+                const PointIndex seamIndex(std::move(seam));
+                std::erase_if(dropped, [&](std::uint32_t i) { return seamIndex.NearestDistance(pos[i]) <= kSeamBand; });
+            }
+        }
+        return dropped;
+    }
+
+    // Hangs `shape` (just cloned, the root's last child) where `old` hangs and deletes `old`. Alternate textures (ARMA)
+    // pick shapes by their 3D index, the place in the tree.
+    void TakePlace(nifly::NifFile& nif, nifly::NiShape* shape, nifly::NiShape* old) {
+        auto* root = nif.GetRootNode();
+        auto* parent = nif.GetParentNode(old);
+        if (root && parent) {
+            const auto id = nif.GetBlockID(shape), oldId = nif.GetBlockID(old);
+            for (std::uint32_t i = 0; i < root->childRefs.GetSize(); ++i)
+                if (root->childRefs.GetBlockRef(i) == id) {
+                    root->childRefs.RemoveBlockRef(i);
+                    break;
+                }
+            for (std::uint32_t i = 0; i < parent->childRefs.GetSize(); ++i)
+                if (parent->childRefs.GetBlockRef(i) == oldId) parent->childRefs.SetBlockRef(i, id);
+        }
+        nif.DeleteShape(old);
+    }
+
+    // Splices the UBE part into `nif` in place of `old` without the `dropped` vertices (CutAway) and returns its morphs.
+    // Taken from `built` (the user's built body, same topology) when it fits, else from the ShapeData nif.
+    TriShape SpliceBody(nifly::NifFile& nif, nifly::NiShape* old, const SliderBody& part,
+                        const std::vector<std::uint32_t>& dropped, const std::filesystem::path& built) {
+        nifly::NifFile builtNif, dataNif;
+        nifly::NifFile* src = &builtNif;
+        nifly::NiShape* srcShape = nullptr;
+        if (!built.empty() && builtNif.Load(built) == 0) {
+            srcShape = FindShape(builtNif, part.shape);
+            if (srcShape && srcShape->GetNumVertices() != part.base.size()) srcShape = nullptr;
+        }
+        if (!srcShape) {
+            src = &dataNif;
+            if (dataNif.Load(part.nif) != 0) throw std::runtime_error("cannot load " + PathText(part.nif));
+            srcShape = FindShape(dataNif, part.shape);
+        }
+        if (!srcShape) throw std::runtime_error("UBE shape missing: " + part.shape);
+        auto* shape = nif.CloneShape(srcShape, part.shape, src);
+        if (!shape) throw std::runtime_error("cloning UBE shape failed: " + part.shape);
+        TakePlace(nif, shape, old);
+
         const auto keep = KeepMap(part.base.size(), dropped);
         if (!dropped.empty()) {
             std::vector<std::uint16_t> idx(dropped.begin(), dropped.end());
@@ -68,13 +125,125 @@ std::unique_ptr<Assets> LoadAssets(const std::vector<std::filesystem::path>& roo
     return a;
 }
 
+std::vector<Vector3> SurfaceSamples(const std::vector<Vector3>& verts, const std::vector<nifly::Triangle>& tris) {
+    std::vector<Vector3> out = verts;
+    for (const auto& t : tris) {
+        if (t.p1 >= verts.size() || t.p2 >= verts.size() || t.p3 >= verts.size()) continue;
+        const auto &a = verts[t.p1], &b = verts[t.p2], &c = verts[t.p3];
+        out.push_back((a + b) * 0.5f), out.push_back((b + c) * 0.5f), out.push_back((c + a) * 0.5f);
+        out.push_back((a + b + c) / 3.0f);
+    }
+    return out;
+}
+
+BoneWeights MixWeights(const BoneWeights& own, const BoneWeights& body, float follow,
+                       const std::function<bool(const std::string&)>& isBody) {
+    float total = 0.0f, share = 0.0f, bodyTotal = 0.0f;
+    for (const auto& [b, w] : own) total += w, share += isBody(b) ? w : 0.0f;
+    for (const auto& [b, w] : body) bodyTotal += w;
+    if (share <= 0.0f || bodyTotal <= 0.0f) return own;
+    std::map<std::string, float> mixed;
+    for (const auto& [b, w] : own) mixed[b] += (isBody(b) ? 1.0f - follow : 1.0f) * w / total;
+    for (const auto& [b, w] : body) mixed[b] += follow * share / total * w / bodyTotal;
+    BoneWeights out;
+    for (const auto& [b, w] : mixed)
+        if (w > 1e-4f) out.emplace_back(b, w);
+    std::ranges::stable_sort(out, [](const auto& x, const auto& y) { return x.second > y.second; });
+    if (out.size() > 4) out.resize(4);
+    float sum = 0.0f;
+    for (const auto& [b, w] : out) sum += w;
+    for (auto& [b, w] : out) w /= sum;
+    return out;
+}
+
+bool TransferWeights(nifly::NifFile& nif, nifly::NiShape* shape, const std::vector<Vector3>& verts, const Assets& a,
+                     std::size_t k) {
+    const auto& body = a.ube;
+    const std::string name = shape->name.get();
+    std::vector<std::string> bones;
+    std::vector<int> ids;
+    if (body.bones.empty() || body.weights.size() != body.base.size() || nif.GetShapeBoneList(shape, bones) == 0 ||
+        nif.GetShapeBoneIDList(shape, ids) != bones.size() || verts.size() != shape->GetNumVertices() ||
+        verts.size() > 0xFFFF ||
+        std::ranges::count_if(nif.GetShapes(), [&](nifly::NiShape* s) { return s->name.get() == name; }) != 1)
+        return false;
+
+    std::set<std::string> bodyBones(body.bones.begin(), body.bones.end());
+    bodyBones.insert(a.ref.bones.begin(), a.ref.bones.end());
+    const auto isBody = [&](const std::string& b) { return bodyBones.contains(b); };
+
+    const auto oldCount = bones.size();
+    std::vector<BoneWeights> own(verts.size());
+    std::vector<nifly::MatTransform> skinToBone(oldCount);
+    for (std::uint32_t b = 0; b < oldCount; ++b) {
+        std::unordered_map<std::uint16_t, float> w;
+        nif.GetShapeBoneWeights(shape, b, w);
+        for (const auto& [v, x] : w)
+            if (v < own.size() && x > 0.0f) own[v].emplace_back(bones[b], x);
+        nif.GetShapeTransformSkinToBone(shape, b, skinToBone[b]);
+    }
+
+    // Only the bones the shape already has: a plate its author kept off the breast and belly bones stays rigid, and no
+    // head or genital bone of the UBE body reaches the clothes.
+    std::map<std::string, std::uint16_t> index;
+    for (std::size_t b = 0; b < oldCount; ++b) index[bones[b]] = static_cast<std::uint16_t>(b);
+    std::vector<BoneWeights> mixed(verts.size());
+    for (std::size_t i = 0; i < verts.size(); ++i) {
+        std::map<std::string, float> blend;
+        for (const auto& hit : a.ubeIndex.Query(verts[i], k))
+            for (const auto& [bone, w] : body.weights[hit.index])
+                if (index.contains(body.bones[bone])) blend[body.bones[bone]] += hit.weight * w;
+        const float d = a.ubeIndex.NearestDistance(verts[i]);
+        const float follow = std::clamp((kWeightFollowFar - d) / (kWeightFollowFar - kWeightFollowNear), 0.0f, 1.0f);
+        mixed[i] = MixWeights(own[i], BoneWeights(blend.begin(), blend.end()), follow, isBody);
+    }
+
+    const auto* skinVerts = nif.GetVertsForShape(shape);
+    if (!skinVerts || skinVerts->size() != verts.size()) return false;
+    std::vector<std::unordered_map<std::uint16_t, float>> perBone(bones.size());
+    for (std::size_t i = 0; i < mixed.size(); ++i)
+        for (const auto& [bone, w] : mixed[i]) perBone[index.at(bone)][static_cast<std::uint16_t>(i)] = w;
+    for (std::uint32_t b = 0; b < bones.size(); ++b) {
+        nif.SetShapeTransformSkinToBone(shape, b, skinToBone[b]);
+        nif.SetShapeBoneWeights(name, b, perBone[b]);
+        nifly::BoundingSphere bounds;
+        if (!perBone[b].empty()) {
+            for (const auto& [v, w] : perBone[b]) bounds.center += skinToBone[b].ApplyTransform((*skinVerts)[v]);
+            bounds.center /= static_cast<float>(perBone[b].size());
+            for (const auto& [v, w] : perBone[b])
+                bounds.radius = std::max(bounds.radius, bounds.center.DistanceTo(skinToBone[b].ApplyTransform((*skinVerts)[v])));
+        }
+        nif.SetShapeBoneBounds(name, b, bounds);
+    }
+    nif.ClearShapeVertWeights(name);
+    for (std::size_t i = 0; i < mixed.size(); ++i) {
+        std::vector<std::uint8_t> boneIds;
+        std::vector<float> weights;
+        for (const auto& [bone, w] : mixed[i]) boneIds.push_back(static_cast<std::uint8_t>(index.at(bone))), weights.push_back(w);
+        nif.SetShapeVertWeights(name, static_cast<std::uint16_t>(i), boneIds, weights);
+    }
+    nif.UpdateSkinPartitions(shape);
+    return true;
+}
+
 TriShape MorphsFor(const std::string& shapeName, const std::vector<std::vector<PointIndex::Hit>>& hits,
-                   const std::map<std::string, SparseDiff>& sliders, const std::function<Vector3(const Vector3&)>& toSkin) {
+                   const std::map<std::string, SparseDiff>& sliders, const std::function<Vector3(const Vector3&)>& toSkin,
+                   const std::vector<Cover>& cover) {
     TriShape ts{shapeName, {}};
     for (const auto& [name, diff] : sliders) {
         TriMorph m{name, {}};
+        // shortcut: covers positive values only (the UBE presets'); set negative, the armor sinks a little more than
+        // the nipple there. Upgrade: a second morph per sign, if SKEE ever allows that.
+        const bool sharp = !cover.empty() && (name.find("Nip") != std::string::npos || name.find("Areola") != std::string::npos);
         for (std::uint32_t i = 0; i < hits.size(); ++i) {
-            const auto d = Blend(hits[i], diff);
+            auto d = Blend(hits[i], diff);
+            if (sharp) {
+                const auto& c = cover[i];
+                float most = 0.0f;
+                for (const auto u : c.under)
+                    if (const auto it = diff.find(u); it != diff.end()) most = std::max(most, it->second.dot(c.normal));
+                if (const float out = d.dot(c.normal); most > out) d += c.normal * (most - out);
+            }
             if (d.length() > 1e-5f) m.diff[i] = toSkin(d);
         }
         if (!m.diff.empty()) ts.morphs.push_back(std::move(m));
@@ -92,45 +261,121 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
     std::vector<TriShape> tri;
     std::array<std::vector<nifly::NiShape*>, 4> bodyShapes;  // indexed by PartKind
     std::array<std::vector<Vector3>, 4> cutClouds;
+    std::vector<std::pair<nifly::NiShape*, std::vector<Vector3>>> armor;  // weights follow once the body is spliced
     const auto& refOffsets = a.ref.sliders.at(a.refSlider);
 
+    std::vector<nifly::NiShape*> armorShapes;
+    std::vector<std::vector<Vector3>> armorVerts;
+    // A list that names none of the armor shapes belongs to another mesh: ignored rather than dropping everything.
+    const auto listed = [&](nifly::NiShape* s) { return std::ranges::find(opt.armorShapes, s->name.get()) != opt.armorShapes.end(); };
+    const bool filter = std::ranges::any_of(nif.GetShapes(), [&](nifly::NiShape* s) { return ClassifyShape(nif, s) == PartKind::Armor && listed(s); });
     for (auto* shape : nif.GetShapes()) {
         const auto kind = ClassifyShape(nif, shape);
+        if (kind == PartKind::Armor && filter && !listed(shape)) {
+            report.left.push_back(shape->name.get());
+            nif.DeleteShape(shape);
+            continue;
+        }
         auto verts = GlobalVerts(nif, shape);
         // Step 1: move from 3BA shape to UBE shape.
-        for (auto& v : verts) v += Blend(a.refIndex.Query(v, opt.k), refOffsets) * a.refSign;
+        for (auto& v : verts) v += ReshapeOffset(a.ref, a.refIndex, refOffsets, a.refSign, v, opt.k);
 
         if (kind != PartKind::Armor) {
             const auto k = static_cast<std::size_t>(kind);
             bodyShapes[k].push_back(shape);
-            cutClouds[k].insert(cutClouds[k].end(), verts.begin(), verts.end());
+            std::vector<nifly::Triangle> tris;
+            shape->GetTriangles(tris);
+            const auto samples = SurfaceSamples(verts, tris);
+            cutClouds[k].insert(cutClouds[k].end(), samples.begin(), samples.end());
             continue;
         }
+        armorShapes.push_back(shape);
+        armorVerts.push_back(std::move(verts));
+    }
 
+    // The body the armor sits on: the user's built torso when it fits, else the ShapeData bodies. The built one carries
+    // the project defaults (NipplesShowUp), its nipples stand further out.
+    SliderBody skin;  // base and normals only
+    skin.base = a.ube.base;
+    skin.normals = a.ube.normals;
+    {
+        nifly::NifFile built;
+        nifly::NiShape* s = nullptr;
+        if (!opt.builtTorso.empty() && built.Load(opt.builtTorso) == 0) s = FindShape(built, a.torso.shape);
+        if (s && s->GetNumVertices() == a.torso.base.size()) {
+            const auto v = GlobalVerts(built, s);
+            const auto n = GlobalNormals(built, s);
+            std::ranges::copy(v, skin.base.begin());  // the torso comes first in a.ube
+            std::ranges::copy(n, skin.normals.begin());
+        }
+    }
+    const PointIndex skinIndex(skin.base);
+
+    // What of each replaced UBE part is cut away like the 3BA original (spliced in step 3). a.ube is torso, hands, feet.
+    const std::array<std::pair<PartKind, const SliderBody*>, 3> parts{
+        {{PartKind::Torso, &a.torso}, {PartKind::Hands, &a.hands}, {PartKind::Feet, &a.feet}}};
+    std::array<std::vector<std::uint32_t>, 4> dropped;
+    std::vector<bool> gone(skin.base.size(), false);
+    {
+        std::size_t offset = 0;
+        for (const auto& [kind, part] : parts) {
+            const auto k = static_cast<std::size_t>(kind);
+            if (!bodyShapes[k].empty()) {
+                const std::vector<Vector3> pos(skin.base.begin() + offset, skin.base.begin() + offset + part->base.size());
+                dropped[k] = CutAway(*part, pos, std::move(cutClouds[k]), opt.cutDistance);
+                for (const auto i : dropped[k]) gone[offset + i] = true;
+            }
+            offset += part->base.size();
+        }
+    }
+
+    // Step 1b: an even shell off the UBE body, all layers together so they keep their order. Over skin that is cut
+    // away (under a cuirass) points inside only shift: pulled out they made the armor stand off.
+    LiftOffBody(skin, skinIndex, armorVerts, gone);
+
+    for (std::size_t s = 0; s < armorShapes.size(); ++s) {
+        auto* shape = armorShapes[s];
+        auto& verts = armorVerts[s];
         SetGlobalVerts(nif, shape, verts);
         nif.CalcNormalsForShape(shape);
         nif.CalcTangentsForShape(shape);
 
         // Step 2: carry the UBE body sliders over as morphs.
         std::vector<std::vector<PointIndex::Hit>> hits(verts.size());
-        for (std::size_t i = 0; i < verts.size(); ++i) hits[i] = a.ubeIndex.Query(verts[i], opt.k);
+        std::vector<Cover> cover(verts.size());
+        for (std::size_t i = 0; i < verts.size(); ++i) {
+            hits[i] = a.ubeIndex.Query(verts[i], opt.k);
+            const auto n = skinIndex.Nearest(verts[i], 1).front();
+            const auto& normal = skin.normals[n];
+            const float h = (verts[i] - skin.base[n]).dot(normal);
+            if (h < -kLiftDepth || h > kLiftGap + kLiftFade) continue;  // far off the body: the blend is smooth enough
+            const auto foot = verts[i] - normal * h;
+            cover[i].normal = normal;
+            cover[i].under = skinIndex.Nearest(foot, 16);
+            std::erase_if(cover[i].under, [&](std::uint32_t m) { return (skin.base[m] - foot).length() > kCoverRadius; });
+        }
         auto ts = MorphsFor(shape->name.get(), hits, a.ube.sliders,
-                            [&](const Vector3& d) { return OffsetToSkin(nif, shape, d); });
+                            [&](const Vector3& d) { return OffsetToSkin(nif, shape, d); }, cover);
         if (!ts.morphs.empty()) tri.push_back(std::move(ts));
         report.converted.push_back(shape->name.get());
+        armor.emplace_back(shape, std::move(verts));
     }
 
-    // Step 3: replace built-in 3BA body parts with the UBE ones, cut like the originals.
-    const std::array<std::pair<PartKind, const SliderBody*>, 3> parts{
-        {{PartKind::Torso, &a.torso}, {PartKind::Hands, &a.hands}, {PartKind::Feet, &a.feet}}};
+    // Step 3: replace built-in 3BA body parts with the UBE ones, cut like the originals. The UBE part takes the place
+    // of the first 3BA one; further ones (3BA_Vagina) stay hidden, so the shapes after them keep their 3D index.
     for (const auto& [kind, part] : parts) {
         const auto k = static_cast<std::size_t>(kind);
         if (bodyShapes[k].empty()) continue;
-        for (auto* s : bodyShapes[k]) {
-            report.replacedBody.push_back(s->name.get());
-            nif.DeleteShape(s);
-        }
-        tri.push_back(SpliceBody(nif, *part, std::move(cutClouds[k]), opt.cutDistance));
+        for (auto* s : bodyShapes[k]) report.replacedBody.push_back(s->name.get());
+        for (std::size_t i = 1; i < bodyShapes[k].size(); ++i) bodyShapes[k][i]->flags |= kHidden;
+        tri.push_back(SpliceBody(nif, bodyShapes[k].front(), *part, dropped[k],
+                                 kind == PartKind::Torso ? opt.builtTorso : std::filesystem::path()));
+    }
+
+    // Step 3b: the armor's body bones move like the UBE body's.
+    if (opt.weights) {
+        for (const auto& [shape, verts] : armor)
+            if (TransferWeights(nif, shape, verts, a, opt.k)) report.weighted.push_back(shape->name.get());
     }
 
     // Step 4: point RaceMenu/OBody at the morphs.
@@ -147,28 +392,78 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
     return report;
 }
 
+Vector3 ReshapeOffset(const SliderBody& ref, const PointIndex& index, const SparseDiff& offsets, float sign,
+                      const Vector3& v, std::size_t k) {
+    const auto local = Blend(index.Query(v, k), offsets) * sign;
+    std::vector<PointIndex::Hit> hits;
+    float sum = 0.0f;
+    Vector3 normal;
+    for (const auto i : index.Nearest(v, kReshapeAround)) {
+        const float t = (ref.base[i] - v).length() / kReshapeRadius;
+        if (t >= 1.0f) continue;
+        const float w = (1.0f - t * t) * (1.0f - t * t);
+        hits.push_back({i, w});
+        sum += w;
+        normal += ref.normals[i] * w;
+    }
+    if (sum <= 1e-6f || normal.length() < 1e-3f) return local;  // far off the body
+    for (auto& h : hits) h.weight /= sum;
+    const auto smooth = Blend(hits, offsets) * sign;
+    // Averaged: in a crease the nearest vertex's normal flips between the walls, and stacked layers crossed.
+    normal = normal / normal.length();
+    // Outward at least as far as the skin right here grows: fabric spans a crease but never sinks into a bulge.
+    return smooth + normal * std::max(0.0f, local.dot(normal) - smooth.dot(normal));
+}
+
+void LiftOffBody(const SliderBody& body, const PointIndex& index, std::vector<std::vector<Vector3>>& layers,
+                 const std::vector<bool>& cut) {
+    const auto fade = [](float x) { return std::clamp(kLiftReach - x, 0.0f, 1.0f); };
+    for (auto& verts : layers)
+        for (auto& v : verts) {
+            const auto n = index.Nearest(v, 1).front();
+            const float wall = (v - body.base[n]).dot(body.normals[n]);
+            if (wall < -kLiftDepth) continue;
+            const auto foot = v - body.normals[n] * wall;
+            // Beside the skin's edge (above the neck seam) the height along the edge normal means nothing.
+            const float w = fade((foot - body.base[n]).length());
+            if (w <= 0.0f) continue;
+            // Outward as the skin around: in a crease the nearest wall's normal pushed fabric into the crease.
+            Vector3 dir;
+            for (const auto m : index.Nearest(foot, 128))
+                if ((body.base[m] - foot).length() < kLiftDirRadius) dir += body.normals[m];
+            if (dir.length() < 1e-3f) continue;
+            dir = dir / dir.length();
+            // The height along that same direction: measured along a wall's normal, stacked layers over a crease
+            // got their heights from opposite walls and crossed.
+            const float h = (v - body.base[n]).dot(dir);
+            const bool over = n < cut.size() && cut[n];
+            const float target = h >= 0.0f || over ? h + kLiftGap * fade(h) : kLiftGap * std::exp(h / kLiftGap);
+            v += dir * ((target - h) * w);
+        }
+}
+
 void SetBodyTri(nifly::NifFile& nif, const std::string& path) {
-    auto* root = nif.GetRootNode();
-    if (!root) throw std::runtime_error("nif has no root node");
-    nifly::NiStringExtraData* found = nullptr;
-    for (auto& ref : root->extraDataRefs) {
-        auto* e = nif.GetHeader().GetBlock<nifly::NiStringExtraData>(ref);
-        if (e && e->name.get() == "BODYTRI") {
-            found = e;
-            if (path.empty()) ref.Clear();  // stale morphs must not survive
+    // Every BODYTRI goes, also the one a cloned UBE body shape brings along: SKEE takes the first it finds.
+    auto& hdr = nif.GetHeader();
+    bool cleared = false;
+    for (std::uint32_t i = 0; i < hdr.GetNumBlocks(); ++i) {
+        auto* obj = hdr.GetBlock<nifly::NiObjectNET>(i);
+        if (!obj) continue;
+        for (auto& ref : obj->extraDataRefs) {
+            auto* e = hdr.GetBlock<nifly::NiStringExtraData>(ref);
+            if (e && e->name.get() == "BODYTRI") ref.Clear(), cleared = true;
         }
     }
-    if (path.empty()) {
-        if (found) nif.DeleteUnreferencedBlocks<nifly::NiStringExtraData>();
-        return;
-    }
-    if (!found) {
-        auto extra = std::make_unique<nifly::NiStringExtraData>();
-        extra->name.get() = "BODYTRI";
-        found = extra.get();
-        nif.AssignExtraData(root, std::move(extra));
-    }
-    found->stringData.get() = path;
+    if (cleared) nif.DeleteUnreferencedBlocks<nifly::NiStringExtraData>();
+    if (path.empty()) return;
+    // On a shape like BodySlide does, not the root: the game drops the root's extra data when it attaches armor.
+    const auto shapes = nif.GetShapes();
+    if (shapes.empty()) throw std::runtime_error("nif has no shape for BODYTRI");
+    const auto shown = std::ranges::find_if(shapes, [](const nifly::NiShape* s) { return !(s->flags & kHidden); });
+    auto extra = std::make_unique<nifly::NiStringExtraData>();
+    extra->name.get() = "BODYTRI";
+    extra->stringData.get() = path;
+    nif.AssignExtraData(shown != shapes.end() ? *shown : shapes.front(), std::move(extra));
 }
 
 }  // namespace ubeconv

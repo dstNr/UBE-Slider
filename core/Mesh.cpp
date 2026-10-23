@@ -6,6 +6,7 @@
 #include <limits>
 #include <map>
 #include <stdexcept>
+#include <unordered_map>
 
 namespace ubeconv {
 
@@ -123,6 +124,22 @@ SliderBody LoadSliderBody(const std::vector<std::filesystem::path>& roots, const
     std::vector<nifly::Triangle> tris;
     if (shape->GetTriangles(tris)) body.neck = TopSeam(body.base, tris);
 
+    std::vector<std::string> boneNames;
+    nif.GetShapeBoneList(shape, boneNames);
+    nifly::MatTransform globalToSkin;
+    if (!nif.GetShapeTransformGlobalToSkin(shape, globalToSkin)) globalToSkin = nifly::MatTransform();
+    body.weights.resize(body.base.size());
+    for (std::uint32_t b = 0; b < boneNames.size(); ++b) {
+        nifly::MatTransform skinToBone;
+        nif.GetShapeTransformSkinToBone(shape, b, skinToBone);
+        body.bones.push_back(boneNames[b]);
+        body.globalToBone.push_back(skinToBone.ComposeTransforms(globalToSkin));
+        std::unordered_map<std::uint16_t, float> w;
+        nif.GetShapeBoneWeights(shape, b, w);
+        for (const auto& [v, x] : w)
+            if (v < body.weights.size() && x > 0.0f) body.weights[v].emplace_back(static_cast<std::uint16_t>(b), x);
+    }
+
     std::map<std::filesystem::path, std::map<std::string, SparseDiff>> osdCache;
     for (const auto& slider : set->sliders) {
         if (slider.uv) continue;  // texture-coordinate morph, not a position offset
@@ -138,8 +155,22 @@ SliderBody LoadSliderBody(const std::vector<std::filesystem::path>& roots, const
             auto& out = body.sliders[slider.name];
             for (const auto& [i, d] : entry->second) out[i] = OffsetToGlobal(nif, shape, d);
         }
+        const auto value = [&](float v) { return slider.invert ? 1.0f - v / 100.0f : v / 100.0f; };
+        const std::array<float, 2> d{value(slider.smallValue), value(slider.big)};
+        if (body.sliders.contains(slider.name) && (d[0] != 0.0f || d[1] != 0.0f)) body.defaults[slider.name] = d;
     }
     return body;
+}
+
+std::vector<Vector3> DefaultShape(const SliderBody& body, int variant) {
+    auto out = body.base;
+    for (const auto& [name, value] : body.defaults) {
+        const auto it = body.sliders.find(name);
+        if (it == body.sliders.end()) continue;
+        for (const auto& [i, d] : it->second)
+            if (i < out.size()) out[i] += d * value[variant];
+    }
+    return out;
 }
 
 SliderBody MergeBodies(const std::vector<const SliderBody*>& bodies) {
@@ -159,6 +190,16 @@ SliderBody MergeBodies(const std::vector<const SliderBody*>& bodies) {
             auto& out = merged.sliders[name];
             for (const auto& [i, d] : diff) out[i + offset] = d;
         }
+        merged.defaults.insert(b->defaults.begin(), b->defaults.end());
+        std::vector<std::uint16_t> remap(b->bones.size());
+        for (std::size_t j = 0; j < b->bones.size(); ++j) {
+            const auto it = std::find(merged.bones.begin(), merged.bones.end(), b->bones[j]);
+            remap[j] = static_cast<std::uint16_t>(it - merged.bones.begin());
+            if (it == merged.bones.end()) merged.bones.push_back(b->bones[j]), merged.globalToBone.push_back(b->globalToBone[j]);
+        }
+        merged.weights.resize(offset + b->base.size());
+        for (std::size_t v = 0; v < b->weights.size() && v < b->base.size(); ++v)
+            for (const auto& [bone, w] : b->weights[v]) merged.weights[offset + v].emplace_back(remap[bone], w);
         offset += static_cast<std::uint32_t>(b->base.size());
     }
     return merged;
@@ -206,6 +247,19 @@ PartKind ClassifyShape(nifly::NifFile& nif, nifly::NiShape* shape) {
     for (const auto& v : verts) z += v.z;
     if (!verts.empty()) z /= static_cast<float>(verts.size());
     return ClassifyTexture(tex, z);
+}
+
+std::vector<nifly::NiShape*> ShapesInTreeOrder(nifly::NifFile& nif) {
+    std::vector<nifly::NiShape*> out;
+    const auto& hdr = nif.GetHeader();
+    const auto visit = [&](const auto& self, nifly::NiNode* node) -> void {
+        for (const auto& ref : node->childRefs) {
+            if (auto* s = hdr.GetBlock<nifly::NiShape>(ref.index)) out.push_back(s);
+            else if (auto* n = hdr.GetBlock<nifly::NiNode>(ref.index)) self(self, n);
+        }
+    };
+    if (auto* root = nif.GetRootNode()) visit(visit, root);
+    return out;
 }
 
 }  // namespace ubeconv

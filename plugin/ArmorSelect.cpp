@@ -5,14 +5,20 @@
 #include "Records.h"
 #include "State.h"
 
+#include <Windows.h>
+
 #include <cstring>
+#include <filesystem>
+#include <format>
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <shared_mutex>
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace UBEComp::ArmorSelect {
 
@@ -30,6 +36,9 @@ namespace UBEComp::ArmorSelect {
         std::shared_mutex g_existsLock;
         std::unordered_map<std::string, bool> g_exists;  // normalized path -> found
 
+        std::mutex g_generatedLock;
+        std::unordered_map<std::string, std::optional<std::string>> g_generated;  // "!ubegen\" name -> its current file
+
         std::mutex g_modelLock;
         std::unordered_map<std::string, RE::TESModelTextureSwap*> g_models;  // Logic::ModelCacheKey -> own model, never freed
 
@@ -46,6 +55,31 @@ namespace UBEComp::ArmorSelect {
             std::unique_lock lock(g_existsLock);
             g_exists[normalized] = found;
             return found;
+        }
+
+        // The current file of a generated name (Logic::PickGenerated over its loose folder), else the name itself when
+        // the engine finds it (a packed !UBEGen). Found once per session; AutoConvert sets it after a conversion.
+        std::optional<std::string> Generated(const std::string& name) {
+            {
+                std::lock_guard lock(g_generatedLock);
+                if (const auto it = g_generated.find(name); it != g_generated.end()) return it->second;
+            }
+            const auto slash = name.find_last_of('\\');
+            const auto dir = name.substr(0, slash);
+            std::vector<std::string> files;
+            try {
+                std::error_code ec;
+                for (std::filesystem::directory_iterator it(std::filesystem::current_path() / "Data" / "meshes" / dir, ec), end;
+                     !ec && it != end; it.increment(ec))
+                    files.push_back(it->path().filename().string());
+            } catch (...) {
+                // a name outside the code page: that folder is not ours
+            }
+            std::optional<std::string> file;
+            if (const auto pick = Logic::PickGenerated(name.substr(slash + 1), files)) file = dir + "\\" + *pick;
+            else if (Exists(name)) file = name;
+            std::lock_guard lock(g_generatedLock);
+            return g_generated.try_emplace(name, file).first->second;
         }
 
         // Own copy of an ARMA model with another path (engine notes §2, variant b). Byte copy keeps the
@@ -93,13 +127,24 @@ namespace UBEComp::ArmorSelect {
                 const auto* source = AddonModel(obj.addon, obj.part);
                 if (!source) continue;
                 const auto normalized = Logic::NormalizeMeshPath(source->GetModel());
-                switch (Logic::PickRedirect(normalized, Exists)) {
-                    case Logic::Redirect::HandMade: obj.part = ModelFor(source, "!UBE\\" + normalized); break;
-                    case Logic::Redirect::Generated: obj.part = ModelFor(source, "!UBEGen\\" + normalized); break;
+                RE::TESModel* part = nullptr;
+                const auto exists = [](const std::string& p) { return p.starts_with("!ubegen\\") ? Generated(p).has_value() : Exists(p); };
+                switch (Logic::PickRedirect(normalized, exists)) {
+                    case Logic::Redirect::HandMade: part = ModelFor(source, "!UBE\\" + normalized); break;
+                    case Logic::Redirect::Generated:
+                        if (const auto file = Generated("!ubegen\\" + normalized)) part = ModelFor(source, *file);
+                        if (g_convert) g_convert(normalized, armor);  // once per session: rebuilt if the source changed
+                        break;
                     case Logic::Redirect::None:
                         if (!normalized.empty() && !normalized.starts_with("!ube")) LogUnconverted(normalized, armor);
                         break;
                 }
+                if (!part) continue;
+                // The addon's other slots (item = the addon) share the model pointer; a different one there makes
+                // the engine hide those partitions of the redirected mesh (rags: calves, slot 38).
+                for (auto& other : biped->objects)
+                    if (other.addon == obj.addon && other.part == obj.part && &other != &obj) other.part = part;
+                obj.part = part;
             }
         }
 
@@ -134,6 +179,30 @@ namespace UBEComp::ArmorSelect {
             }
         }
 
+        // DIAG (STATUS.md item 8): who rebuilds the player's armor while RaceMenu sliders move; module+offset per
+        // frame on its first call, then its number per call.
+        void DiagStack(RE::TESObjectREFR* owner) {
+            if (!owner || !owner->IsPlayerRef()) return;
+            void* frames[32];
+            const auto n = RtlCaptureStackBackTrace(1, 32, frames, nullptr);
+            std::string line;
+            for (USHORT i = 0; i < n; ++i) {
+                HMODULE m = nullptr;
+                char path[MAX_PATH] = "?";
+                if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                       static_cast<LPCSTR>(frames[i]), &m))
+                    GetModuleFileNameA(m, path, MAX_PATH);
+                line += std::format(" {}+{:X}", std::filesystem::path(path).filename().string(),
+                                    reinterpret_cast<std::uintptr_t>(frames[i]) - reinterpret_cast<std::uintptr_t>(m));
+            }
+            static std::mutex lock;
+            static std::unordered_map<std::string, std::size_t> ids;
+            std::scoped_lock guard(lock);
+            const auto [it, added] = ids.try_emplace(line, ids.size());
+            if (added) logger::info("DIAG rebuild #{}:{}", it->second, line);
+            else logger::info("DIAG rebuild #{}", it->second);
+        }
+
         template <int Site>
         struct AddArmor {
             static void thunk(RE::TESObjectARMO* armor, RE::TESRace* race, RE::BipedAnim** biped, bool female) {
@@ -141,6 +210,7 @@ namespace UBEComp::ArmorSelect {
                 RE::TESRace* ube = nullptr;
                 try {
                     owner = Owner(biped);
+                    DiagStack(owner.get());  // DIAG
                     ube = UbeRaceFor(armor, owner.get(), race);
                 } catch (...) {
                     ube = nullptr;
@@ -161,6 +231,7 @@ namespace UBEComp::ArmorSelect {
                 RE::TESRace* ube = nullptr;
                 try {
                     owner = Owner(biped);
+                    DiagStack(owner.get());  // DIAG
                     actor = owner ? owner->As<RE::Actor>() : nullptr;
                     // The runtime race is what DAV reads; a beast form or race change maps to nothing.
                     ube = actor ? UbeRaceFor(armor, actor, actor->GetRace()) : nullptr;
@@ -254,9 +325,14 @@ namespace UBEComp::ArmorSelect {
 
     bool Installed() { return g_installed; }
 
-    void InvalidatePath(const std::string& normalized) {
-        std::unique_lock lock(g_existsLock);
-        g_exists.erase(normalized);
+    void SetGenerated(const std::string& name, const std::string& file) {
+        std::lock_guard lock(g_generatedLock);
+        g_generated[name] = file;
+    }
+
+    void MarkMissing(const std::string& name) {
+        std::lock_guard lock(g_generatedLock);
+        g_generated[name] = std::nullopt;
     }
 
     void SetConvertCallback(ConvertCallback cb) { g_convert = std::move(cb); }

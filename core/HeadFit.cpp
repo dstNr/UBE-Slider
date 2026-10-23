@@ -179,6 +179,7 @@ namespace {
 
 PartHeights MeasurePart(const HeadSurface& vanilla, const std::vector<Vector3>& verts, const std::vector<nifly::Triangle>& tris) {
     PartHeights out{{}, tris, {}};
+    out.rest = verts;
     out.verts.reserve(verts.size());
     for (const auto& v : verts) out.verts.push_back(vanilla.Height(v));
     out.samples.reserve(tris.size() * PartHeights::kSamples);
@@ -220,6 +221,23 @@ std::vector<Vector3> FitPart(const HeadSurface& ube, const PartHeights& part, co
     }
     for (std::size_t i = 0; i < q.size(); ++i) q[i] -= verts[i];
     return q;
+}
+
+std::vector<Vector3> FitPartMorphed(const HeadSurface& ref, const HeadSurface& ube, const PartHeights& part,
+                                    const std::vector<Vector3>& verts, float fadeStart, float fadeEnd) {
+    if (part.rest.size() != verts.size()) throw std::invalid_argument("FitPartMorphed: vertex count differs from the measured part");
+    const auto onRef = FitPart(ref, part, part.rest, fadeStart, fadeEnd);
+    std::vector<Vector3> placed(verts.size());
+    std::vector<HeadBinding> bind(verts.size());
+    for (std::size_t i = 0; i < verts.size(); ++i) {
+        placed[i] = part.rest[i] + onRef[i];
+        bind[i] = ref.Bind(placed[i], fadeStart, fadeEnd);
+    }
+    const auto move = FollowHead(bind, ref.Triangles(), ref.Points(), ube.Points());
+    for (std::size_t i = 0; i < verts.size(); ++i) placed[i] += CombineMoves(verts[i] - part.rest[i], move[i]);
+    const auto lift = FitPart(ube, part, placed, fadeStart, fadeEnd);
+    for (std::size_t i = 0; i < verts.size(); ++i) placed[i] += lift[i] - verts[i];
+    return placed;
 }
 
 std::vector<Vector3> FitLashes(const std::vector<Vector3>& lashes, const std::vector<Vector3>& reference) {

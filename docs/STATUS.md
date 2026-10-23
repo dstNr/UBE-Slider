@@ -1,6 +1,6 @@
 # Arbeitsstand
 
-Stand: 2026-10-11. Alles hier ist auf `main`. Getestet ist nur, was ausdrücklich als im Spiel
+Stand: 2026-10-17. Alles hier ist auf `main`. Getestet ist nur, was ausdrücklich als im Spiel
 bestätigt markiert ist.
 
 ## Erledigt in dieser Runde
@@ -15,51 +15,60 @@ bestätigt markiert ist.
 
 ## Offen
 
-### 1. Lumpen: Waden zerlöchert, Kleidung zu kurz (Ursache wahrscheinlich gefunden)
+### 1. Lumpen: Waden zerlöchert, Kleidung zu kurz (im Spiel bestätigt behoben)
 
-- Befund: Mit UBE aus reicht die Kleidung bis zu den Knöcheln, mit UBE an endet sie an der Wade.
-  Mesh, Morphs (auch mit dem Preset des Testers) und Bind-Posen sind sauber (CLI-Messungen).
-- Ursache (Hypothese): Das Kleidungs-ARMO belegt nur Slot 32 und 60, das Mesh hat aber eine
-  Waden-Partition (Slot 38). Der UBE-Torso (`00UBE_NakedTorso`) belegt 32, 34, 35, 36, 38 **und 53**,
-  die Haut der Rasse des Testers dieselben ohne 53. Weil Slot 53 frei bleibt, legt das Spiel im
-  UBE-Modus vermutlich den nackten UBE-Torso dazu. Der besetzt dann Slot 38, und die
-  Waden-Partition der Kleidung wird ausgeblendet.
-- Test läuft: `bSlot53Rule=1` im Test-ini gesetzt (Körperteil mit Slot 32 belegt auch 53).
-  Bestätigt sich das, braucht es eine Lösung ohne Einstellung, z.B. den Torso nur dann
-  dazulegen, wenn Slot 32 frei ist, oder `bSlot53Rule` als Standard.
+- Ursache: Ein Addon über mehrere Slots trägt in den Neben-Slots (Item = das ARMA) denselben
+  `part`-Zeiger. `Redirect` leitete nur den ersten Slot um; 34 und 38 zeigten weiter auf das
+  Original, die Engine blendete deshalb Partition 38 (Waden) des `!UBEGen`-Meshes aus.
+- Fix (nicht committet): Neben-Slots desselben Addons mit gleichem `part` bekommen das umgeleitete
+  Modell. Tester 2026-10-15: Lumpen sitzen richtig. Slot-Log (`DIAG`) entfernt.
 
-### 2. Lumpen: Brust, Bauch, Po clippen in Bewegung
+### 2. Lumpen: Brust, Bauch, Po clippen in Bewegung (Tester: Physik nach Neuanziehen richtig)
 
-- Die Kleidung behält die 3BA-Knochengewichte, der eingesetzte UBE-Körper hat eigene. Abweichung
+- Die Kleidung behielt die 3BA-Knochengewichte, der eingesetzte UBE-Körper hat eigene. Abweichung
   zum Körper nach der Umrechnung etwa doppelt so groß wie im Original (Spine1/2, Pelvis, Breast).
-  Waden- und Oberschenkelgewichte sind gleich wie im Original.
-- Geplant: Gewichtsübernahme vom UBE-Körper für Körperknochen (wie Outfit Studio „Copy Bone
-  Weights"), eigene Knochen wie Rockknochen bleiben. Erst nach Punkt 1, damit die Ursachen
-  getrennt bleiben.
+- Fix (nicht committet, `TransferWeights`/`MixWeights` in `core/Convert.cpp`): Körperknochen der
+  Kleidung bekommen die Gewichte der k nächsten UBE-Körper-Vertices (bis 2 Einheiten voll, bis 6
+  ausblendend), eigene Knochen (Rock) behalten ihren Anteil; fehlende Knochen werden ergänzt.
+  Körperknochen = Knochen des UBE-Körpers und der 3BA-Referenz. CLI `bones` auf den Lumpen: Pelvis
+  0.120 -> 0.013, Spine1 0.108 -> unter 0.005 (3BA-Original: 0.075 / 0.064).
 
-### 3. Augenbrauen: Stirn bewegt sich, Braue nicht (Eyebrow Angle)
+### 3. Augenbrauen: Stirn bewegt sich, Braue nicht (Eyebrow Angle; Tester 2026-10-15: Brauen folgen dem Angle)
 
-- Nach 8ec74f2 springt die Braue nicht mehr zurück, folgt aber der Stirn nicht.
-- Diagnose-Build ist eingespielt (nicht committet, `plugin/HeadFit.cpp`, Zeilen mit `DIAG`):
-  pro Tick im RaceMenu mittlere Länge von eigenem Morph, Kopfbewegung, Ergebnis und Kosinus
-  zwischen beiden. Vermutung: eigener Morph und Kopfbewegung zeigen gegeneinander, oder `Base()`
-  zieht den Offset falsch ab. Auf die Log-Zeilen des Testers warten, dann gezielt beheben und
-  DIAG entfernen.
+- Brows_Angle ist ein SKEE-Morph nur auf dem UBE-Kopf (`UBE_AllRace.esp` morphs.ini); fremde Brauen
+  (MM_AsheBrows) haben ihn nicht, sie müssen der Kopfbewegung folgen.
+- DIAG-Log: Beim Ziehen folgen die Brauen (`held=true`, Kopfbewegung bis 0.11 im Mittel). Aber nach
+  jeder Slider-Änderung baut das Spiel den Spieler-3D neu (Slot-Log alle ~330 ms), die Brauen sind
+  neue Geometrie, und ein voller Fit setzt sie. `FitPart` verschiebt nur entlang der Normalen und
+  verliert so die seitliche Bewegung des Kopfes: die Braue springt zurück.
+- Fix (nicht committet):
+  - `FitPartMorphed` (`core/HeadFit.cpp`): Teil ohne Morph auf den unveränderten UBE-Referenzkopf,
+    dann mit der Kopfbewegung Referenz -> aktueller Kopf mit (`FollowHead`), eigener Morph dazu
+    (`CombineMoves`), zum Schluss `FitPart` auf den aktuellen Kopf. Test mit gedrehtem Kopf.
+  - Neu gebaute Teile gleichen Namens übernehmen den Fit ihres Vorgängers sofort (`Done::name`),
+    statt bis zum vollen Fit unangepasst zu stehen.
+- DIAG-Zeilen in `plugin/HeadFit.cpp` bleiben für eine Runde drin.
 
-### 4. Lücken am Hals
+### 4. Lücken am Hals (Tester 2026-10-15: Hals sieht gut aus)
 
-- Dunkle Striche an der Halsnaht (Screenshot vom Tester). Offen, ob nackt, nur mit Kleidung oder
-  auch mit UBE aus. Verdacht: der in die Kleidung eingesetzte UBE-Körper liegt am Halsrand anders
-  als der gebaute Körper.
+- Dunkle Striche an der Halsnaht (Screenshot vom Tester).
+- Ursachen (gemessen an den Lumpen): Der gebaute UBE-Körper ist nicht das ShapeData-Grundmodell,
+  die Projekt-Standardwerte `SkinnyMorph` (_0) und `NipplesShowUp` gelten auch zeroed (_0 bis 0.91
+  verschoben, ganze Halsnaht im Mittel 0.53 daneben). Außerdem schnitt der Zuschnitt 28 von 83
+  Nahtpunkten weg.
+- Fix (nicht committet): Der eingesetzte Torso kommt pro Gewichtsstufe aus dem gebauten Körper
+  (`ConvertOptions::builtTorso`, AutoConvert rechnet _0 und _1 getrennt um), und eine gezeigte
+  Naht bleibt mit 3 Einheiten Band ganz. Danach alle 83 Nahtpunkte exakt (beide Stufen).
+- Offen, falls die Striche auch nackt oder mit UBE aus auftreten: dann ist es nicht die Kleidung.
 
 ### 5. Weitere offene Punkte
 
-- Unsichtbarer Körper direkt nach einer Umrechnung, nach Neuladen sichtbar. Die Datei ist sauber;
-  vermutlich das Neuladen des Modells direkt nach der Umrechnung (`BodySwap::Rebuild3D`).
-- Generierte Dateien in `!UBEGen` werden nicht neu geprüft, wenn sich die Quelle ändert.
-- Zeroed-Prüfung: `SkinnyMorph` (small 100, big 0) und `NipplesShowUp` (100/100) gelten auch in
-  Zeroed-Builds. Die Prüfung und die Umrechnung sollten diese Standardwerte pro Gewicht einrechnen;
-  die Warnung kommt derzeit zu Unrecht.
+- Unsichtbarer Körper direkt nach einer Umrechnung: 2026-10-19 wieder, siehe Punkt 13.
+- Behoben (nicht committet): Generierte Dateien werden einmal pro Sitzung gegen die Quelle geprüft,
+  wenn das Spiel sie benutzt (`Redirect`, Fall Generated). `kConverterVersion` 4: alle bisher
+  umgerechneten Outfits werden beim ersten Tragen neu umgerechnet.
+- Behoben (nicht committet): Zeroed-Prüfung rechnet die Projekt-Standardwerte ein
+  (`DefaultShape`); gegen die gebauten Körper des Testers Abweichung 0.0000.
 - Gewichtsregler im RaceMenu wirkt mit Zeroed-Körper nur über OBody. OBody rechnet das Gewicht beim
   Anwenden des Presets ein; danach Preset neu anwenden. Kein Fehler von UBEComp.
 - Blick durch den Hals in First Person mit Body In First Person: Kamera-Einstellung dieser Mod
@@ -68,11 +77,319 @@ bestätigt markiert ist.
   Augen-Mods, Textur-Übertragung für eigene Rassen (Spec F Phase 2), Männer ungetestet,
   SE-Offset für den SliderMorph-Hook.
 
+### 6. Lumpen folgen den OBody-Presets nicht (Tester 2026-10-17: Lumpen folgen jetzt)
+
+- `.tri` der Lumpen geprüft: Format wie SKEE es liest, Morph-Namen gleich dem UBE-Körper, Indizes
+  passen zur nif. OBody setzt die Presets auch angezogen (OBody.log).
+- Defekt: Der aus dem gebauten UBE-Körper geklonte `BaseShape` brachte einen eigenen BODYTRI
+  (`!UBE\Body\femalebody_tangent.tri`) mit; die nif hatte zwei.
+- Fix (nicht committet): `SetBodyTri` entfernt BODYTRI unterhalb des Roots. Test dazu.
+- Test 2026-10-15 abends: weiterhin nur eine Form. BodySlide-Dateien gibt es (`3BA Vanilla.osp`,
+  Projekt mit `3BA Prisoner.nif`/`.osd`, OutputFile `prisonerclothes_f`). Neu erzeugte Dateien geprüft:
+  ein BODYTRI am Root, eigener `.tri`-Name, Morph-Namen wie der UBE-Körper.
+- Diagnose (nicht committet, `DiagMorphs` in `plugin/Figure.cpp`, `DIAG morphs:`): Knoten mit
+  UBE-BODYTRI am Spieler und je Form, ob SKEE sie gemorpht hat (`SHAPEDATA`, `+`/`-`).
+- Ergebnis: Lumpen getragen (Zeilen ohne Körper), aber nie ein `!UBEGen`-Knoten gelistet. Nicht
+  beweiskräftig: die DIAG nutzte `GetExtraData` der Engine (Binärsuche), SKEE sucht notfalls linear
+  (`NifUtils::GetExtraData`). Name der `.tri`-Shapes = Namen der nif-Geometrien (geprüft).
+- DIAG v2: geht wie SKEE über `BipedAnim::objects[].partClone`, sucht linear, listet je Objekt
+  Item/ARMA, BODYTRI-Fundort und `SHAPEDATA` je Geometrie.
+- Ergebnis 2026-10-17: Der angezogene Lumpen-Knoten (`partClone`) hat keine Extra-Data mehr (`x0`), alle
+  Geometrien ohne `SHAPEDATA`. Die Engine verwirft die Extra-Data des Roots beim Anziehen; SKEE findet
+  keinen BODYTRI. Körper/Hände/Füße tragen ihn an der Geometrie (wie BodySlide) und werden gemorpht.
+- Fix (nicht committet): `SetBodyTri` entfernt jeden BODYTRI und setzt ihn an die erste Geometrie.
+  `kConverterVersion` 5: die Lumpen werden neu umgerechnet.
+
+### 7. Bildschirmfüllende Spitzen kurz nach dem Anziehen (Tester 2026-10-17: nicht mehr aufgetreten)
+
+- Ursache: Umrechnung während die Lumpen getragen wurden (17:29:33). SKEE hält `.tri`-Dateien pro
+  Pfad für die Sitzung im Speicher und wendete die alte `.tri` auf das neue Mesh an.
+- Fix (nicht committet): jede Umrechnung schreibt `<key>.<16 hex>.tri` und löscht ältere `.tri`
+  desselben Outfits. Ein Mesh, das die Engine noch von vorher hält, verliert bis zum Neuladen die
+  Morphs, statt Spitzen zu zeigen.
+
+### 8. RaceMenu ruckelt, Brauen und Texturen werden neu angewendet (teilweise)
+
+- Log: Während des Ziehens baut das Spiel den Spieler-3D etwa alle 330 ms neu (Körper, Hände,
+  First Person). Keiner unserer `Rebuild3D`-Aufrufer hat dabei geloggt; Auslöser vermutlich RaceMenu
+  oder eine andere Mod. Unser Anteil (Brauen ~0,2 s unangepasst nach jedem Neuaufbau) ist durch die
+  Fit-Übernahme in Punkt 3 behoben.
+- Tester 2026-10-15: ruckelt weiterhin. DIAG (`DIAG rebuild:` in `plugin/ArmorSelect.cpp`): Aufrufer-Stack
+  (Modul+Offset) jedes unterschiedlichen Wegs, auf dem die Rüstung des Spielers neu aufgebaut wird.
+- Runde 2026-10-17: RaceMenu kaum benutzt, Stacks nur einmal geloggt, nicht zuzuordnen. Jetzt jeder Aufruf
+  mit Nummer (`DIAG rebuild #n`), der volle Stack beim ersten Mal.
+- Ursache gefunden (2026-10-17): Stack beim Ziehen: Papyrus-VM -> SKSE-Native -> `Actor::DoReset3D`
+  (`SkyrimSE+7270AC`, ID 40255). `DaedraSeducersRaceMenu.psc` (Daedra Seducers Redux) ruft in
+  `OnSliderChanged` für jeden Slider `StateController.ForceRedraw()` = `PlayerRef.UpdateWeight(0)`: voller
+  3D-Neuaufbau pro Slider-Schritt. Nicht UBEComp. Unser Anteil: nach jedem Neuaufbau ein voller Kopf-Fit
+  (~50 ms, Thread) und das Wieder-Anwenden der Morphs.
+- Abhilfe außerhalb von UBEComp: Patch des Skripts, `ForceRedraw` nur für die eigenen Slider
+  (Form/Hörner/Schwanz/Klauen).
+- Patch gebaut (2026-10-17, lokal, nicht Teil von UBEComp): MO2-Mod `Daedra Seducers - RaceMenu Redraw Fix`
+  mit `DaedraSeducersRaceMenu.pex` (+ `.psc`), `ForceRedraw` nur noch bei den vier eigenen Callbacks.
+- Tester 2026-10-17: kein Ruckeln mehr bei Gesichts-Slidern; bei den Daedra-Slidern selbst weiterhin (gewollt,
+  dort braucht die Mod den Neuaufbau).
+
+### 9. Manche Frisuren wirken unangepasst
+
+- Übersprungen werden nur `_BDO_`-Shapes (unsichtbare SMP-Physik-Proxys); sichtbare Haar-Shapes
+  werden gefittet. Vermutung: SMP-Frisuren, bei denen die Physik die Vertices selbst setzt
+  (TESTING.md G3). Zu prüfen: sind die betroffenen Frisuren SMP-Frisuren?
+
+### 10. OBody: 3BA/CBBE-Preset formt den Körper erst „schrumpelig“, erneutes Wählen hilft (wieder offen, Fix im Spiel zu bestätigen)
+
+- OBody löscht nur seinen Schlüssel, setzt die Werte auf seinem Thread und wendet sie sofort an; bis
+  `Figure` nachzog (einmal pro Sekunde, gedrosselt), lag das neue 3BA-Preset auf der Umrechnung des
+  alten, eine Prüfung mitten im Setzen rechnete ein halbes Preset um.
+- Fix (nicht committet): Prüfung alle 250 ms, umgerechnet wird erst, wenn die Werte eine Prüfung
+  lang gleich blieben. Jede Umrechnung steht im Log.
+
+- Tester 2026-10-17 nachmittags: weiterhin, auch beim Anziehen (ORefit). Log: jedes Mal, wenn UBEComp die Morphs
+  anwendete, schrumpelig; jedes Mal, wenn nur OBody anwendete (gleiches Preset erneut, UBEComp rechnet nicht um),
+  richtig. Gleiche Werte, anderes Anwenden: OBody ruft `ApplyBodyMorphs` aus eigenem Thread (SKEE stellt das
+  Vertex-Update in die Task-Queue), UBEComp aus dem Hauptthread (SKEE schreibt sofort).
+- Fix (nicht committet): `Apply()` in `plugin/Figure.cpp` ruft `ApplyBodyMorphs` aus einem eigenen Thread.
+- Tester 2026-10-17 abends: beim 3BA-Pear-Preset weiter schrumpelig. Log: zweites Wählen desselben Presets (nur OBody
+  wendet an, UBEComp-Werte unverändert) sieht richtig aus; beim ersten (UBEComp wendet an) schrumpelig.
+- Offline ausgeschlossen: Umrechnung des Pear-Presets (`3ba-pear-default`, Strawberry body 3) ist nicht rauer als das
+  3BA-Ziel; die OBody-Refit-Slider einzeln ebenso; die Körper-Morphs der Lumpen-.tri sind identisch mit der
+  gebauten `femalebody_tangent.tri` (196 Morphs, 0 Abweichungen); SKEE serialisiert Anwendungen (`m_lock`); OBody
+  liest nur seinen eigenen Key; niemand hört auf `Obody_ApplyMorph`.
+- Vermutung: Übergangszustand, während OBody auf seinem Thread noch anwendet und Figure auf dem Hauptthread den
+  UBEComp-Key leert und neu setzt.
+- Fix (nicht committet, Symptom): `Apply()` wendet nach 1 s ein zweites Mal an, wie das zweite Wählen beim Tester.
+
+### 11. Daedra Seducer: nach Verwandeln Standardkopf statt UBE-Kopf (Tester 2026-10-17: behoben)
+
+- Die Verwandlung lädt RaceMenu-Presets (`CharGen.LoadPreset`). SKEE setzt die Standardteile der
+  Rasse und übernimmt nur Preset-Teile mit dem Geschlechts-Flag des Actors. `00UBE_FemaleHead` und
+  `00UBE_FemaleMouth` haben keins und fielen weg.
+- Fix (nicht committet, `Records::FlagFemaleDefaults`): weibliche Standardteile der UBE-Rassen ohne
+  Geschlechts-Flag bekommen „Female“.
+
+### 12. UBE-Presets: Nippel, unterer Bauch und Po stechen leicht durch die Lumpen (Lift überarbeitet, BH-Schicht entfernt, im Spiel zu bestätigen)
+
+- Tester 2026-10-17, vor allem Bauch und Po beim Laufen; nur bei UBE-Presets.
+- Ursache: OBody legt angezogen ein Refit unter dem Key `OClothe` an (`GenerateClotheSliders` in OBody NG
+  `Body.cpp`, kein `*-Refit`-Preset vorhanden): 3BA-Slider wie `NipBGone` 1, `AreolaSize` -0.3,
+  `NipplePerkManga` -0.25, `NavelEven` 1, `Butt`/`AppleCheeks` -0.05, `ButtDimples`/`ButtUnderFold` 0. Bei
+  3BA-Presets rechnet Figure das mit um; bei UBE-Presets wurde gar nichts umgerechnet, das Refit fiel weg.
+- Fix (nicht committet, `plugin/Figure.cpp`): bei UBE-Presets werden nur die `OClothe`-Morphs umgerechnet; für
+  die Erkennung UBE-Preset zählen sie nicht mit.
+- Tester 2026-10-17: etwas besser, Nippel/Bauch/Po weiter leicht sichtbar, bei UBE- und 3BA-Presets.
+- `morphclip` mit 025-YI-DarkMageFork: 261 Lumpen-Vertices im Körper, ohne Preset genauso viele. `clip`: das
+  3BA-Original steckt im 3BA-Körper an denselben Stellen (clothes 147, clothes_underwear 50, Bra 64; mean|d| 0.02).
+  Die Umrechnung ist treu, das Original-Mesh clippt.
+- Möglich: im Converter Vertices knapp im Körper (bis ~1 tief) auf einen kleinen Abstand nach außen schieben.
+  Risiko: Lagen (Unterwäsche unter Kleid) können sich dann gegenseitig durchstechen.
+- Fix (nicht committet, Tester wollte es): Converter Step 1b, `LiftHeight` (`core/Convert.cpp`): Höhen über dem
+  UBE-Körper von 3 innen bis 0.5 außen linear auf 0.05..0.5, entlang der Normalen des nächsten Körper-Vertex. Monoton,
+  damit Lagen ihre Reihenfolge behalten; tiefer liegende Punkte bleiben. Test dazu. `kConverterVersion` 6.
+- Offline (Lumpen, 025-YI-DarkMageFork): 261 Vertices im Körper -> 11 (alle tiefer als 3); BH und Unterwäsche 0.
+- Nippel: OBodys Refit flacht sie nur mit der MCM-Option „Nipple sliders ORefit“ ab (`NippleSlidersORefitEnabled`,
+  Default aus).
+- Tester 2026-10-17 abends: Bauch beim Laufen, Po beim Hocken, Nippel (auch mit der OBody-Option) kommen weiter
+  durch, und der BH erscheint unter den Lumpen.
+- BH: Der Konverter liest die BodySlide-ShapeData (`3BA Vanilla\Body\3BA Prisoner.nif`), die eine Schicht `Bra`
+  hat; die gebaute Lumpen-Mesh des Nutzers hat sie nicht (beim Bauen weggelassen). Fix (nicht committet):
+  `ConvertOptions::armorShapes`, AutoConvert übergibt die Shape-Namen der gebauten Mesh; Rüstungs-Shapes, die
+  dort fehlen, bleiben weg (Log: „left out as in the built mesh“). Nennt die Liste keine Rüstungs-Shape der
+  Quelle, wird sie ignoriert. CLI: `convert --shapes-of <built.nif>`. Grenze: ein späterer Neubau mit anderen
+  Zaps wird nicht bemerkt (das Manifest prüft die ShapeData).
+- `LiftHeight` stauchte 3,5 Einheiten Tiefe auf 0,45: BH und Kleidung rückten auf Hundertstel zusammen und
+  kreuzten (Unterwäsche +0.28 im Mittel, Kleidung +0.08). Ersetzt durch `LiftOffBody` (`core/Convert.cpp`):
+  - Pro Körper-Vertex die nötige Anhebung des tiefsten Punkts darüber, über `kLiftRadius` 2 ausgebreitet und
+    gemittelt; jeder Punkt (alle Schichten gemeinsam) bekommt die Anhebung an seinem Fußpunkt auf der Haut,
+    ausgeblendet über `kLiftFade` 4 oberhalb des Abstands. Übereinanderliegende Schichten behalten ihren Abstand.
+  - Mindestabstand `kLiftGap` 0.2 statt 0.05 (Skinning mischt Gewichte, knapp clippt es in Bewegung).
+  - (v7, zurückgenommen) Punkte, die schon im 3BA-Original tiefer als `kLiftHidden` 0.5 im Körper lagen, zählten
+    nicht.
+  - Offline (Lumpen): BH-unter-Kleidung-Kreuzungen neu 2 (alter Fix 6, erster Versuch ohne Glätten 19);
+    Kleidung im Mittel 0.075 verschoben; im Körper bleiben nur Punkte, die im Original tiefer als 0.5 lagen.
+  - Test `LiftOffBody_LiftsLayersTogether`. `kConverterVersion` 7.
+  - Tester 2026-10-17 mittags (v7): 3BA/CBBE-Presets deutlich besser, noch nicht ganz; UBE-Presets deutlich
+    schlechter. Ursache: die `kLiftHidden`-Regel. Die 114 Punkte an Bauch, Po und Hüfte (z70-90), die schon im
+    3BA-Original tiefer als 0.5 im Körper lagen, wurden nicht mehr angehoben: in Ruhe 125 Punkte im Körper statt 11.
+  - Fix (nicht committet): Regel entfernt, alle Punkte bis `kLiftDepth` werden angehoben. Offline in Ruhe 10 im
+    Körper; mit UBE-Presets weniger als v6 (FATAF 23 statt 36, BELLDANDY 24 statt 44); BH-Kreuzungen neu 2.
+    Preis: Kleidung steht im Mittel 0.56 weiter ab. Ein Ausblenden proportional zur Anhebung änderte daran nichts
+    (das Abstehen kommt von den tiefen Punkten selbst) und brachte mehr Kreuzungen, verworfen. `kConverterVersion` 8.
+- Nippel: Die 3BA-Nippel-Slider (NipBGone, NippleDip, NippleTip, …) haben im UBE-Körper kaum ein Gegenstück und
+  werden fast nicht übertragen (NippleDip 0 %, NipBGone etwa 40 %). OBodys Nippel-Abflachung wirkt auf UBE daher
+  nicht; nur der Lift schützt.
+- Ursache: UBE hat passende Slider (NippleFlatten, NippleLength, AreolaeSizeSmall, NipplesPerkiness, …), aber die
+  Regularisierung ist ein Lambda aus dem mittleren Diagonalwert (große Körper-Slider, Hals mit Gewicht 1000) und
+  hält diese kleinen, lokalen Slider bei 0.
+  - Global gelockert (Lambda höchstens relativ zum eigenen Slider): Nippel besser, aber Nippel-Slider gleichen dann
+    Brust-Restfehler aus, Slider am Anschlag 28 -> 112 in 58 Presets (Dremora: NippleLength +2, NippleFlatten -2).
+    Verworfen.
+  - Fix (nicht committet, `core/Figure.cpp`): zweite Stufe. 3BA-Nippel-Slider (Nip*/Areola*, ohne die
+    Positions-Slider NippleDown/Up/Distance) werden nur auf die UBE-Nippel-Slider umgerechnet, mit eigener
+    Regularisierung 0.1 relativ zum Slider (`kNippleRegularization`, `FigureTable::nippleDiag`); alles andere wie
+    bisher. Test `Figure_NippleSlidersMapOntoNippleSlidersOnly`.
+  - Offline: NipBGone etwa 65 % statt 40 % übertragen (Restfehler 0.145 statt 0.248 bei 0.417), NippleDip, Puffy,
+    PerkManga leicht besser. Kalibrierung über 137 Presets: Slider am Anschlag 28 wie vorher, kein Preset im
+    Maximalfehler schlechter, mittlerer Fehler 0.3889 -> 0.3887. Presets mit starken Nippel-Werten (Granhadd:
+    Perkiness 75, AreolaSize 49) bekommen sie jetzt teilweise, vorher fielen sie weg.
+- Tester 2026-10-19: Nippel stechen weiter leicht durch, nur bei UBE-Presets.
+- Messung (neu: `morphclip` misst die Nippelspitzen, die 340 Vertices, die `NippleLength` am stärksten bewegt, gegen die
+  Dreiecke der Kleidung; `morphs --preset <xml> [--weight W] [--refit] --out <xml>` schreibt ein 3BA-Preset als
+  UBE-Preset): Spitze schon in Ruhe bündig mit der Kleidung (-0.01). Mit den 17 UBE-YI-Presets 190-300 Spitzen-Vertices
+  bis 0.35 darüber; 3ba-pear-default mit Refit 4, höchstens 0.01.
+- Ursachen und Fix (nicht committet, `core/Convert.cpp`, `kConverterVersion` 9):
+  - Lift und Morph-Abdeckung rechneten gegen den ShapeData-Körper; eingesetzt wird der gebaute, dessen Nippel durch die
+    Projekt-Standardwerte (`NipplesShowUp`) weiter vorstehen. Jetzt gegen den gebauten Torso (`skin` in `Convert`).
+  - `LiftOffBody` maß nur Kleidungs-Vertex über seinem nächsten Körper-Vertex; die Spitze ist für keinen der nächste,
+    das Dreieck dazwischen schneidet sie. Neu auch umgekehrt: Kleidungs-Vertices bis `kLiftBeside` 0.5 seitlich neben
+    einem Körper-Vertex liegen mindestens `kLiftGap` über ihm (1.0 hob den Punkt über der Spitze zum Zelt, verworfen).
+    Test `LiftOffBody_ClearsATipBeside`.
+  - `MorphsFor`: Nippel-/Areola-Morphs bewegen einen Kleidungs-Vertex nach außen mindestens so weit wie der Körper unter
+    ihm (`Cover`, `kCoverRadius` 1), statt nur das Mittel. Grenze: negativ gesetzt sinkt die Kleidung dort etwas
+    stärker ein. Test `MorphsFor_CoverKeepsANippleTipUnder`. Für alle Slider probiert: mehr Kleidung im Körper, verworfen.
+- Offline (Lumpen): Spitze in Ruhe 0.18 unter der Kleidung; mit den UBE-Presets 0-22 Spitzen-Vertices darüber (LINK,
+  BELLDANDY, FATV2 einzelne bis 0.56). Kleidung im Mittel 0.006 verschoben. Shattered-Kürass: im Mittel 0.005,
+  Spitzen besser, Kleidung im Körper bei BELLDANDY 203 -> 216.
+
+### 13. Shattered Royal Armor: Körper (und alle Teile) unsichtbar direkt nach der Umrechnung
+
+- Tester 2026-10-19. Log: jedes Shattered-Teil verschwindet aus dem Biped (`partClone` fehlt in `DIAG morphs`), sobald
+  es umgerechnet ist; Kürass, Rock, Handschuhe, Stiefel gleichermaßen. Die erzeugten Dateien sind sauber (`inspect`, beide
+  Gewichtsstufen gleich). Die Lumpen wurden in derselben Sitzung neu umgerechnet und blieben sichtbar.
+- Unterschied: Die Shattered-Ordner (`!UBEGen\armor\…`) und -Dateien entstanden erst in dieser Sitzung, die Lumpen-Dateien
+  gab es schon und die Engine hatte sie vorher geladen. Passt zur alten Notiz (unsichtbar direkt nach einer Umrechnung,
+  nach Neuladen sichtbar). Ursache nicht bewiesen; andere Möglichkeit: HDT-SMP der Rüstung (`Cape.xml`).
+- Diagnose und Absicherung (nicht committet, `plugin/AutoConvert.cpp`): nach jeder Umrechnung lädt UBEComp die neuen
+  Meshes selbst über `BSModelDB::Demand` und loggt `AutoConvert: engine load of …: ok | failed (n)`. Scheitert das,
+  bleibt in dieser Sitzung das Original (`ArmorSelect::MarkMissing`), ab dem nächsten Start die Umrechnung.
+- Auswertung: `failed` = die Engine sieht die neue Datei nicht (Ordner/Datei der Sitzung). `ok` und trotzdem
+  unsichtbar = nicht das Laden (dann SMP prüfen).
+- Tester 2026-10-20: Shattered wird angezeigt (Log: alle `engine load … ok`), Nippel-Problem behoben.
+
+### 14. Shattered-Kürass sieht verbuggt aus (Fix im Spiel zu bestätigen)
+
+- Ursache: `TransferWeights` gab Rüstungs-Shapes alle Knochen der nahen UBE-Körper-Vertices und hängte fehlende an.
+  `Cuirass_32` hatte im Original 9 Knochen (Spine, Pelvis, Schlüsselbeine, Oberschenkel), umgerechnet 34: Brust,
+  Bauch, Po, `NPC Head`, Genital-Knochen. Die starren Platten folgten so der Körperphysik und dem Kopf. Fast alle
+  Shattered-Teile betroffen (Kragen 3 -> 8, Beinschiene 4 -> 14, `Skirt_Col` 10 -> 20); die Lumpen bekamen
+  `NPC Head`, Fuß- und Genital-Knochen dazu.
+- Fix (nicht committet, `core/Convert.cpp`): nur Knochen, die die Shape schon hat, bekommen Gewichte vom UBE-Körper;
+  es werden keine Knochen mehr angehängt. Die Lumpen behalten ihre Brust-/Bauch-/Po-Knochen (hatten sie im
+  Original). Prüfung im Integrationstest. `kConverterVersion` 10.
+- Offline (Kürass, gebaute Mesh): Knochen wie im Original (9/19/11/11); in Ruhe 10 Kürass-Vertices im UBE-Körper
+  (3BA-Original im 3BA-Körper: 392), Positionen im Mittel 0.65, höchstens 2.8 verschoben.
+- Integrationstest: Schwelle für die mittlere Abstandsänderung 0.1 -> 0.4; der Lift (`kLiftGap` 0.2) verschiebt den
+  SHLH-Kürass im Mittel um 0.26 (im Körper 20 -> 0). Der Test lief bisher ohne `UBECOMP_TESTDATA` nicht.
+- Render in Blender (PyNifly, `build\sra`, Höschenteil des Kürass): im Schritt Zacken, am Venushügel Beulen, an den Hüften
+  steht der Bund ab, ~20 kleine Löcher in den Beinen des eingesetzten Körpers.
+- Löcher (behoben, nicht committet): Der Zuschnitt verwarf UBE-Vertices weiter als 1 vom nächsten 3BA-*Vertex*; die
+  3BA-Kanten an den Beinen sind 1.5-2.3 lang, eine Dreiecksmitte liegt weiter weg. Jetzt gegen Vertices, Kantenmitten und
+  Dreiecksmitten (`SurfaceSamples`). Test dazu. Gebauter UBE-Torso 11 Randschleifen, eingesetzt vorher 30, jetzt ohne
+  die kleinen.
+- Ohne Lift ist die Umrechnung treu (392 Kürass-Punkte im Körper wie im 3BA-Original, mittlere Änderung 0.02) und sieht im
+  Render sauber aus. Die Beulen und der abstehende Bund kommen vom Lift (Punkt 12): Punkte bis 2.4 tief heben über
+  `kLiftRadius`/`kLiftFade` das ganze Höschen im Median um 0.9-1.5 statt 0.2-0.3 über die Haut.
+- Fix (nicht committet): Der Lift misst gegen die volle Haut, aber weggeschnittene Körper-Vertices fordern keine Anhebung
+  (`LiftOffBody(..., cut)`, Test). SHLH: mittlere Änderung 0.26 -> 0.05, das Unterhemd liegt auf weggeschnittener Haut.
+  Beim Shattered-Höschen kaum Wirkung, dort liegt echte 3BA-Haut darunter (Gegenprobe mit strengerem Zuschnitt 0.5 für
+  den Lift: keine Änderung, verworfen).
+- Fix (nicht committet): Die Anhebung wird als Vektor gemittelt; in Spalten (Schritt, Pofalte) drückte jede Seite die
+  Rüstung in die andere. In den Körper gedrückte Punkte 34 -> 9. Lumpen unverändert (im Körper 10, wie v9).
+- Offen: Beulen und Bund bleiben, solange der Lift tiefe Punkte (bis `kLiftDepth` 3) anhebt. `kConverterVersion` 11.
+- Tester 2026-10-20: Lift sieht schlecht aus, ersetzt eine Handkonvertierung nicht. Vorbild Zens SHLH-Paar (3BA und
+  UBE von Hand): Zen hebt nicht punktuell, sondern legt eine gleichmäßige Schale: Shirt am Körper 0.23 über UBE
+  (wir 0.01), Cuirass +0.25 nah am Körper, ab Abstand ~2 unverändert; der Körper bleibt ganz.
+- Fix (nicht committet): `LiftOffBody` ist jetzt diese Schale (`kLiftGap` 0.25, `kLiftReach` 2; Punkte im Körper
+  weich auf 0..0.25, über weggeschnittener Haut nur verschoben, neben dem Hautrand (Halsnaht) nichts). `kConverterVersion` 12.
+- Offline, 17 YI-Presets: Lumpen Nippelspitzen über dem Stoff 187 -> 16, im Körper 271 -> 277; Shattered-Cuirass im
+  Körper 2848 -> 3304 (ohne Lift 8823). Blender: sieht aus wie das Original ohne Lift, keine Beulen, kein Bund.
+- Nippel-Refit (Nippelslider angezogen auf 0) gemessen: mit Schale 16 -> 0 Spitzen, ohne Abstand allein 2424 -> 1615
+  (das Original clippt schon in Ruhe). Noch nicht gebaut; erst im Spiel prüfen, ob OBodys Option reicht.
+- Tester 2026-10-20 (Blender): Schale weniger glatt als 3BA, Unterhose verschwindet in der Pospalte. Ursachen:
+  Schritt 1 nimmt je Punkt die 8 nächsten 3BA-Vertices (springt, Stoff über der Spalte folgt der Spalte, die
+  Backen gehen 0.9 mit); die Schale schob Punkte, die in der Backe steckten, entlang der Spaltenwand zur Mitte.
+- Fix (nicht committet, Standard): Schritt 1 als weicher Kern (w=(1-t²)², Radius `kReshapeRadius` 3), nach außen
+  mindestens so weit wie die Haut lokal (kNN), entlang der über den Kern gemittelten Normale (`ReshapeOffset`).
+  Danach die Schale überall (`LiftOffBody`), Richtung und Höhe entlang der mittleren Normale über
+  `kLiftDirRadius` 3: entlang der Wandnormale schob sie Stoff in Spalten seitlich zur Mitte. Tests dazu.
+- Verworfen: Abstand durch Einsinken der versteckten Körperkopie. Sank bis 1.9 (Shattered) / 2.5 (Lumpen) statt
+  0.25, am stärksten am Rand des Höschens, sichtbare Delle über dem Bund, Dellen unter den Ketten. Tester
+  2026-10-23: der Körper soll sich gar nicht verändern, nur die Kleidung. Jetzt geprüft: 0 Körperpunkte bewegt.
+  `kConverterVersion` 14.
+- Testsatz `build/check` (12 Rüstungen, `run.sh`, `render_cli.py` headless), feste 17 Presets + Lush and Lithe Nude,
+  Summe ohne Sav'Har (im Körper / Spitzen): ohne Abstand 19377/12042, alte Schale 3282/5819, Einsinken 4816/11169,
+  jetzt 3601/4318.
+- Die „Kerbe“ am hinteren Lumpen-Saum war ein Render-Artefakt: der Saum ist doppelt (Außen- und Innenfläche 0.01
+  auseinander), Blender zeigte die Rückseite der Innenfläche. Der Shader ist einseitig, das Spiel blendet sie aus.
+  `render_cli.py` blendet Rückseiten jetzt wie das Spiel aus (nur wenn kein Teil zweiseitig ist).
+- Blender: Shattered-Höschen glatt über der Pospalte, keine Delle am Bund; Fine Clothes ohne durchstechende Nippel.
+- Offen: Dwarven: Po drückt innere Lage durch die Rückenplatte (schon vor R3). Im Spiel ungetestet.
+- Tester 2026-10-23: Anpassung an den Körper passt erstmal gut.
+
+### 15. Shattered (Golden/Ebony): falsche Texturen; Stufe am Unterarm im RaceMenu (Fix im Spiel zu bestätigen)
+
+- Texturen: Die ARMAs der Golden- und Ebony-Varianten tauschen Texturen per Alternate Textures, und die Engine nimmt
+  den 3D-Index (Platz der Shape im Baum), nicht den Namen: `Chains_32` 1, `Cuirass_32` 2, `Sleeves_32` 4. Die
+  Umrechnung löschte `3BA1` (Platz 0) und hängte `BaseShape` hinten an, alles rutschte um eins: Goldtextur auf
+  `Cuirass_Col` und dem Körper.
+- Fix (nicht committet, `core/Convert.cpp`): der UBE-Teil nimmt den Platz des ersten 3BA-Teils (`TakePlace`), weitere
+  Körperteile derselben Art (`3BA_Vagina`, `3BA_Anus`) bleiben ausgeblendet statt gelöscht, damit die Shapes dahinter
+  ihren Index behalten. BODYTRI an die erste sichtbare Shape. Integrationstest prüft die Plätze, `inspect` zeigt
+  jetzt Baumreihenfolge mit `[3D-Index]` und `hidden`. Shattered und Qipao offline geprüft. `kConverterVersion` 15.
+- Unterarm: Das Qipao (Joan of Arc) wurde in der Sitzung erstmals umgerechnet, der Ordner
+  `!UBEGen\coco_cloths\joanofarc` war neu, `engine load … failed (1)` (Punkt 13). In der Sitzung blieb darum das
+  3BA-Original sichtbar: 3BA-Unterarm an UBE-Händen der Skin. Ab dem nächsten Start nimmt die Engine die Umrechnung.
+  Offen bleibt Punkt 13 selbst: Dateien in neuen Ordnern sieht die Engine erst nach einem Neustart.
+
+### 16. Mesh „explodiert“ in alle Richtungen, Aus- und Anziehen hilft (Fix im Spiel zu bestätigen)
+
+- Tester 2026-10-23, öfters nach dem Start mit v15 (alles wird beim Anziehen neu umgerechnet). Wie Punkt 7, aber für die
+  `.nif`: die Umrechnung überschrieb `_0.nif`/`_1.nif` unter demselben Pfad, die Engine hält Modelle pro Pfad
+  (`BSModelDB`, mit Release-Queue). Log: Wristguard, Halo, Gorget, Pauldrons hingen nach Umrechnung und `DoReset3D`
+  noch bis zu 45 s mit der alten `.tri` am Körper, also das alte Modell. Die Engine mischt die beiden Gewichtsstufen
+  Shape für Shape; kommt eine alt aus dem Cache und eine neu von der Platte (v15: Körper an anderer Stelle), stehen
+  Vertices in alle Richtungen ab. Nicht im Spiel bewiesen, passt aber zu „Aus- und Anziehen hilft“.
+- Neue Dateinamen in vorhandenen Ordnern lädt die Engine sofort (SKEE hat die neue `.tri` um 11:54:09 angewendet,
+  Datei von 11:53:55).
+- Fix (nicht committet): jede Umrechnung schreibt `<name>.<16 hex>_1.nif` (Gewichtsendung zuletzt, die Engine tauscht
+  sie), `.tri` wie bisher (`Logic::StampedName`). ArmorSelect sucht die neueste Datei im Ordner, sonst den alten Namen
+  ohne Stempel (`Logic::PickGenerated`, gepackt: über die Engine); AutoConvert meldet die neue nach dem Laden
+  (`ArmorSelect::SetGenerated`) und löscht danach ältere Stände (`RemoveStale`). Kein Versionssprung: v15-Dateien
+  bleiben gültig. Tests für Name, Auswahl, Zuordnung.
+- Tester 2026-10-23: Explosionen nicht mehr gesehen (noch ohne neue Umrechnungswelle).
+
+### 17. Hände „komisch klein“; Gewicht scheint sich beim Anziehen zu ändern (Hände: Fix im Spiel zu bestätigen)
+
+- Hände: Figure passte nur den UBE-Rumpf an den 3BA-Preset an. Slider wie `BiggerHands_CBBE-like`, `WristSize` gibt es
+  in Rumpf und Händen; am Rumpf bewegen sie nur den Handgelenkrand, an der Hand die ganze Hand. Der Fit nahm
+  `BiggerHands` −12 bis −24 % für den Unterarm (Stichprobe aus 12 Presets der Liste), die Hände schrumpften mit.
+- Fix (nicht committet, `core/Figure.cpp`): Figure passt den ganzen UBE-Körper an (Rumpf, Hände, Füße). Wo der
+  3BA-Körper keine Fläche hat (Abstand der 3BA-Position über 2.5, ab 1.5 ausgeblendet), ist das Ziel „bleibt“.
+  Gemessen: UBE-Rumpf höchstens 1.27 vom 3BA-Körper, Hände und Füße meist über 2. 137 Presets: Hände im Mittel
+  0.033 -> 0.009 bewegt, `BiggerHands` höchstens −9 %; Rumpffehler 0.3887 -> 0.3927, schlimmster 3.81 -> 3.82. Test
+  dazu. Tabelle 229 statt 196 UBE-Slider, Aufbau ~3 s.
+- Gewicht: `_0` und `_1` werden getrennt umgerechnet, mit dem gebauten UBE-Rumpf der jeweiligen Stufe; die Rüstung
+  selbst kommt für beide Stufen aus derselben ShapeData-Grundform. Gemessen bei Shattered: `_0` und `_1` unterscheiden
+  sich kaum (Körper höchstens 0.9, Rüstung unter 0.1), im BodySlide-Original genauso. Was sich beim Anziehen ändert:
+  OBodys Refit (`OClothe`), umgerechnet vor allem Nippel, `GluteSize` −8 %, Bauch etwa −3 %.
+
+### 18. Finger sinken bei einer Animation in die Hand (offen, niedrige Priorität)
+
+- Nur bei einer Animation (OAR oder Aroused: Hände streichen vom Bauch bis über die Brust), auch nackt; im Stand
+  und im RaceMenu alles richtig. Mit 3BA nicht gesehen.
+- Nicht der Konverter: die Hand im konvertierten Handschuh gleicht der UBE-Haut-Hand (Gewichte, Bind-Pose, Positionen).
+  Skelett gleich (`skeleton_female.nif`), Knöchel und Gewichtsübergänge (auch Hand → Finger x0) am Gelenkpunkt.
+- Verworfen: die UBE-Hand ist starrer gewichtet als die 3BA-Hand (Fingerglied 90–100 % auf einem Knochen). Eine Hand
+  mit übertragenen 3BA-Fingergewichten (MO2-Mod `UBEComp Hand Test`) half im Spiel nicht; der CLI-Befehl dazu ist
+  wieder entfernt. Offline in Blender gebeugt (Grundgelenk +50° und −35°) verformen sich UBE- und 3BA-Hand gleich gut.
+- Verdacht: Fingerschlüssel dieser einen Animation (Knochenverschiebung oder extreme Winkel). Nächster Schritt erst,
+  wenn die Animationsdatei bekannt ist.
+
 ## Nützliche Befehle
 
 ```
 ubeconv-cli inspect <nif|tri>
 ubeconv-cli bones <nif> [max height]
 ubeconv-cli morphclip <nif> <tri> [value | <preset.xml> [weight]]
+ubeconv-cli morphs --mo2 <instance> --profile <name> --data <game Data> --preset <3BA preset.xml> [--weight W] [--refit] --out <UBE preset.xml>
 ubeconv-cli clip --root <BodySlide dir> [--root ...] <3BA nif> [<converted nif>]
 ```

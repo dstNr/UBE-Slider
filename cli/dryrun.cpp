@@ -288,7 +288,9 @@ namespace {
                 },
                 error);
             std::printf("zeroed check: %s from %s: %s\n", PathText(rel).c_str(), PathText(data[at].filename()).c_str(),
-                        !read ? error.c_str() : Logic::IsZeroedBuild(built, assets.torso.base, 0.05f) ? "zeroed" : "NOT zeroed");
+                        !read                                                                              ? error.c_str()
+                        : Logic::IsZeroedBuild(built, DefaultShape(assets.torso, v[1] - '0'), 0.05f) ? "zeroed"
+                                                                                                     : "NOT zeroed");
         }
     }
 

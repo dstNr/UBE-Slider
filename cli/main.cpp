@@ -9,6 +9,7 @@
 #include <exception>
 #include <limits>
 #include <map>
+#include <array>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -35,6 +36,10 @@ namespace {
         std::vector<std::filesystem::path> roots;
         std::vector<std::string> positional;
         float cut = 1.0f;
+        std::filesystem::path built;  // --built: the user's built UBE torso (ConvertOptions::builtTorso)
+        bool noWeights = false;       // --no-weights: keep the armor's own bone weights
+        std::filesystem::path shapesOf;  // --shapes-of: the user's built mesh (ConvertOptions::armorShapes)
+        std::filesystem::path save;      // --save: morphclip writes the nif as the last preset shaped it
     };
 
     Args Parse(int argc, char** argv) {
@@ -44,6 +49,14 @@ namespace {
                 a.roots.emplace_back(argv[++i]);
             } else if (!std::strcmp(argv[i], "--cut") && i + 1 < argc) {
                 a.cut = std::stof(argv[++i]);
+            } else if (!std::strcmp(argv[i], "--built") && i + 1 < argc) {
+                a.built = argv[++i];
+            } else if (!std::strcmp(argv[i], "--shapes-of") && i + 1 < argc) {
+                a.shapesOf = argv[++i];
+            } else if (!std::strcmp(argv[i], "--save") && i + 1 < argc) {
+                a.save = argv[++i];
+            } else if (!std::strcmp(argv[i], "--no-weights")) {
+                a.noWeights = true;
             } else {
                 a.positional.emplace_back(argv[i]);
             }
@@ -56,9 +69,9 @@ namespace {
                      "usage:\n"
                      "  ubeconv-cli inspect <nif|tri>\n"
                      "  ubeconv-cli bones <nif> [max height]\n"
-                     "  ubeconv-cli morphclip <nif> <tri> [value | <preset.xml> [weight]]\n"
+                     "  ubeconv-cli morphclip <nif> <tri> [value | <preset.xml> [weight]] [--save <nif>]\n"
                      "  ubeconv-cli refsign --root <BodySlide dir> [--root ...]\n"
-                     "  ubeconv-cli convert --root <dir> [--root ...] <in.nif> <out.nif> <out.tri> <bodyTriPath> [--cut D]\n"
+                     "  ubeconv-cli convert --root <dir> [--root ...] <in.nif> <out.nif> <out.tri> <bodyTriPath> [--cut D] [--built <torso.nif>] [--no-weights] [--shapes-of <built.nif>]\n"
                      "  ubeconv-cli compare <a.nif> <b.nif>\n"
                      "  ubeconv-cli eyes <reference.nif> <nif> [<nif> ...]\n"
                      "  ubeconv-cli headfit <vanilla head.nif> <ube head.nif> <part.nif> <out.nif> [<fadeStart> <fadeEnd>]\n"
@@ -66,7 +79,8 @@ namespace {
                      "  ubeconv-cli dryrun --mo2 <instance> --profile <name> --data <game Data> --out <dir>"
                      " [--extra <Data-like dir> ...] [--limit N] [--only <path part>]\n"
                      "  ubeconv-cli morphs --mo2 <instance> --profile <name> --data <game Data> --out <csv>"
-                     " [--extra <dir> ...] [--reg R] [--min L] [--max H]\n");
+                     " [--extra <dir> ...] [--reg R] [--min L] [--max H] [--preset <xml> [--weight W] [--refit]]\n"
+                     "      with --preset: --out gets that preset converted to UBE, for morphclip\n");
         return 2;
     }
 
@@ -89,13 +103,17 @@ namespace {
         }
         nifly::NifFile nif;
         if (nif.Load(a.positional[0]) != 0) throw std::runtime_error("cannot load " + a.positional[0]);
-        for (auto* s : nif.GetShapes()) {
+        // In tree order, prefixed with the 3D index alternate textures (ARMA) name.
+        const auto shapes = ShapesInTreeOrder(nif);
+        for (std::size_t i = 0; i < shapes.size(); ++i) {
+            auto* s = shapes[i];
             std::string tex;
             nif.GetTextureSlot(s, tex, 0);
             const auto verts = GlobalVerts(nif, s);
             const auto b = s->GetBounds();
-            std::printf("%-48s %7zu %-6s %s  bounds (%.1f %.1f %.1f) r %.1f\n", s->name.get().c_str(), verts.size(),
-                        KindName(ClassifyShape(nif, s)), tex.c_str(), b.center.x, b.center.y, b.center.z, b.radius);
+            std::printf("[%zu] %-44s %7zu %-6s%s %s  bounds (%.1f %.1f %.1f) r %.1f\n", i, s->name.get().c_str(), verts.size(),
+                        KindName(ClassifyShape(nif, s)), s->flags & 1 ? " hidden" : "", tex.c_str(), b.center.x, b.center.y,
+                        b.center.z, b.radius);
             // Skinning blocks the renderer reads: skeleton root, bones, SSE partition vertex data.
             if (const auto* ref = s->SkinInstanceRef()) {
                 const auto& hdr = nif.GetHeader();
@@ -157,10 +175,19 @@ namespace {
         ConvertOptions opt;
         opt.cutDistance = a.cut;
         opt.bodyTriPath = a.positional[3];
+        opt.builtTorso = a.built;
+        opt.weights = !a.noWeights;
+        if (!a.shapesOf.empty()) {
+            nifly::NifFile built;
+            if (built.Load(a.shapesOf) != 0) throw std::runtime_error("cannot load " + PathText(a.shapesOf));
+            for (auto* s : built.GetShapes()) opt.armorShapes.push_back(s->name.get());
+        }
         const auto r = Convert(*assets, a.positional[0], a.positional[1], a.positional[2], opt);
         std::printf("refSign %+.0f\n", r.refSign);
         for (const auto& s : r.converted) std::printf("converted  %s\n", s.c_str());
         for (const auto& s : r.replacedBody) std::printf("body       %s\n", s.c_str());
+        for (const auto& s : r.weighted) std::printf("weights    %s\n", s.c_str());
+        for (const auto& s : r.left) std::printf("left out   %s\n", s.c_str());
         return 0;
     }
 
@@ -373,6 +400,16 @@ namespace {
     int MorphClipCmd(const Args& a) {
         if (a.positional.size() < 2 || a.positional.size() > 4) return Usage();
         const auto tri = ReadTri(a.positional[1]);
+        // Nipple tips: the body vertices NippleLength moves most (UBE body).
+        std::set<std::uint32_t> tips;
+        for (const auto& ts : tri)
+            for (const auto& m : ts.morphs)
+                if (ts.name == "BaseShape" && m.name == "NippleLength") {
+                    float most = 0;
+                    for (const auto& [i, d] : m.diff) most = std::max(most, d.length());
+                    for (const auto& [i, d] : m.diff)
+                        if (d.length() > 0.7f * most) tips.insert(static_cast<std::uint32_t>(i));
+                }
         const bool preset = a.positional.size() >= 3 && a.positional[2].ends_with(".xml");
         const float value = a.positional.size() == (preset ? 4u : 3u) ? std::stof(a.positional.back()) : 1.0f;
         nifly::NifFile nif;
@@ -391,7 +428,9 @@ namespace {
             rest[s->name.get()] = std::move(v);
         }
         // Applies `values` (morph -> factor) and counts; `report` prints the height bands.
-        const auto inside = [&](const std::map<std::string, float>& values, bool report) {
+        float tipHigh = 0.0f;  // highest nipple tip over the garment, last call
+        std::size_t tipsAbove = 0;
+        const auto inside =[&](const std::map<std::string, float>& values, bool report) {
             for (auto* s : nif.GetShapes()) {
                 auto v = rest[s->name.get()];
                 for (const auto& ts : tri) {
@@ -409,6 +448,72 @@ namespace {
             const auto bv = GlobalVerts(nif, body);
             const auto bn = GlobalNormals(nif, body);
             std::size_t n = 0;
+            // Nipple tips against the garment's triangles; a closest point on an open edge (hem, hole) does not count.
+            std::vector<Vector3> cv;
+            std::vector<std::array<std::uint32_t, 3>> ct;
+            std::vector<std::vector<std::uint32_t>> around;  // triangles per garment vertex
+            std::set<std::pair<std::uint32_t, std::uint32_t>> open;
+            {
+                std::map<std::pair<std::uint32_t, std::uint32_t>, int> edges;
+                for (auto* s : nif.GetShapes()) {
+                    if (s == body) continue;
+                    const auto base = static_cast<std::uint32_t>(cv.size());
+                    const auto v = GlobalVerts(nif, s);
+                    cv.insert(cv.end(), v.begin(), v.end());
+                    std::vector<nifly::Triangle> tris;
+                    s->GetTriangles(tris);
+                    for (const auto& t : tris) {
+                        const std::array<std::uint32_t, 3> g{base + t.p1, base + t.p2, base + t.p3};
+                        ct.push_back(g);
+                        for (int e = 0; e < 3; ++e) ++edges[std::minmax(g[e], g[(e + 1) % 3])];
+                    }
+                }
+                for (const auto& [e, c] : edges)
+                    if (c == 1) open.insert(e);
+                around.resize(cv.size());
+                for (std::uint32_t t = 0; t < ct.size(); ++t)
+                    for (const auto i : ct[t]) around[i].push_back(t);
+            }
+            tipHigh = -1e9f;
+            tipsAbove = 0;
+            if (!cv.empty()) {
+                const PointIndex index(cv);
+                for (const auto b : tips) {
+                    if (b >= bv.size()) continue;
+                    const auto& p = bv[b];
+                    float best = 1e9f, h = 0.0f;
+                    bool onOpen = false;
+                    for (const auto i : index.Nearest(p, 6))
+                        for (const auto t : around[i]) {
+                            // Counter-clockwise as seen from outside the body.
+                            std::array<std::uint32_t, 3> I = ct[t];
+                            auto n = (cv[I[1]] - cv[I[0]]).cross(cv[I[2]] - cv[I[0]]);
+                            if (n.length() < 1e-9f) continue;
+                            if (n.dot(bn[b]) < 0) std::swap(I[1], I[2]), n = n * -1.0f;
+                            n = n / n.length();
+                            // Closest point: in the triangle, else on the first edge it lies outside of.
+                            const auto q = p - n * (p - cv[I[0]]).dot(n);
+                            Vector3 c = q;
+                            int edge = -1;
+                            for (int e = 0; e < 3 && edge < 0; ++e) {
+                                const auto& x = cv[I[e]];
+                                const auto ab = cv[I[(e + 1) % 3]] - x;
+                                if (ab.cross(q - x).dot(n) >= 0) continue;
+                                c = x + ab * std::clamp((p - x).dot(ab) / ab.dot(ab), 0.0f, 1.0f);
+                                edge = e;
+                            }
+                            if ((p - c).length() >= best) continue;
+                            best = (p - c).length();
+                            h = (p - c).dot(n);
+                            onOpen = edge >= 0 && open.contains(std::minmax(I[edge], I[(edge + 1) % 3]));
+                        }
+                    if (onOpen || best > 2.0f) continue;
+                    tipHigh = std::max(tipHigh, h);
+                    if (h > 0.0f) ++tipsAbove;
+                }
+            }
+            if (report && tipHigh > -1e8f)
+                std::printf("  nipple tips (%zu vertices): highest %.2f over the garment, %zu above it\n", tips.size(), tipHigh, tipsAbove);
             for (auto* s : nif.GetShapes()) {
                 if (s == body) continue;
                 const auto gv = GlobalVerts(nif, s);
@@ -434,6 +539,7 @@ namespace {
                 std::printf("preset %s at weight %.2f:\n", p.name.c_str(), value);
                 std::printf("  %zu inside (at rest %zu)\n", inside(values, true), base);
             }
+            if (!a.save.empty() && nif.Save(a.save) != 0) throw std::runtime_error("cannot save " + a.save.string());
             return 0;
         }
         std::set<std::string> names;

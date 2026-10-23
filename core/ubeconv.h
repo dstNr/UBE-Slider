@@ -131,14 +131,22 @@ struct SliderBody {
     std::vector<Vector3> normals;  // global, unit length, parallel to base
     std::map<std::string, SparseDiff> sliders;
     std::vector<std::uint32_t> neck;  // the open edge loop through the highest vertex: the neck seam of a torso
+    // Sliders BodySlide applies even with every preset value at 0 ("small"/"big" in the project, inverted where the
+    // project says so): effective value for the _0 and the _1 mesh. Only sliders with a value other than 0.
+    std::map<std::string, std::array<float, 2>> defaults;
+    std::vector<std::string> bones;                // bone names of the shape
+    std::vector<nifly::MatTransform> globalToBone;  // per bone: global space -> bone space in the bind pose
+    std::vector<std::vector<std::pair<std::uint16_t, float>>> weights;  // per vertex: (index into bones, weight)
 };
+// The shape a BodySlide build with all preset values at 0 produces: base plus the defaults. variant 0 or 1 (_0/_1).
+std::vector<Vector3> DefaultShape(const SliderBody& body, int variant);
 // The vertices on the open edge loop through the highest open-edge vertex. Vertices at the same position count as one
 // (UV seams split vertices without opening the surface).
 std::vector<std::uint32_t> TopSeam(const std::vector<Vector3>& verts, const std::vector<nifly::Triangle>& tris);
 SliderBody LoadSliderBody(const std::vector<std::filesystem::path>& roots, const std::filesystem::path& ospRel,
                           const std::string& setName, const std::string& shapeName);
-// Concatenates point clouds; slider indices are shifted by the preceding bodies' sizes. The neck is the one of the
-// body holding the highest vertex.
+// Concatenates point clouds; slider indices are shifted by the preceding bodies' sizes, bones are merged by name. The
+// neck is the one of the body holding the highest vertex.
 SliderBody MergeBodies(const std::vector<const SliderBody*>& bodies);
 
 // ---- Which shapes of an armor are a built-in 3BA body ----
@@ -147,6 +155,8 @@ inline constexpr float kFeetMaxZ = 20.0f;  // centroid height below which a body
 // By diffuse texture, not vertex count: built-in bodies are often cut.
 PartKind ClassifyTexture(std::string diffusePath, float centroidZ);
 PartKind ClassifyShape(nifly::NifFile& nif, nifly::NiShape* shape);
+// The shapes in the order the game walks the tree: their place is the 3D index alternate textures (ARMA) name.
+std::vector<nifly::NiShape*> ShapesInTreeOrder(nifly::NifFile& nif);
 
 // ---- Conversion 3BA -> UBE ----
 struct Assets {
@@ -164,22 +174,82 @@ struct ConvertOptions {
     std::size_t k = 8;
     float cutDistance = 1.0f;  // UBE body vertices farther than this from the converted 3BA body are cut away
     std::string bodyTriPath;   // BODYTRI value, relative to Data\meshes (see Spec B, B5)
+    // The user's built UBE torso for this weight variant (e.g. meshes\!UBE\Body\femalebody_tangent_1.nif). Spliced
+    // instead of the ShapeData torso when it has the same vertex count, so the neck seam matches the game body.
+    std::filesystem::path builtTorso;
+    bool weights = true;  // body bone weights of armor shapes taken from the UBE body (TransferWeights)
+    // When not empty, armor shapes not named here are left out: the user's BodySlide build zapped them (a bra).
+    std::vector<std::string> armorShapes;
 };
 struct ConvertReport {
     std::vector<std::string> converted;     // armor shapes moved to UBE
     std::vector<std::string> replacedBody;  // built-in 3BA body shapes removed
+    std::vector<std::string> weighted;      // armor shapes whose body bone weights now come from the UBE body
+    std::vector<std::string> left;          // armor shapes left out (ConvertOptions::armorShapes)
     float refSign = 1.0f;
 };
 ConvertReport Convert(const Assets& assets, const std::filesystem::path& inNif, const std::filesystem::path& outNif,
                       const std::filesystem::path& outTri, const ConvertOptions& options);
 
-// Sets the root BODYTRI extra data (replacing an existing one); an empty path removes it.
+// The vertices plus every edge midpoint and triangle center: the cut cloud of a 3BA body part. Its mesh is coarser than
+// UBE's (edges up to 3 on the legs), and a UBE vertex over a triangle's middle is farther than the cut distance from
+// every 3BA vertex: the plain vertices punched holes into the legs.
+std::vector<Vector3> SurfaceSamples(const std::vector<Vector3>& verts, const std::vector<nifly::Triangle>& tris);
+
+// Bone weights of one vertex by bone name.
+using BoneWeights = std::vector<std::pair<std::string, float>>;
+// An armor vertex's weights with the body bones (isBody) taken from `body`: the share the body bones had stays, split
+// as in `body`; other bones (skirt, cape) are kept. `follow` 0..1 blends from the old body weights to the new ones. A
+// vertex without body weights is kept as it is. At most 4 bones, largest first, summing to 1.
+BoneWeights MixWeights(const BoneWeights& own, const BoneWeights& body, float follow,
+                       const std::function<bool(const std::string&)>& isBody);
+inline constexpr float kWeightFollowNear = 2.0f;  // armor vertices this close to the UBE body take its weights fully
+inline constexpr float kWeightFollowFar = 6.0f;   // ... fading to none at this distance
+// Replaces the body bone weights of a skinned armor shape like Outfit Studio's "Copy Bone Weights": per vertex the
+// blend of the k nearest UBE body vertices (`verts`: global, already on the UBE shape). Body bones are those of the
+// UBE body and of the 3BA reference. Only bones the shape already has get weights. False if the shape is not skinned
+// or its name is not unique (nifly addresses weights by name).
+bool TransferWeights(nifly::NifFile& nif, nifly::NiShape* shape, const std::vector<Vector3>& verts, const Assets& assets,
+                     std::size_t k);
+
+// Step 1, the offset from the 3BA to the UBE shape for a point near the reference body: averaged over kReshapeRadius
+// (the k nearest vertices step and pull fabric over a crease into it), outward at least as far as the skin right
+// there grows. `sign` is Assets::refSign.
+inline constexpr float kReshapeRadius = 3.0f;
+inline constexpr std::size_t kReshapeAround = 256;  // nearest reference vertices searched for kReshapeRadius
+Vector3 ReshapeOffset(const SliderBody& ref, const PointIndex& index, const SparseDiff& offsets, float sign,
+                      const Vector3& v, std::size_t k);
+
+// Moves armor points (all layers of one outfit) off the UBE body like a hand conversion (Zen's SHLH pair): an even
+// shell of kLiftGap over everything up to 1 above the skin, fading to nothing at kLiftReach; points inside come out
+// to between 0 and kLiftGap. Monotonic in the height, so stacked layers keep their order. Deeper than kLiftDepth
+// points are meant to be hidden and stay. The body itself never moves.
+inline constexpr float kLiftDepth = 3.0f;  // a nipple poking through a bra reaches about this deep
+inline constexpr float kLiftGap = 0.25f;   // Zen's shirt over the UBE body; less clips in motion
+inline constexpr float kLiftReach = 2.0f;  // the shell fades over its last unit, also beside the skin's edge
+inline constexpr float kLiftFade = 4.0f;   // the morph cover reaches kLiftGap + this over the body
+inline constexpr float kLiftDirRadius = 3.0f;  // outward is the mean normal around: in a crease the walls cancel
+// `cut` (empty: none) marks body vertices the outfit cuts away: no skin there to clear, points inside just shift.
+void LiftOffBody(const SliderBody& body, const PointIndex& index, std::vector<std::vector<Vector3>>& layers,
+                 const std::vector<bool>& cut = {});
+
+// Sets BODYTRI on the first shape, removing every other BODYTRI in the nif; an empty path removes them all.
 void SetBodyTri(nifly::NifFile& nif, const std::string& path);
+
+// The body right under one armor vertex and the outward direction there (empty `under`: not close to the body).
+struct Cover {
+    std::vector<std::uint32_t> under;
+    Vector3 normal;
+};
+inline constexpr float kCoverRadius = 1.0f;  // about the vertex spacing of a garment over the chest
 
 // Morphs for one shape: per vertex the same neighbour weights for every slider; offsets
 // shorter than 1e-5 are dropped. `toSkin` maps a global offset into the shape's skin space.
+// With `cover` (one per vertex), nipple and areola morphs move a vertex out at least as far as the body under it: the
+// blend of a sharp nipple tip with its surroundings is lower than the tip, which then pokes through.
 TriShape MorphsFor(const std::string& shapeName, const std::vector<std::vector<PointIndex::Hit>>& hits,
-                   const std::map<std::string, SparseDiff>& sliders, const std::function<Vector3(const Vector3&)>& toSkin);
+                   const std::map<std::string, SparseDiff>& sliders, const std::function<Vector3(const Vector3&)>& toSkin,
+                   const std::vector<Cover>& cover = {});
 
 // ---- Clearance to the body ----
 // True for built-in and UBE body/hands textures alike (unlike ClassifyTexture).
@@ -221,6 +291,7 @@ public:
     // too: lashes on the eye rim follow the lids.
     HeadBinding Bind(const Vector3& p, float fadeStart, float fadeEnd) const;
     const std::vector<nifly::Triangle>& Triangles() const { return tris_; }
+    const std::vector<Vector3>& Points() const { return index_.Points(); }
 
 private:
     // The closest surface point: triangle, weights, distance; `open` if it lies on an open edge.
@@ -242,6 +313,7 @@ struct PartHeights {
     std::vector<float> verts;
     std::vector<nifly::Triangle> tris;
     std::vector<float> samples;  // kSamples per triangle
+    std::vector<Vector3> rest;   // the measured vertices: the part without any chargen morph
 };
 PartHeights MeasurePart(const HeadSurface& vanilla, const std::vector<Vector3>& verts, const std::vector<nifly::Triangle>& tris);
 // Offsets that put the part (`verts`, same order as measured) on the UBE head: FitOffset per vertex, then the
@@ -250,6 +322,12 @@ PartHeights MeasurePart(const HeadSurface& vanilla, const std::vector<Vector3>& 
 // the vanilla head (thin parts on the skin such as brows, scars and hairlines) and deficits below 0.2.
 std::vector<Vector3> FitPart(const HeadSurface& ube, const PartHeights& part, const std::vector<Vector3>& verts,
                              float fadeStart, float fadeEnd);
+// FitPart for a part on a morphed UBE head (`ube`, same triangles as `ref`, the unmorphed UBE head): the unmorphed part
+// (PartHeights::rest) is fitted to `ref`, follows the head's move from `ref` to `ube` (FollowHead), adds its own morph
+// (`verts` - rest, CombineMoves), then FitPart on `ube`. A plain FitPart moves only along the normal and so loses the
+// head's sideways moves (a brow angle slider on the head, not on the brows).
+std::vector<Vector3> FitPartMorphed(const HeadSurface& ref, const HeadSurface& ube, const PartHeights& part,
+                                    const std::vector<Vector3>& verts, float fadeStart, float fadeEnd);
 // Offsets that lay lashes made for the vanilla head onto UBE's own lashes (`reference`), per eye (x < 0, x >= 0):
 // each side's bounding box onto the reference side's. The vanilla head has closed lids and UBE open eyes, so the
 // skin height does not place lashes. Zero for a side either shape lacks.
@@ -308,6 +386,7 @@ struct FigureTable {
     std::vector<double> h;         // ube x ube, row-major: A^T A + lambda I
     std::vector<double> c;         // ube x src, row-major: A^T B
     std::vector<float> lo, hi;     // per UBE slider
+    std::vector<double> nippleDiag;  // per UBE slider: its diagonal for the nipple stage, 0 if no nipple slider
     // 3BA sliders as offsets on the UBE body's vertices; only FigureError needs them, the plugin clears them.
     std::map<std::string, SparseDiff> transferred;
 };

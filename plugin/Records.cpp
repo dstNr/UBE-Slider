@@ -78,6 +78,22 @@ namespace UBEComp::Records {
             logger::info("Records: {} head part race entries added", added);
         }
 
+        // UBE's female head and mouth carry no sex flag. RaceMenu's CharGen.LoadPreset (Daedra Seducers' form change)
+        // keeps only preset parts flagged for the actor's sex and leaves the race's default head in their place.
+        void FlagFemaleDefaults() {
+            std::size_t flagged = 0;
+            for (const auto* ube : g_ubeRaces) {
+                const auto* face = ube->faceRelatedData[RE::SEX::kFemale];
+                if (!face || !face->headParts) continue;
+                for (auto* hp : *face->headParts) {
+                    if (!hp || hp->flags.any(RE::BGSHeadPart::Flag::kMale, RE::BGSHeadPart::Flag::kFemale)) continue;
+                    hp->flags.set(RE::BGSHeadPart::Flag::kFemale);
+                    ++flagged;
+                }
+            }
+            logger::info("Records: {} UBE female default head parts flagged female", flagged);
+        }
+
         // The UBE skin's addons are valid for UBE races only; allow the mapped races.
         void PatchSkinAddons() {
             for (auto* aa : g_skin->armorAddons) {
@@ -190,6 +206,7 @@ namespace UBEComp::Records {
         logger::info("Records: {} UBE races hidden in RaceMenu", hiddenRaces);
         RecordMenuParts();
         PatchHeadParts();
+        FlagFemaleDefaults();
         PatchSkinAddons();
         PatchFirstPerson();
         g_enabled = true;

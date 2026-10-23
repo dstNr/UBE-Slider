@@ -22,25 +22,146 @@ TEST(MorphsFor_BlendsAndDropsNegligible) {
     CHECK_NEAR(ts.morphs[0].diff.at(0).z, 1.0f, 1e-6f);
 }
 
-TEST(SetBodyTri_ReplacesAndRemoves) {
+namespace {
+    // BODYTRI values on `obj`.
+    std::vector<std::string> BodyTris(nifly::NifFile& nif, nifly::NiObjectNET* obj) {
+        std::vector<std::string> out;
+        for (auto& ref : obj->extraDataRefs) {
+            auto* e = nif.GetHeader().GetBlock<nifly::NiStringExtraData>(ref);
+            if (e && e->name.get() == "BODYTRI") out.push_back(e->stringData.get());
+        }
+        return out;
+    }
+    nifly::BSTriShape* AddShape(nifly::NifFile& nif, const std::string& name) {
+        auto shape = std::make_unique<nifly::BSTriShape>();
+        shape->name.get() = name;
+        auto* s = shape.get();
+        nif.GetRootNode()->childRefs.AddBlockRef(nif.GetHeader().AddBlock(std::move(shape)));
+        return s;
+    }
+}  // namespace
+
+TEST(SetBodyTri_OnTheFirstShapeReplacesAndRemoves) {
     nifly::NifFile nif;
     nif.Create(nifly::NiVersion::getSK());
+    auto* first = AddShape(nif, "clothes");
+    auto* base = AddShape(nif, "BaseShape");
+    // The cloned UBE body shape brings its own, the root one an older converter wrote.
+    for (auto* obj : std::initializer_list<nifly::NiAVObject*>{base, nif.GetRootNode()}) {
+        auto stale = std::make_unique<nifly::NiStringExtraData>();
+        stale->name.get() = "BODYTRI";
+        stale->stringData.get() = R"(!UBE\Body\femalebody_tangent.tri)";
+        nif.AssignExtraData(obj, std::move(stale));
+    }
     SetBodyTri(nif, "a.tri");
     SetBodyTri(nif, "b.tri");
-    auto count = [&] {
-        int n = 0;
-        for (auto& ref : nif.GetRootNode()->extraDataRefs) {
-            auto* e = nif.GetHeader().GetBlock<nifly::NiStringExtraData>(ref);
-            if (e && e->name.get() == "BODYTRI") {
-                ++n;
-                CHECK(e->stringData.get() == "b.tri");
-            }
-        }
-        return n;
-    };
-    CHECK(count() == 1);
+    CHECK(BodyTris(nif, first) == std::vector<std::string>{"b.tri"});
+    CHECK(BodyTris(nif, base).empty());
+    CHECK(BodyTris(nif, nif.GetRootNode()).empty());
     SetBodyTri(nif, "");
-    CHECK(count() == 0);
+    CHECK(BodyTris(nif, first).empty());
+}
+
+TEST(LiftOffBody_EvenShellKeepsLayerOrder) {
+    SliderBody body;
+    for (int i = 0; i < 25; ++i) {
+        body.base.emplace_back(static_cast<float>(i % 5), static_cast<float>(i / 5), 0.0f);
+        body.normals.emplace_back(0.0f, 0.0f, 1.0f);
+    }
+    const PointIndex index(body.base);
+    // A bra 0.5 inside under a shirt 0.1 above, a deep hidden point, a loose skirt far out, a point fading out.
+    std::vector<std::vector<Vector3>> layers{{Vector3(2, 2, -0.5f), Vector3(2, 2, -kLiftDepth - 1.0f)},
+                                             {Vector3(2, 2, 0.1f), Vector3(2, 2, kLiftReach + 1.0f), Vector3(1, 1, 1.5f)}};
+    LiftOffBody(body, index, layers);
+    CHECK_NEAR(layers[0][0].z, kLiftGap * std::exp(-0.5f / kLiftGap), 1e-5f);  // out, still under the shirt
+    CHECK_NEAR(layers[1][0].z, 0.1f + kLiftGap, 1e-5f);                        // the shell
+    CHECK(layers[0][0].z < layers[1][0].z);
+    CHECK(layers[0][1].z == -kLiftDepth - 1.0f);                                // hidden, stays
+    CHECK(layers[1][1].z == kLiftReach + 1.0f);                                 // beyond the reach
+    CHECK_NEAR(layers[1][2].z, 1.5f + kLiftGap * 0.5f, 1e-5f);                  // half way through the fade
+    CHECK(layers[0][0].x == 2.0f && layers[0][0].y == 2.0f);
+}
+
+TEST(LiftOffBody_OnlyShiftsArmorOverCutSkin) {
+    // The same grid with the body cut away: a panty 0.5 inside moves with the shell, not out to the skin.
+    SliderBody body;
+    for (int i = 0; i < 25; ++i) {
+        body.base.emplace_back(static_cast<float>(i % 5), static_cast<float>(i / 5), 0.0f);
+        body.normals.emplace_back(0.0f, 0.0f, 1.0f);
+    }
+    const PointIndex index(body.base);
+    std::vector<std::vector<Vector3>> layers{{Vector3(2, 2, -0.5f)}};
+    LiftOffBody(body, index, layers, std::vector<bool>(body.base.size(), true));
+    CHECK_NEAR(layers[0][0].z, -0.5f + kLiftGap, 1e-5f);
+}
+
+TEST(LiftOffBody_LeavesPointsBesideTheSkin) {
+    // Above the neck seam: the point lies far beside the last skin vertex, its height there means nothing.
+    SliderBody body;
+    body.base = {Vector3(0, 0, 0)};
+    body.normals = {Vector3(1, 0, 0)};
+    const PointIndex index(body.base);
+    std::vector<std::vector<Vector3>> layers{{Vector3(0.1f, 0, 3.0f)}};
+    LiftOffBody(body, index, layers);
+    CHECK(layers[0][0].x == 0.1f);
+}
+
+namespace {
+    // A flat skin facing +z: n x n vertices, `step` apart.
+    SliderBody Grid(int n, float step) {
+        SliderBody body;
+        for (int i = 0; i < n * n; ++i) {
+            body.base.emplace_back(static_cast<float>(i % n) * step, static_cast<float>(i / n) * step, 0.0f);
+            body.normals.emplace_back(0.0f, 0.0f, 1.0f);
+        }
+        return body;
+    }
+}
+
+TEST(ReshapeOffset_SpansACreaseButFollowsABulge) {
+    const auto body = Grid(13, 0.5f);  // 6 x 6
+    const PointIndex index(body.base);
+    // The skin grows by 1 except along a crease at x = 3, which stays: fabric over the crease goes out too.
+    SparseDiff crease, bulge;
+    for (std::uint32_t i = 0; i < body.base.size(); ++i) {
+        const bool inCrease = std::abs(body.base[i].x - 3.0f) < 0.3f;
+        if (!inCrease) crease[i] = Vector3(0, 0, 1);
+        if (inCrease && std::abs(body.base[i].y - 3.0f) < 0.3f) bulge[i] = Vector3(0, 0, 1);
+    }
+    CHECK(ReshapeOffset(body, index, crease, 1.0f, Vector3(3, 3, 0.2f), 8).z > 0.5f);
+    // A bump right under the point: as far out as the skin there, not the flatter average around.
+    const Vector3 at(3, 3, 0.2f);
+    CHECK(ReshapeOffset(body, index, bulge, 1.0f, at, 8).z >= Blend(index.Query(at, 8), bulge).z - 1e-5f);
+    CHECK(ReshapeOffset(body, index, bulge, -1.0f, Vector3(3, 3, 0.2f), 8).z < 0.0f);  // the sign flips it
+}
+
+TEST(LiftOffBody_InACreaseGoesOutNotSideways) {
+    // A V-shaped crease along x = 3: the nearest wall's normal points across it, the skin around points out.
+    auto body = Grid(13, 0.5f);
+    for (std::size_t i = 0; i < body.base.size(); ++i) {
+        const float x = body.base[i].x - 3.0f;
+        body.base[i].z = 0.5f * std::abs(x);
+        body.normals[i] = (x == 0.0f ? Vector3(0, 0, 1) : Vector3(x > 0 ? -0.5f : 0.5f, 0, 1));
+        body.normals[i] = body.normals[i] / body.normals[i].length();
+    }
+    const PointIndex index(body.base);
+    const Vector3 start(3.4f, 3.0f, 0.15f);  // just inside the right wall
+    std::vector<std::vector<Vector3>> layers{{start}};
+    LiftOffBody(body, index, layers);
+    const auto moved = layers[0][0] - start;
+    CHECK(moved.z > 0.1f);
+    CHECK(std::abs(moved.x) < 0.2f * moved.z);
+}
+
+TEST(MorphsFor_CoverKeepsANippleTipUnder) {
+    std::map<std::string, SparseDiff> sliders;
+    sliders["NippleLength"][0] = Vector3(0, 0, 1.0f);  // the tip moves out
+    sliders["Breasts"][0] = Vector3(0, 0, 1.0f);        // not a nipple slider: blended only
+    const std::vector<std::vector<PointIndex::Hit>> hits{{{0, 0.25f}, {1, 0.75f}}};
+    const std::vector<Cover> cover{{{0, 1}, Vector3(0, 0, 1)}};
+    const auto ts = MorphsFor("clothes", hits, sliders, [](const Vector3& v) { return v; }, cover);
+    CHECK(ts.morphs.size() == 2);
+    for (const auto& m : ts.morphs) CHECK_NEAR(m.diff.at(0).z, m.name == "NippleLength" ? 1.0f : 0.25f, 1e-6f);
 }
 
 TEST(SignedDistances_PlaneInsideOutside) {
@@ -68,6 +189,70 @@ TEST(MergeBodies_ConcatenatesNormals) {
     CHECK_NEAR(m.normals[0].z, 1.0f, 1e-6f);
     CHECK_NEAR(m.normals[1].x, 1.0f, 1e-6f);
     CHECK_NEAR(m.normals[2].y, 1.0f, 1e-6f);
+}
+
+TEST(MergeBodies_MergesBonesByName) {
+    SliderBody a, b;
+    a.base = {Vector3(0, 0, 0)};
+    a.bones = {"Spine", "Pelvis"};
+    a.globalToBone.resize(2);
+    a.weights = {{{1, 1.0f}}};
+    b.base = {Vector3(1, 0, 0)};
+    b.bones = {"Pelvis", "Hand"};
+    b.globalToBone.resize(2);
+    b.weights = {{{0, 0.25f}, {1, 0.75f}}};
+    const auto m = MergeBodies({&a, &b});
+    CHECK((m.bones == std::vector<std::string>{"Spine", "Pelvis", "Hand"}));
+    CHECK(m.weights.size() == 2);
+    CHECK(m.weights[0].size() == 1 && m.weights[0][0].first == 1);
+    CHECK(m.weights[1].size() == 2 && m.weights[1][0].first == 1 && m.weights[1][1].first == 2);
+    CHECK_NEAR(m.weights[1][1].second, 0.75f, 1e-6f);
+}
+
+TEST(DefaultShape_AddsProjectDefaults) {
+    SliderBody b;
+    b.base = {Vector3(0, 0, 0), Vector3(1, 0, 0)};
+    b.sliders["Skinny"][1] = Vector3(0, 0, 2);
+    b.defaults["Skinny"] = {1.0f, 0.0f};
+    CHECK_NEAR(DefaultShape(b, 0)[1].z, 2.0f, 1e-6f);
+    CHECK_NEAR(DefaultShape(b, 1)[1].z, 0.0f, 1e-6f);
+    CHECK_NEAR(DefaultShape(b, 0)[0].z, 0.0f, 1e-6f);
+}
+
+TEST(SurfaceSamples_CoverATrianglesMiddle) {
+    // A 3BA leg triangle with edges of 3: its center is 1.73 from every corner, past the cut distance of 1.
+    const std::vector<Vector3> v{Vector3(0, 0, 0), Vector3(3, 0, 0), Vector3(1.5f, 2.598f, 0)};
+    const auto s = SurfaceSamples(v, {nifly::Triangle(0, 1, 2), nifly::Triangle(0, 1, 9)});  // the second is invalid
+    CHECK(s.size() == 3 + 4);
+    const Vector3 center(1.5f, 0.866f, 0);
+    CHECK(PointIndex(v).NearestDistance(center) > 1.0f);
+    CHECK(PointIndex(s).NearestDistance(center) < 1.0f);
+}
+
+TEST(MixWeights_ReplacesBodyBonesKeepsOwn) {
+    const auto isBody = [](const std::string& b) { return b.starts_with("NPC"); };
+    auto find = [](const BoneWeights& w, const std::string& b) {
+        for (const auto& [n, x] : w)
+            if (n == b) return x;
+        return 0.0f;
+    };
+    // Half skirt, half 3BA spine: the spine half goes to the UBE body's split, the skirt half stays.
+    const auto m = MixWeights({{"Skirt", 0.5f}, {"NPC Spine", 0.5f}}, {{"NPC Pelvis", 3.0f}, {"NPC Spine", 1.0f}}, 1.0f, isBody);
+    CHECK_NEAR(find(m, "Skirt"), 0.5f, 1e-5f);
+    CHECK_NEAR(find(m, "NPC Pelvis"), 0.375f, 1e-5f);
+    CHECK_NEAR(find(m, "NPC Spine"), 0.125f, 1e-5f);
+    CHECK(m.front().first == "Skirt");  // largest first
+    // follow 0: unchanged; only own bones: unchanged.
+    const auto kept = MixWeights({{"NPC Spine", 1.0f}}, {{"NPC Pelvis", 1.0f}}, 0.0f, isBody);
+    CHECK_NEAR(find(kept, "NPC Spine"), 1.0f, 1e-5f);
+    CHECK(MixWeights({{"Skirt", 1.0f}}, {{"NPC Pelvis", 1.0f}}, 1.0f, isBody).size() == 1);
+    // At most 4 bones, normalized.
+    const auto four = MixWeights({{"NPC A", 1.0f}}, {{"NPC B", 1}, {"NPC C", 1}, {"NPC D", 1}, {"NPC E", 1}, {"NPC F", 2}}, 1.0f, isBody);
+    CHECK(four.size() == 4);
+    float sum = 0.0f;
+    for (const auto& [n, x] : four) sum += x;
+    CHECK_NEAR(sum, 1.0f, 1e-5f);
+    CHECK(four.front().first == "NPC F");
 }
 
 TEST(TopSeam_FindsTheOpenLoopAtTheTop) {
@@ -134,8 +319,7 @@ TEST(Integration_CuirassKeepsClearance) {
     const auto assets = LoadAssets(roots);
     const auto outTri = std::filesystem::path(out).replace_extension(".tri");
     ConvertOptions opt;
-    opt.bodyTriPath = "armor\\test\\cuirass.tri";
-    const auto r = Convert(*assets, src, out, outTri, opt);
+    opt.bodyTriPath = "armor\\test\\cuirass.tri";    const auto r = Convert(*assets, src, out, outTri, opt);
     CHECK(!r.replacedBody.empty());
     {
         const auto tri = ReadTri(outTri);
@@ -149,14 +333,33 @@ TEST(Integration_CuirassKeepsClearance) {
         const auto* base = nif.FindBlockByName<nifly::NiShape>("BaseShape");
         CHECK(base && base->GetNumVertices() > 0 && base->GetNumVertices() < assets->torso.base.size());
         std::string bodyTri;
-        auto* root = nif.GetRootNode();
-        if (root) {
-            for (auto& ref : root->extraDataRefs) {
+        auto* first = nif.GetShapes().front();  // SetBodyTri puts it on the first shape
+        if (first) {
+            for (auto& ref : first->extraDataRefs) {
                 auto* e = nif.GetHeader().GetBlock<nifly::NiStringExtraData>(ref);
                 if (e && e->name.get() == "BODYTRI") bodyTri = e->stringData.get();
             }
         }
         CHECK(bodyTri == opt.bodyTriPath);
+        // TransferWeights gives weights only to the bones the armor shape already had.
+        nifly::NifFile in;
+        CHECK(in.Load(src) == 0);
+        std::vector<std::string> before, after;
+        auto* cs = in.FindBlockByName<nifly::NiShape>("Cuirass");
+        auto* co = nif.FindBlockByName<nifly::NiShape>("Cuirass");
+        CHECK(cs && co && in.GetShapeBoneList(cs, before) > 0 && nif.GetShapeBoneList(co, after) == before.size());
+        // Alternate textures (ARMA) pick shapes by their 3D index, the place in the tree: the armor keeps it.
+        const auto order = [](nifly::NifFile& f) {
+            std::vector<std::string> names;
+            for (const auto* s : ShapesInTreeOrder(f)) names.push_back(s->name.get());
+            return names;
+        };
+        const auto was = order(in), is = order(nif);
+        CHECK(was.size() == is.size());
+        for (const auto& name : r.converted) {
+            const auto a = std::ranges::find(was, name) - was.begin(), b = std::ranges::find(is, name) - is.begin();
+            CHECK(a == b);
+        }
     }
     const auto before = Clearance(src, assets->ref);
     const auto after = Clearance(out, assets->ube);
@@ -177,7 +380,7 @@ TEST(Integration_CuirassKeepsClearance) {
     }
     const std::size_t slack = std::max<std::size_t>(5, a->distances.size() / 100);
     CHECK(insideB <= insideA + slack);
-    CHECK(change / static_cast<double>(a->distances.size()) < 0.1);
+    CHECK(change / static_cast<double>(a->distances.size()) < 0.4);  // LiftOffBody keeps kLiftGap: 0.26 measured
     std::error_code ec;
     std::filesystem::remove(out, ec);
     std::filesystem::remove(outTri, ec);

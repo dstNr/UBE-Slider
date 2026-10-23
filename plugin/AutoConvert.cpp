@@ -13,6 +13,7 @@
 #include <condition_variable>
 #include <cwctype>
 #include <deque>
+#include <format>
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -49,6 +50,34 @@ namespace UBEComp::AutoConvert {
         fs::path MeshesDir() { return g_data / "meshes"; }
         fs::path GenDir() { return MeshesDir() / "!UBEGen"; }
         fs::path Tmp(fs::path p) { return p += ".tmp"; }
+
+        // File names in the folder of `name` (relative to Data\meshes); names outside the code page are skipped.
+        std::vector<std::string> FolderNames(const std::string& name) {
+            std::vector<std::string> out;
+            std::error_code ec;
+            for (fs::directory_iterator it(MeshesDir() / fs::path(name).parent_path(), ec), end; !ec && it != end; it.increment(ec)) {
+                try {
+                    out.push_back(it->path().filename().string());
+                } catch (...) {
+                }
+            }
+            return out;
+        }
+
+        // The file a GeneratedOutputs name lives in now (Logic::PickGenerated), relative to Data\meshes.
+        std::optional<std::string> CurrentFile(const std::string& name) {
+            const auto pick = Logic::PickGenerated(fs::path(name).filename().string(), FolderNames(name));
+            return pick ? std::optional((fs::path(name).parent_path() / *pick).string()) : std::nullopt;
+        }
+
+        // Earlier files of a GeneratedOutputs name (unstamped or stamped) except `keep`.
+        // shortcut: a mesh the engine still holds from before loses its morphs until it reloads; fine for a rebuild.
+        void RemoveStale(const std::string& name, const std::string& keep) {
+            const auto leaf = fs::path(name).filename().string(), kept = fs::path(keep).filename().string();
+            std::error_code ec;
+            for (const auto& f : FolderNames(name))
+                if (Logic::IsGeneratedOf(leaf, f) && f != kept) fs::remove(MeshesDir() / fs::path(name).parent_path() / f, ec);
+        }
 
         // Log text of a game string (ANSI code page); the raw bytes when it does not convert.
         std::string SafeText(const std::string& s) {
@@ -128,10 +157,15 @@ namespace UBEComp::AutoConvert {
             }
         }
 
+        // The user's built UBE torso of a weight variant (0 or 1).
+        fs::path BuiltTorso(int variant) {
+            return MeshesDir() / "!UBE" / "Body" / ("femalebody_tangent_" + std::to_string(variant) + ".nif");
+        }
+
         // The user's UBE body must be built from Zeroed Sliders (+ Build Morphs), else generated armor will not fit.
         void CheckZeroed() {
-            for (const char* variant : {"_0", "_1"}) {
-                const auto file = MeshesDir() / "!UBE" / "Body" / (std::string("femalebody_tangent") + variant + ".nif");
+            for (const int variant : {0, 1}) {
+                const auto file = BuiltTorso(variant);
                 std::error_code ec;
                 if (!fs::is_regular_file(file, ec)) {
                     logger::warn("AutoConvert: {} not found as loose file, zeroed-build check skipped", PathText(file));
@@ -152,7 +186,8 @@ namespace UBEComp::AutoConvert {
                     logger::warn("AutoConvert: zeroed-build check skipped for {}: {}", PathText(file), error);
                     continue;
                 }
-                if (!Logic::IsZeroedBuild(built, g_assets->torso.base, 0.05f)) {
+                // The project's own slider values (SkinnyMorph, NipplesShowUp) apply in a zeroed build too.
+                if (!Logic::IsZeroedBuild(built, ubeconv::DefaultShape(g_assets->torso, variant), 0.05f)) {
                     logger::warn("AutoConvert: {} is not a zeroed build; build the UBE body with the Zeroed Sliders "
                                  "preset and Build Morphs, or converted armor will not fit",
                                  PathText(file));
@@ -244,10 +279,7 @@ namespace UBEComp::AutoConvert {
                                        static_cast<std::uint64_t>(fs::last_write_time(source).time_since_epoch().count()),
                                        kConverterVersion, false};
             const auto it = std::ranges::find(g_manifest, entry.output, &Logic::ManifestEntry::output);
-            const bool outputsThere = std::ranges::all_of(outs->meshes, [](const std::string& m) {
-                std::error_code e;
-                return fs::is_regular_file(MeshesDir() / m, e);
-            });
+            const bool outputsThere = std::ranges::all_of(outs->meshes, [](const std::string& m) { return CurrentFile(m).has_value(); });
             const Logic::ManifestEntry* known = it == g_manifest.end() || (it->ok && !outputsThere) ? nullptr : &*it;
             if (!Logic::NeedsConversion(known, entry.size, entry.mtime, kConverterVersion)) {
                 logger::info("AutoConvert: {} up to date ({}), skipped", meshText, known->ok ? "ok" : "failed before");
@@ -289,27 +321,50 @@ namespace UBEComp::AutoConvert {
                 logger::info("AutoConvert: no 3BA evidence, assumed 3BA: {}", meshText);
             }
 
-            const auto first = MeshesDir() / outs->meshes.front();
-            const auto tri = MeshesDir() / outs->tri;
-            ubeconv::ConvertOptions options;
-            options.bodyTriPath = outs->tri;
+            // The armor shapes the user's build kept; a zapped bra stays in the ShapeData.
+            // shortcut: a rebuild with other zaps is not noticed (the manifest tracks the ShapeData); bump the converter.
+            std::vector<std::string> built;
+            if (project) {
+                std::string ignored;
+                Guarded(
+                    [&] {
+                        nifly::NifFile nif;
+                        if (nif.Load(MeshesDir() / fs::path(mesh)) != 0) return;
+                        for (auto* s : nif.GetShapes()) built.push_back(s->name.get());
+                    },
+                    ignored);
+            }
+
+            // Fresh file names per conversion (Logic::StampedName): the engine keeps models and SKEE tri files by path
+            // for the session. An old tri on the rebuilt mesh, or a held old weight variant blended with the new one,
+            // stretches it into spikes.
+            const auto stamp = static_cast<std::uint64_t>(fs::file_time_type::clock::now().time_since_epoch().count());
+            std::vector<std::string> files;
+            for (const auto& m : outs->meshes) files.push_back(Logic::StampedName(m, stamp));
+            const auto triRel = Logic::StampedName(outs->tri, stamp);
+            const auto tri = MeshesDir() / triRel;
+            const auto first = MeshesDir() / files.front();
             ubeconv::ConvertReport report;
             const auto removeTemps = [&] {
-                for (const auto& m : outs->meshes) fs::remove(Tmp(MeshesDir() / m), ec);
+                for (const auto& f : files) fs::remove(Tmp(MeshesDir() / f), ec);
                 fs::remove(Tmp(tri), ec);
             };
-            if (!Guarded([&] { report = ubeconv::Convert(*g_assets, source, Tmp(first), Tmp(tri), options); }, error)) {
-                removeTemps();
-                logger::error("AutoConvert: {}: {}", meshText, error);
-                return Record(entry);
+            // One conversion per weight variant: the spliced torso is the user's built one of that weight, so the neck
+            // seam meets the head. The .tri is the same for all.
+            for (std::size_t i = 0; i < files.size(); ++i) {
+                ubeconv::ConvertOptions options;
+                options.bodyTriPath = triRel;
+                options.builtTorso = BuiltTorso(outs->meshes[i].ends_with("_0.nif") ? 0 : 1);
+                options.armorShapes = built;
+                if (!Guarded([&] { report = ubeconv::Convert(*g_assets, source, Tmp(MeshesDir() / files[i]), Tmp(tri), options); }, error)) {
+                    removeTemps();
+                    logger::error("AutoConvert: {}: {}", meshText, error);
+                    return Record(entry);
+                }
             }
             try {
                 fs::rename(Tmp(tri), tri);
-                for (std::size_t i = 1; i < outs->meshes.size(); ++i) {  // weight variants: same content
-                    const auto target = MeshesDir() / outs->meshes[i];
-                    fs::copy_file(Tmp(first), Tmp(target), fs::copy_options::overwrite_existing);
-                    fs::rename(Tmp(target), target);
-                }
+                for (std::size_t i = 1; i < files.size(); ++i) fs::rename(Tmp(MeshesDir() / files[i]), MeshesDir() / files[i]);
                 fs::rename(Tmp(first), first);
             } catch (const std::exception& e) {
                 // Environmental (locked file, disk full): not recorded, retried next session.
@@ -319,9 +374,29 @@ namespace UBEComp::AutoConvert {
             }
             entry.ok = true;
             Record(entry);
-            logger::info("AutoConvert: converted {} ({} shapes, {} body parts replaced) -> {}", meshText,
-                         report.converted.size(), report.replacedBody.size(), PathText(first));
-            for (const auto& m : outs->meshes) ArmorSelect::InvalidatePath(Logic::NormalizeMeshPath(m));
+            logger::info("AutoConvert: converted {} ({} shapes, {} with UBE body weights, {} body parts replaced, {} left out as in the "
+                         "built mesh) -> {}",
+                         meshText, report.converted.size(), report.weighted.size(), report.replacedBody.size(), report.left.size(),
+                         PathText(first));
+            // The engine loads the new files once here. Meshes first written during a session stayed invisible until
+            // the next start (STATUS.md item 13); one the engine cannot load is not used this session, the original
+            // stays visible.
+            bool loads = true;
+            for (const auto& f : files) {
+                RE::NiPointer<RE::NiNode> model;
+                const auto rc = RE::BSModelDB::Demand(f.c_str(), model, {});
+                const bool ok = rc == RE::BSResource::ErrorCode::kNone && model;
+                loads = loads && ok;
+                logger::info("AutoConvert: engine load of {}: {}", SafeText(f), ok ? std::string("ok") : std::format("failed ({})", std::to_underlying(rc)));
+            }
+            for (std::size_t i = 0; i < files.size(); ++i) {
+                const auto name = Logic::NormalizeMeshPath(outs->meshes[i]);
+                if (loads) ArmorSelect::SetGenerated(name, Logic::NormalizeMeshPath(files[i]));
+                else ArmorSelect::MarkMissing(name);
+            }
+            // After the switch: nothing asks for the old files any more.
+            for (std::size_t i = 0; i < files.size(); ++i) RemoveStale(outs->meshes[i], files[i]);
+            RemoveStale(outs->tri, triRel);
             BodySwap::Rebuild3D();
         }
 

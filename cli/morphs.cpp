@@ -32,14 +32,16 @@ namespace {
             if (std::ranges::binary_search(t.src, name)) {
                 if (const auto it = input.find(name); it != input.end()) total += it->second;
             }
-            if (total == 0.0f) continue;
-            for (const auto& [v, d] : ube.sliders.at(name))
+            const auto slider = ube.sliders.find(name);  // the torso alone: hand and feet sliders are left out
+            if (total == 0.0f || slider == ube.sliders.end()) continue;
+            for (const auto& [v, d] : slider->second)
                 if (v < got.size()) got[v] += d * total;
         }
         for (const auto& [name, value] : input) {
             const auto it = t.transferred.find(name);
             if (it == t.transferred.end()) continue;
-            for (const auto& [v, d] : it->second) want[v] += d * value;
+            for (const auto& [v, d] : it->second)
+                if (v < want.size()) want[v] += d * value;
         }
         Shape r;
         for (const auto v : neck) {
@@ -67,7 +69,19 @@ int Morphs(int argc, char** argv) {
     std::string profile;
     std::vector<fs::path> data;  // --extra folders first, above every mod
     FigureOptions opt;
+    fs::path preset;
+    float presetWeight = 1.0f;
+    bool refit = false;
+    for (int i = 2; i < argc; ++i)
+        if (!std::strcmp(argv[i], "--refit")) refit = true;
     for (int i = 2; i + 1 < argc; i += 2) {
+        if (!std::strcmp(argv[i], "--refit")) {
+            --i;
+            continue;
+        }
+        if (!std::strcmp(argv[i], "--preset")) preset = argv[i + 1];
+        else if (!std::strcmp(argv[i], "--weight")) presetWeight = std::stof(argv[i + 1]);
+        else
         if (!std::strcmp(argv[i], "--mo2")) mo2 = argv[i + 1];
         else if (!std::strcmp(argv[i], "--profile")) profile = argv[i + 1];
         else if (!std::strcmp(argv[i], "--data")) gameData = argv[i + 1];
@@ -89,10 +103,42 @@ int Morphs(int argc, char** argv) {
     const auto start = std::chrono::steady_clock::now();
     const auto assets = LoadAssets(bodySlide);
     const auto src = LoadSliderBody(bodySlide, k3BAOsp, k3BASet, k3BAShape);
-    const auto table = BuildFigureTable(assets->torso, src, assets->ref, assets->ref.sliders.at(assets->refSlider),
+    const auto table = BuildFigureTable(assets->ube, src, assets->ref, assets->ref.sliders.at(assets->refSlider),
                                         assets->refSign, opt);
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     std::printf("table: %zu 3BA sliders -> %zu UBE sliders, %.1f s\n", table.src.size(), table.ube.size(), seconds);
+
+    // --preset: one preset as the game gets it (optionally with OBody's clothed refit), converted and written as a
+    // UBE preset for `morphclip`.
+    if (!preset.empty()) {
+        const auto p = ReadPresets(preset).at(0);
+        std::map<std::string, float> input;
+        for (const auto& [k, v] : p.smallValues) input[k] += v * (1.0f - presetWeight);
+        for (const auto& [k, v] : p.bigValues) input[k] += v * presetWeight;
+        if (refit) {
+            // OBody NG GenerateClotheSliders, as logged in STATUS.md item 12; the zero sliders cancel the preset.
+            for (const auto& [k, v] : std::map<std::string, float>{{"NipBGone", 1.0f}, {"AreolaSize", -0.3f}, {"NipplePerkManga", -0.25f},
+                                                                    {"NavelEven", 1.0f}, {"Butt", -0.05f}, {"AppleCheeks", -0.05f}})
+                input[k] += v;
+            input.erase("ButtDimples");
+            input.erase("ButtUnderFold");
+        }
+        std::map<std::string, float> src;
+        for (const auto& [k, v] : input)
+            if (std::ranges::binary_search(table.src, k)) src[k] = v;
+        auto ube = ConvertFigure(table, src);
+        for (const auto& [k, v] : input)  // a 3BA name that is a UBE slider too reaches the UBE body directly
+            if (std::ranges::binary_search(table.ube, k)) ube[k] += v;
+        std::ofstream xml(out);
+        if (!xml) throw std::runtime_error("cannot write " + PathText(out));
+        xml << "<SliderPresets>\n<Preset name=\"" << p.name << " (UBE)\" set=\"UBE\">\n";
+        for (const auto& [k, v] : ube)
+            for (const char* size : {"small", "big"})
+                xml << "<SetSlider name=\"" << k << "\" size=\"" << size << "\" value=\"" << v * 100.0f << "\"/>\n";
+        xml << "</Preset>\n</SliderPresets>\n";
+        std::printf("%s: %zu 3BA values -> %zu UBE values -> %s\n", p.name.c_str(), src.size(), ube.size(), PathText(out).c_str());
+        return 0;
+    }
 
     std::ofstream csv(out);
     if (!csv) throw std::runtime_error("cannot write " + PathText(out));
@@ -128,7 +174,7 @@ int Morphs(int argc, char** argv) {
                     continue;
                 }
                 const auto output = ConvertFigure(table, input);
-                const auto err = FigureError(table, assets->torso, input, output);
+                const auto err = FigureError(table, assets->torso, input, output);  // torso error, as before hands and feet joined
                 const auto m = Measure(table, assets->torso, input, output, neck);
                 csv << Quote(PathText(e.path().filename())) << ',' << Quote(p.name) << ',' << Quote(p.set) << ',' << weight << ','
                     << input.size() << ',' << err.mean << ',' << err.max << ',' << err.atBound << ',' << m.neckUbe << ','

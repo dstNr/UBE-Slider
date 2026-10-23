@@ -194,6 +194,29 @@ TEST(GeneratedOutputs_VariantsAndBodyTri) {
     CHECK(!GeneratedOutputs(""));
 }
 
+TEST(StampedName_WeightSuffixStaysLast) {
+    CHECK(StampedName("!UBEGen\\armor\\x\\cuirass_1.nif", 0x1dd62d46894f1b3) == "!UBEGen\\armor\\x\\cuirass.01dd62d46894f1b3_1.nif");
+    CHECK(StampedName("!UBEGen\\armor\\x\\cuirass_0.nif", 0xab) == "!UBEGen\\armor\\x\\cuirass.00000000000000ab_0.nif");
+    CHECK(StampedName("!UBEGen\\x\\halo.nif", 0xab) == "!UBEGen\\x\\halo.00000000000000ab.nif");
+    CHECK(StampedName("!UBEGen\\x\\cuirass.tri", 0xab) == "!UBEGen\\x\\cuirass.00000000000000ab.tri");
+}
+
+TEST(PickGenerated_NewestStampElsePlain) {
+    const std::vector<std::string> names{"cuirass_0.nif", "cuirass_1.nif", "Cuirass.00000000000000AB_1.nif",
+                                         "cuirass.00000000000000ac_1.nif", "cuirass.00000000000000ff.tri",
+                                         "cuirass.00000000000000ff_0.nif", "halo.nif", "ring.00000000000000ff_1.nif"};
+    CHECK(PickGenerated("cuirass_1.nif", names) == std::optional<std::string>("cuirass.00000000000000ac_1.nif"));
+    CHECK(PickGenerated("cuirass_0.nif", names) == std::optional<std::string>("cuirass.00000000000000ff_0.nif"));
+    CHECK(PickGenerated("Halo.nif", names) == std::optional<std::string>("halo.nif"));
+    CHECK(!PickGenerated("ring_0.nif", names));
+    CHECK(!PickGenerated("cuirass.nif", names));  // "cuirass.<hex>_1.nif" is the weighted mesh, not this one
+    CHECK(IsGeneratedOf("cuirass.tri", "cuirass.00000000000000ff.tri"));
+    CHECK(IsGeneratedOf("cuirass.tri", "cuirass.tri"));
+    CHECK(!IsGeneratedOf("cuirass.tri", "cuirass.000000000000fff.tri"));  // 15 hex digits
+    CHECK(!IsGeneratedOf("cuirass.tri", "cuirass.00000000000000fg.tri"));
+    CHECK(!IsGeneratedOf("cuirass_1.nif", "cuirass_0.nif"));
+}
+
 TEST(HeadPartsToReplace_OnlyPartsInvalidForTheNewRace) {
     // Types as BGSHeadPart::HeadPartType: 1 face, 2 eyes, 3 hair, 4 facial hair, 6 brows.
     const std::array<HeadPartRef, 4> vampire{{{1, true}, {2, false}, {3, true}, {6, true}}};

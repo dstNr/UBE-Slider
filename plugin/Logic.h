@@ -58,6 +58,16 @@ namespace UBEComp::Logic {
     };
     std::optional<GenOutputs> GeneratedOutputs(std::string_view normalizedMesh);
 
+    // The file one conversion writes for a GeneratedOutputs name: "x\cuirass_1.nif" -> "x\cuirass.<16 hex>_1.nif",
+    // "x\halo.nif" -> "x\halo.<16 hex>.nif". A new name per conversion: the engine keeps models (SKEE tri files) by
+    // path, a rewrite under the old name mixed a held weight variant with the new one into spikes. The weight suffix
+    // stays last, the engine swaps it for the other variant.
+    std::string StampedName(std::string_view name, std::uint64_t stamp);
+    // `file` is the GeneratedOutputs file name `name` itself or one of its StampedName files (case-insensitive).
+    bool IsGeneratedOf(std::string_view name, std::string_view file);
+    // Of the file names in one folder, the newest StampedName of `name`, else `name` itself (older converters).
+    std::optional<std::string> PickGenerated(std::string_view name, const std::vector<std::string>& files);
+
     // The user's built UBE body equals the zeroed base shape within tolerance (game units).
     bool IsZeroedBuild(const std::vector<ubeconv::Vector3>& built, const std::vector<ubeconv::Vector3>& base, float tolerance);
 

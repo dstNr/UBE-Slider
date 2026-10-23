@@ -29,6 +29,7 @@ namespace UBEComp::HeadFit {
             ubeconv::HeadSurface vanilla;
             std::vector<nifly::Triangle> ubeTris;  // the UBE reference head's, shared by the player's UBE head
             ubeconv::PointIndex ube;               // the UBE reference head, for the space check
+            ubeconv::HeadSurface ubeRef;           // the same, unmorphed surface for FitPartMorphed
             // Main thread only. A Job reads the PartHeights it points to on the ticker thread; entries are never erased.
             bool checked = false;  // the player's UBE head was compared with `ube`
             std::unordered_map<std::string, std::optional<ubeconv::PartHeights>> parts;  // "part nif|vertex count" -> Measure
@@ -39,6 +40,7 @@ namespace UBEComp::HeadFit {
         // Main thread only.
         struct Done {
             const RE::NiPoint3* data = nullptr;
+            std::string name;  // the shape's: a rebuilt shape of the same name takes the fit over
             std::uint64_t sum = 0;
             std::vector<RE::NiPoint3> fitted;  // FOD content right after our write
             std::vector<RE::NiPoint3> offset;  // the shape-space offsets we added: content minus our base
@@ -313,11 +315,14 @@ namespace UBEComp::HeadFit {
         // counts (ubeconv::CombineMoves): most sliders morph head and brows alike, the sum moved the brows twice. While RaceMenu is open, only new parts get a full fit, so the parts do not jump at every pause
         // of a slider; the others get it once the menu is closed. The full fit runs on the ticker thread once the head
         // has held still for 200 ms. Called each tick and right after every slider morph (ApplySliderMorphHook).
+        int g_diagLines = 0;  // DIAG
         void Tick() {
             g_queued = false;
             try {
                 auto* ui = RE::UI::GetSingleton();
+                const bool wasMenu = g_raceMenu;  // DIAG
                 g_raceMenu = ui && ui->IsMenuOpen(RE::RaceSexMenu::MENU_NAME);
+                if (!wasMenu && g_raceMenu) g_diagLines = 0;  // DIAG
                 auto* player = RE::PlayerCharacter::GetSingleton();
                 const auto fit = CurrentFit(player);
                 if (!fit) {
@@ -358,7 +363,18 @@ namespace UBEComp::HeadFit {
                     if (measured && !*measured) continue;
                     seen.insert(geo);
                     auto sum = Checksum(fod->vertexData, fod->vertexCount);
-                    const auto last = g_done.find(geo);
+                    auto last = g_done.find(geo);
+                    if (last == g_done.end()) {
+                        // RaceMenu rebuilds the player's 3D at many slider changes: the new shape takes over the fit of
+                        // its gone predecessor at once (followed below) instead of showing unfitted until a full fit.
+                        const auto gone = [&](const RE::BSGeometry* g) {
+                            return std::ranges::none_of(face->GetChildren(), [&](const auto& c) { return c && c->AsDynamicTriShape() == g; });
+                        };
+                        const auto old = std::ranges::find_if(g_done, [&](const auto& e) {
+                            return e.second.name == child->name.c_str() && e.second.offset.size() == fod->vertexCount && gone(e.first);
+                        });
+                        if (old != g_done.end()) last = g_done.emplace(geo, old->second).first;
+                    }
                     const Done* prev = last != g_done.end() ? &last->second : nullptr;
                     const bool held = prev && prev->data == fod->vertexData && prev->sum == sum;
                     if (held && !prev->provisional && prev->head == head->sum && prev->followed == head->sum) continue;
@@ -369,11 +385,22 @@ namespace UBEComp::HeadFit {
                             next.fullBase.size() == base.size() && next.bind.size() == base.size()) {
                             const auto move = ubeconv::FollowHead(next.bind, fit->ubeTris, *next.boundHead, head->verts);
                             const auto toShape = toBone->Invert();
+                            double dOwn = 0, dHead = 0, dBoth = 0, dCos = 0;  // DIAG
+                            std::size_t dN = 0;
+                            const bool dSub = !base.empty() && !(base[0] == fod->vertexData[0]);
                             for (std::size_t i = 0; i < base.size(); ++i) {
                                 const auto m = toShape.rotate * (RE::NiPoint3(move[i].x, move[i].y, move[i].z) * toShape.scale);
                                 const auto own = base[i] - next.fullBase[i];
                                 const auto both = ubeconv::CombineMoves({own.x, own.y, own.z}, {m.x, m.y, m.z});
                                 next.offset[i] = next.fullFitted[i] - base[i] + RE::NiPoint3(both.x, both.y, both.z);
+                                dOwn += own.Length(), dHead += m.Length(), dBoth += both.length();
+                                if (own.Length() > 1e-4f && m.Length() > 1e-4f) dCos += own.Dot(m) / (own.Length() * m.Length()), ++dN;
+                            }
+                            if (g_raceMenu && g_diagLines < 300) {  // DIAG
+                                ++g_diagLines;
+                                const double n = static_cast<double>(base.size());
+                                logger::info("DIAG {} held={} baseSubtracted={} own {:.3f} head {:.3f} both {:.3f} cos {:.2f}",
+                                             child->name.c_str(), held, dSub, dOwn / n, dHead / n, dBoth / n, dN ? dCos / dN : 0.0);
                             }
                         }
                         next.data = fod->vertexData;
@@ -413,7 +440,7 @@ namespace UBEComp::HeadFit {
                 const ubeconv::HeadSurface ube(*job.headVerts, job.fit->ubeTris);
                 for (auto& part : job.parts) {
                     const auto verts = HeadBone(part.toBone, part.base.data(), part.base.size());
-                    const auto fit = part.measured ? ubeconv::FitPart(ube, *part.measured, verts, job.fadeStart, job.fadeEnd)
+                    const auto fit = part.measured ? ubeconv::FitPartMorphed(job.fit->ubeRef, ube, *part.measured, verts, job.fadeStart, job.fadeEnd)
                                                    : ubeconv::FitLashes(verts, job.head.lashes);
                     const auto toShape = part.toBone.Invert();
                     part.offset.resize(fit.size());
@@ -451,7 +478,7 @@ namespace UBEComp::HeadFit {
                             Checksum(fod->vertexData, fod->vertexCount) != part->sum) {
                             continue;
                         }
-                        Done next{fod->vertexData};
+                        Done next{fod->vertexData, geo->name.c_str()};
                         next.head = next.followed = job->head.sum;
                         next.offset = std::move(part->offset);
 
@@ -535,8 +562,8 @@ namespace UBEComp::HeadFit {
                 std::shared_ptr<Fit> fit;
                 std::string error;
                 const auto build = [&] {
-                    fit.reset(new Fit{ubeconv::HeadSurface(std::move(vanillaHead->verts), vanillaHead->tris), std::move(ubeHead->tris),
-                                      ubeconv::PointIndex(std::move(ubeHead->verts))});
+                    fit.reset(new Fit{ubeconv::HeadSurface(std::move(vanillaHead->verts), vanillaHead->tris), ubeHead->tris,
+                                      ubeconv::PointIndex(ubeHead->verts), ubeconv::HeadSurface(std::move(ubeHead->verts), ubeHead->tris)});
                 };
                 if (vanillaHead && ubeHead && !Guarded(build, error)) logger::error("HeadFit: {}: {}", key, error);
                 it = byPair.emplace(key, std::move(fit)).first;

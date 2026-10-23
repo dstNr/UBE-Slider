@@ -8,6 +8,20 @@ namespace ubeconv {
 namespace {
     bool TwoSided(const std::string& name) { return name.find("n|p") != std::string::npos; }
     bool Has(const std::vector<std::string>& sorted, const std::string& name) { return std::ranges::binary_search(sorted, name); }
+    // Relative to each nipple slider's own strength; calibrated on NipBGone (OBody refit) against strong preset values.
+    constexpr double kNippleRegularization = 0.1;
+    // Distance of a UBE vertex's 3BA-space position to the 3BA body: up to kFigureCovered it takes the 3BA sliders
+    // fully, from kFigureBeyond on not at all. Measured: UBE torso at most 1.27, UBE hands and feet mostly over 2.
+    constexpr float kFigureCovered = 1.5f;
+    constexpr float kFigureBeyond = 2.5f;
+    // 3BA NipBGone, NippleDip, AreolaSize; UBE NippleFlatten, AreolaeSizeSmall. Not 3BA NippleDown/Up/Distance:
+    // they move the nipple over the breast and need the breast sliders (alone on nipple sliders: at their bounds).
+    bool Nipple(const std::string& name) {
+        if (name.find("Down") != std::string::npos || name.find("Up") != std::string::npos ||
+            name.find("Distance") != std::string::npos)
+            return false;
+        return name.find("Nip") != std::string::npos || name.find("Areola") != std::string::npos;
+    }
 }
 
 FigureTable BuildFigureTable(const SliderBody& ube, const SliderBody& src, const SliderBody& ref, const SparseDiff& refOffsets,
@@ -33,9 +47,13 @@ FigureTable BuildFigureTable(const SliderBody& ube, const SliderBody& src, const
     for (std::uint32_t u = 0; u < ube.base.size(); ++u) {
         Vector3 p;
         for (const auto& h : movedIndex.Query(ube.base[u], o.k)) p += ref.base[h.index] * h.weight;
+        // Where the 3BA body has no surface (hands, feet past the wrist and ankle) its sliders move nothing: those
+        // vertices hold still in the fit, so sliders that scale a hand are not used to shape the forearm.
+        const float cover = std::clamp((kFigureBeyond - srcIndex.NearestDistance(p)) / (kFigureBeyond - kFigureCovered), 0.0f, 1.0f);
+        if (cover <= 0.0f) continue;
         const auto hits = srcIndex.Query(p, o.k);
         for (std::size_t k = 0; k < srcDiffs.size(); ++k) {
-            const auto d = Blend(hits, *srcDiffs[k]);
+            const auto d = Blend(hits, *srcDiffs[k]) * cover;
             if (d.length() > 1e-6f) (*out[k])[u] = d;
         }
     }
@@ -71,7 +89,11 @@ FigureTable BuildFigureTable(const SliderBody& ube, const SliderBody& src, const
     double diag = 0.0;
     for (std::size_t i = 0; i < n; ++i) diag += t.h[i * n + i];
     const double lambda = n ? o.regularization * diag / static_cast<double>(n) : 0.0;
-    for (std::size_t i = 0; i < n; ++i) t.h[i * n + i] += lambda;
+    t.nippleDiag.assign(n, 0.0);
+    for (std::size_t i = 0; i < n; ++i) {
+        if (Nipple(t.ube[i])) t.nippleDiag[i] = (1.0 + kNippleRegularization) * t.h[i * n + i];
+        t.h[i * n + i] += lambda;
+    }
     for (const auto& name : t.ube) {
         t.lo.push_back(TwoSided(name) ? -o.hi : o.lo);
         t.hi.push_back(o.hi);
@@ -81,32 +103,41 @@ FigureTable BuildFigureTable(const SliderBody& ube, const SliderBody& src, const
 
 std::map<std::string, float> ConvertFigure(const FigureTable& t, const std::map<std::string, float>& input, int iterations) {
     const std::size_t n = t.ube.size(), m = t.src.size();
-    std::vector<double> v(m, 0.0);
+    // Two stages: the 3BA nipple sliders only onto the UBE nipple sliders, with their own light regularization;
+    // everything else onto all UBE sliders, where the lambda from the mean (big body sliders, the heavy neck) keeps
+    // the nipple sliders near zero. Freed there, they made up for breast misfit at their bounds (NippleLength +2).
+    std::vector<double> body(m, 0.0), nipple(m, 0.0);
     bool any = false;
     for (std::size_t k = 0; k < m; ++k) {
         if (const auto it = input.find(t.src[k]); it != input.end()) {
-            v[k] = it->second;
+            (Nipple(t.src[k]) ? nipple : body)[k] = it->second;
             any = any || it->second != 0.0f;
         }
     }
     std::map<std::string, float> result;
     if (!any) return result;
-    std::vector<double> rhs(n, 0.0);
-    for (std::size_t i = 0; i < n; ++i)
-        for (std::size_t k = 0; k < m; ++k) rhs[i] += t.c[i * m + k] * v[k];
     // ponytail: projected Gauss-Seidel, O(n^2) per sweep with n ≈ 196 UBE sliders (measured); warm-start from the last
     // result if a figure mod that changes morphs every frame makes this show up.
-    std::vector<double> x(n, 0.0);
-    for (int it = 0; it < iterations; ++it) {
-        for (std::size_t i = 0; i < n; ++i) {
-            const double hii = t.h[i * n + i];
-            if (hii <= 0.0) continue;
-            double r = rhs[i];
-            for (std::size_t j = 0; j < n; ++j)
-                if (j != i) r -= t.h[i * n + j] * x[j];
-            x[i] = std::clamp(r / hii, static_cast<double>(t.lo[i]), static_cast<double>(t.hi[i]));
+    const auto solve = [&](const std::vector<double>& v, bool nippleStage) {
+        std::vector<double> rhs(n, 0.0), x(n, 0.0);
+        if (std::ranges::all_of(v, [](double d) { return d == 0.0; })) return x;
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t k = 0; k < m; ++k) rhs[i] += t.c[i * m + k] * v[k];
+        for (int it = 0; it < iterations; ++it) {
+            for (std::size_t i = 0; i < n; ++i) {
+                const double hii = nippleStage ? t.nippleDiag[i] : t.h[i * n + i];
+                if (hii <= 0.0) continue;
+                double r = rhs[i];
+                for (std::size_t j = 0; j < n; ++j)
+                    if (j != i) r -= t.h[i * n + j] * x[j];
+                x[i] = std::clamp(r / hii, static_cast<double>(t.lo[i]), static_cast<double>(t.hi[i]));
+            }
         }
-    }
+        return x;
+    };
+    auto x = solve(body, false);
+    const auto xn = solve(nipple, true);
+    for (std::size_t i = 0; i < n; ++i) x[i] = std::clamp(x[i] + xn[i], static_cast<double>(t.lo[i]), static_cast<double>(t.hi[i]));
     for (std::size_t i = 0; i < n; ++i) {
         auto w = static_cast<float>(x[i]);
         if (Has(t.src, t.ube[i])) {
@@ -141,13 +172,16 @@ FigureErrorStat FigureError(const FigureTable& t, const SliderBody& ube, const s
         }
         if (total == 0.0f) continue;
         if (total <= t.lo[i] + 1e-4f || total >= t.hi[i] - 1e-4f) ++s.atBound;
-        for (const auto& [v, d] : ube.sliders.at(name))
+        const auto it = ube.sliders.find(name);  // `ube` may be the torso alone, the first part of the table's body
+        if (it == ube.sliders.end()) continue;
+        for (const auto& [v, d] : it->second)
             if (v < diff.size()) diff[v] += d * total;
     }
     for (const auto& [name, value] : input) {
         const auto it = t.transferred.find(name);
         if (it == t.transferred.end()) continue;
-        for (const auto& [v, d] : it->second) diff[v] -= d * value;
+        for (const auto& [v, d] : it->second)
+            if (v < diff.size()) diff[v] -= d * value;
     }
     double sum = 0.0;
     for (const auto& d : diff) {

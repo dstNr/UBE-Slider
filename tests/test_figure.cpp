@@ -103,6 +103,24 @@ TEST(Figure_NeckReachHoldsTheNeckBelowTheSeam) {
     CHECK(Get(ConvertFigure(Table(ube, src, o), {{"S1", 1.0f}}), "U1") < 0.05f);
 }
 
+TEST(Figure_BeyondThe3BABodyNothingMoves) {
+    // A hand vertex 4 the 3BA body does not have (the reference does). Wrist moves the wrist vertex 1 and the hand
+    // alike, Arm only the wrist; the 3BA slider moves the wrist. Arm alone matches without touching the hand.
+    auto ube = Body({{"Wrist", {{1, Vector3(1, 0, 0)}, {4, Vector3(1, 0, 0)}}}, {"Arm", {{1, Vector3(1, 0, 0)}}}});
+    ube.base.push_back({30, 0, 0});
+    ube.normals.push_back({0, 0, 1});
+    const auto src = Body({{"S1", {{1, Vector3(1, 0, 0)}}}});
+    auto ref = Body({});
+    ref.base = ube.base;
+    ref.normals = ube.normals;
+    FigureOptions o;
+    o.regularization = 1e-6f;
+    o.neckReach = 0.0f;
+    const auto out = ConvertFigure(BuildFigureTable(ube, src, ref, {}, 1.0f, o), {{"S1", 0.5f}});
+    CHECK(std::abs(Get(out, "Wrist")) < 0.02f);
+    CHECK_NEAR(Get(out, "Arm"), 0.5f, 0.02f);
+}
+
 TEST(Figure_UbePresetIsRecognised) {
     std::map<std::string, SparseDiff> ubeSliders{{"S1", {{0, Vector3(1, 0, 0)}}}};
     std::map<std::string, float> ubePreset{{"S1", 0.5f}};
@@ -144,4 +162,15 @@ TEST(ReadPresets_BigAndSmallValues) {
     CHECK_NEAR(presets[0].smallValues.at("Breasts"), 0.2f, 1e-6f);
     CHECK_NEAR(presets[0].bigValues.at("Breasts"), 0.4f, 1e-6f);
     std::filesystem::remove(file);
+}
+
+TEST(Figure_NippleSlidersMapOntoNippleSlidersOnly) {
+    // A strong body slider sets the regularization; the small UBE nipple slider fits vertex 1 exactly.
+    const auto ube = Body({{"U1", {{0, Vector3(3, 0, 0)}}}, {"NippleFlatten", {{1, Vector3(0.1f, 0, 0)}}}});
+    const auto src = Body({{"NipBGone", {{1, Vector3(0.1f, 0, 0)}}}, {"Breasts", {{1, Vector3(0.1f, 0, 0)}}}});
+    FigureOptions o;  // default regularization
+    const auto t = BuildFigureTable(ube, src, Body({}), {}, 1.0f, o);
+    CHECK(Get(ConvertFigure(t, {{"NipBGone", 1.0f}}), "NippleFlatten") > 0.85f);
+    // A body slider does not reach for it: its misfit there is not made up at the nipple.
+    CHECK(Get(ConvertFigure(t, {{"Breasts", 1.0f}}), "NippleFlatten") < 0.3f);
 }
