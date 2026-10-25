@@ -178,6 +178,7 @@ struct ConvertOptions {
     // instead of the ShapeData torso when it has the same vertex count, so the neck seam matches the game body.
     std::filesystem::path builtTorso;
     bool weights = true;  // body bone weights of armor shapes taken from the UBE body (TransferWeights)
+    bool rigidBreasts = true;  // rigid armor: the breasts stop swinging (FoldBreastWeights)
     // When not empty, armor shapes not named here are left out: the user's BodySlide build zapped them (a bra).
     std::vector<std::string> armorShapes;
 };
@@ -186,6 +187,9 @@ struct ConvertReport {
     std::vector<std::string> replacedBody;  // built-in 3BA body shapes removed
     std::vector<std::string> weighted;      // armor shapes whose body bone weights now come from the UBE body
     std::vector<std::string> left;          // armor shapes left out (ConvertOptions::armorShapes)
+    std::vector<std::string> rigid;         // rigid shapes over the breasts, when they made the breasts rigid
+    std::vector<std::string> folded;        // shapes whose breast weights went to kBreastTarget
+    float breastCover = 0.0f;               // share of the body copy's breast vertices under rigid shapes
     float refSign = 1.0f;
 };
 ConvertReport Convert(const Assets& assets, const std::filesystem::path& inNif, const std::filesystem::path& outNif,
@@ -211,6 +215,23 @@ inline constexpr float kWeightFollowFar = 6.0f;   // ... fading to none at this 
 // or its name is not unique (nifly addresses weights by name).
 bool TransferWeights(nifly::NifFile& nif, nifly::NiShape* shape, const std::vector<Vector3>& verts, const Assets& assets,
                      std::size_t k);
+
+// A rigid armor (3BA's "No Armor Physics"): visible shapes without breast bones in the original lie over most of the
+// UBE breasts (kRigidCoverShare of the body copy's vertices weighted at least kBreastCore to them are within
+// kRigidCoverDistance). The UBE body hangs far more on the breast bones than 3BA's, under such a plate its breasts
+// swing through. Then the breast weights of the body copy and of every shape in the nif go to NPC Spine2: the shape
+// stays, the breasts stop swinging. Only the weights change.
+inline constexpr float kRigidCoverDistance = 3.0f;
+inline constexpr float kRigidCoverShare = 0.5f;
+inline constexpr float kBreastCore = 0.5f;
+inline constexpr const char* kBreastTarget = "NPC Spine2 [Spn2]";
+bool IsBreastBone(const std::string& bone);
+// `w` with the weights of the breast bones moved to `target` (when `hasTarget`), else spread over the other bones.
+// Unchanged when no other bone is left. Largest first, summing to 1.
+BoneWeights FoldBreasts(const BoneWeights& w, const std::string& target, bool hasTarget);
+// FoldBreasts on every vertex of a skinned shape, onto kBreastTarget when the shape has it. The breast bones stay
+// listed, without weights. False if nothing changed or the shape cannot be rewritten (not skinned, name not unique).
+bool FoldBreastWeights(nifly::NifFile& nif, nifly::NiShape* shape);
 
 // Step 1, the offset from the 3BA to the UBE shape for a point near the reference body: averaged over kReshapeRadius
 // (the k nearest vertices step and pull fabric over a crease into it), outward at least as far as the skin right

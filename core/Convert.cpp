@@ -109,6 +109,61 @@ namespace {
         }
         return ts;
     }
+
+    // Per vertex the weights of a skinned shape by bone name, with its bone list. False if the shape is not skinned
+    // or its name is not unique (nifly addresses weights by name).
+    bool ReadWeights(nifly::NifFile& nif, nifly::NiShape* shape, std::vector<std::string>& bones, std::vector<BoneWeights>& out) {
+        std::vector<int> ids;
+        const std::string name = shape->name.get();
+        if (nif.GetShapeBoneList(shape, bones) == 0 || nif.GetShapeBoneIDList(shape, ids) != bones.size() ||
+            shape->GetNumVertices() > 0xFFFF ||
+            std::ranges::count_if(nif.GetShapes(), [&](nifly::NiShape* s) { return s->name.get() == name; }) != 1)
+            return false;
+        out.assign(shape->GetNumVertices(), {});
+        for (std::uint32_t b = 0; b < bones.size(); ++b) {
+            std::unordered_map<std::uint16_t, float> w;
+            nif.GetShapeBoneWeights(shape, b, w);
+            for (const auto& [v, x] : w)
+                if (v < out.size() && x > 0.0f) out[v].emplace_back(bones[b], x);
+        }
+        return true;
+    }
+
+    // Writes per-vertex weights (bones by name, all in `bones`, the shape's list) with fresh bone bounds and partitions.
+    bool WriteWeights(nifly::NifFile& nif, nifly::NiShape* shape, const std::vector<std::string>& bones,
+                      const std::vector<BoneWeights>& weights) {
+        const std::string name = shape->name.get();
+        const auto* skinVerts = nif.GetVertsForShape(shape);
+        if (!skinVerts || skinVerts->size() != weights.size()) return false;
+        std::map<std::string, std::uint16_t> index;
+        for (std::size_t b = 0; b < bones.size(); ++b) index[bones[b]] = static_cast<std::uint16_t>(b);
+        std::vector<nifly::MatTransform> skinToBone(bones.size());
+        for (std::uint32_t b = 0; b < bones.size(); ++b) nif.GetShapeTransformSkinToBone(shape, b, skinToBone[b]);
+        std::vector<std::unordered_map<std::uint16_t, float>> perBone(bones.size());
+        for (std::size_t i = 0; i < weights.size(); ++i)
+            for (const auto& [bone, w] : weights[i]) perBone[index.at(bone)][static_cast<std::uint16_t>(i)] = w;
+        for (std::uint32_t b = 0; b < bones.size(); ++b) {
+            nif.SetShapeTransformSkinToBone(shape, b, skinToBone[b]);
+            nif.SetShapeBoneWeights(name, b, perBone[b]);
+            nifly::BoundingSphere bounds;
+            if (!perBone[b].empty()) {
+                for (const auto& [v, w] : perBone[b]) bounds.center += skinToBone[b].ApplyTransform((*skinVerts)[v]);
+                bounds.center /= static_cast<float>(perBone[b].size());
+                for (const auto& [v, w] : perBone[b])
+                    bounds.radius = std::max(bounds.radius, bounds.center.DistanceTo(skinToBone[b].ApplyTransform((*skinVerts)[v])));
+            }
+            nif.SetShapeBoneBounds(name, b, bounds);
+        }
+        nif.ClearShapeVertWeights(name);
+        for (std::size_t i = 0; i < weights.size(); ++i) {
+            std::vector<std::uint8_t> boneIds;
+            std::vector<float> w;
+            for (const auto& [bone, x] : weights[i]) boneIds.push_back(static_cast<std::uint8_t>(index.at(bone))), w.push_back(x);
+            nif.SetShapeVertWeights(name, static_cast<std::uint16_t>(i), boneIds, w);
+        }
+        nif.UpdateSkinPartitions(shape);
+        return true;
+    }
 }  // namespace
 
 std::unique_ptr<Assets> LoadAssets(const std::vector<std::filesystem::path>& roots) {
@@ -159,34 +214,19 @@ BoneWeights MixWeights(const BoneWeights& own, const BoneWeights& body, float fo
 bool TransferWeights(nifly::NifFile& nif, nifly::NiShape* shape, const std::vector<Vector3>& verts, const Assets& a,
                      std::size_t k) {
     const auto& body = a.ube;
-    const std::string name = shape->name.get();
     std::vector<std::string> bones;
-    std::vector<int> ids;
-    if (body.bones.empty() || body.weights.size() != body.base.size() || nif.GetShapeBoneList(shape, bones) == 0 ||
-        nif.GetShapeBoneIDList(shape, ids) != bones.size() || verts.size() != shape->GetNumVertices() ||
-        verts.size() > 0xFFFF ||
-        std::ranges::count_if(nif.GetShapes(), [&](nifly::NiShape* s) { return s->name.get() == name; }) != 1)
+    std::vector<BoneWeights> own;
+    if (body.bones.empty() || body.weights.size() != body.base.size() || verts.size() != shape->GetNumVertices() ||
+        !ReadWeights(nif, shape, bones, own))
         return false;
 
     std::set<std::string> bodyBones(body.bones.begin(), body.bones.end());
     bodyBones.insert(a.ref.bones.begin(), a.ref.bones.end());
     const auto isBody = [&](const std::string& b) { return bodyBones.contains(b); };
 
-    const auto oldCount = bones.size();
-    std::vector<BoneWeights> own(verts.size());
-    std::vector<nifly::MatTransform> skinToBone(oldCount);
-    for (std::uint32_t b = 0; b < oldCount; ++b) {
-        std::unordered_map<std::uint16_t, float> w;
-        nif.GetShapeBoneWeights(shape, b, w);
-        for (const auto& [v, x] : w)
-            if (v < own.size() && x > 0.0f) own[v].emplace_back(bones[b], x);
-        nif.GetShapeTransformSkinToBone(shape, b, skinToBone[b]);
-    }
-
     // Only the bones the shape already has: a plate its author kept off the breast and belly bones stays rigid, and no
     // head or genital bone of the UBE body reaches the clothes.
-    std::map<std::string, std::uint16_t> index;
-    for (std::size_t b = 0; b < oldCount; ++b) index[bones[b]] = static_cast<std::uint16_t>(b);
+    const std::set<std::string> index(bones.begin(), bones.end());
     std::vector<BoneWeights> mixed(verts.size());
     for (std::size_t i = 0; i < verts.size(); ++i) {
         std::map<std::string, float> blend;
@@ -197,33 +237,39 @@ bool TransferWeights(nifly::NifFile& nif, nifly::NiShape* shape, const std::vect
         const float follow = std::clamp((kWeightFollowFar - d) / (kWeightFollowFar - kWeightFollowNear), 0.0f, 1.0f);
         mixed[i] = MixWeights(own[i], BoneWeights(blend.begin(), blend.end()), follow, isBody);
     }
+    return WriteWeights(nif, shape, bones, mixed);
+}
 
-    const auto* skinVerts = nif.GetVertsForShape(shape);
-    if (!skinVerts || skinVerts->size() != verts.size()) return false;
-    std::vector<std::unordered_map<std::uint16_t, float>> perBone(bones.size());
-    for (std::size_t i = 0; i < mixed.size(); ++i)
-        for (const auto& [bone, w] : mixed[i]) perBone[index.at(bone)][static_cast<std::uint16_t>(i)] = w;
-    for (std::uint32_t b = 0; b < bones.size(); ++b) {
-        nif.SetShapeTransformSkinToBone(shape, b, skinToBone[b]);
-        nif.SetShapeBoneWeights(name, b, perBone[b]);
-        nifly::BoundingSphere bounds;
-        if (!perBone[b].empty()) {
-            for (const auto& [v, w] : perBone[b]) bounds.center += skinToBone[b].ApplyTransform((*skinVerts)[v]);
-            bounds.center /= static_cast<float>(perBone[b].size());
-            for (const auto& [v, w] : perBone[b])
-                bounds.radius = std::max(bounds.radius, bounds.center.DistanceTo(skinToBone[b].ApplyTransform((*skinVerts)[v])));
-        }
-        nif.SetShapeBoneBounds(name, b, bounds);
+bool IsBreastBone(const std::string& bone) { return bone.find("Breast") != std::string::npos; }
+
+BoneWeights FoldBreasts(const BoneWeights& w, const std::string& target, bool hasTarget) {
+    float breast = 0.0f, rest = 0.0f;
+    for (const auto& [b, x] : w) (IsBreastBone(b) ? breast : rest) += x;
+    if (breast <= 0.0f || (!hasTarget && rest <= 0.0f)) return w;
+    std::map<std::string, float> folded;
+    for (const auto& [b, x] : w)
+        if (!IsBreastBone(b)) folded[b] += x;
+    if (hasTarget) folded[target] += breast;
+    BoneWeights out(folded.begin(), folded.end());
+    std::ranges::stable_sort(out, [](const auto& x, const auto& y) { return x.second > y.second; });
+    float sum = 0.0f;
+    for (const auto& [b, x] : out) sum += x;
+    for (auto& [b, x] : out) x /= sum;
+    return out;
+}
+
+bool FoldBreastWeights(nifly::NifFile& nif, nifly::NiShape* shape) {
+    std::vector<std::string> bones;
+    std::vector<BoneWeights> weights;
+    if (!ReadWeights(nif, shape, bones, weights) || std::ranges::none_of(bones, IsBreastBone)) return false;
+    const bool hasTarget = std::ranges::find(bones, kBreastTarget) != bones.end();
+    bool changed = false;
+    for (auto& w : weights) {
+        auto f = FoldBreasts(w, kBreastTarget, hasTarget);
+        changed |= f != w;
+        w = std::move(f);
     }
-    nif.ClearShapeVertWeights(name);
-    for (std::size_t i = 0; i < mixed.size(); ++i) {
-        std::vector<std::uint8_t> boneIds;
-        std::vector<float> weights;
-        for (const auto& [bone, w] : mixed[i]) boneIds.push_back(static_cast<std::uint8_t>(index.at(bone))), weights.push_back(w);
-        nif.SetShapeVertWeights(name, static_cast<std::uint16_t>(i), boneIds, weights);
-    }
-    nif.UpdateSkinPartitions(shape);
-    return true;
+    return changed && WriteWeights(nif, shape, bones, weights);
 }
 
 TriShape MorphsFor(const std::string& shapeName, const std::vector<std::vector<PointIndex::Hit>>& hits,
@@ -266,6 +312,7 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
 
     std::vector<nifly::NiShape*> armorShapes;
     std::vector<std::vector<Vector3>> armorVerts;
+    std::vector<bool> armorRigid;  // shown, textured (no SMP collision mesh) and without breast bones in the original
     // A list that names none of the armor shapes belongs to another mesh: ignored rather than dropping everything.
     const auto listed = [&](nifly::NiShape* s) { return std::ranges::find(opt.armorShapes, s->name.get()) != opt.armorShapes.end(); };
     const bool filter = std::ranges::any_of(nif.GetShapes(), [&](nifly::NiShape* s) { return ClassifyShape(nif, s) == PartKind::Armor && listed(s); });
@@ -291,6 +338,12 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
         }
         armorShapes.push_back(shape);
         armorVerts.push_back(std::move(verts));
+        std::vector<std::string> bones;
+        std::string tex;
+        nif.GetShapeBoneList(shape, bones);
+        nif.GetTextureSlot(shape, tex, 0);
+        armorRigid.push_back(!(shape->flags & kHidden) && !tex.empty() && !bones.empty() &&
+                             std::ranges::none_of(bones, IsBreastBone));
     }
 
     // The body the armor sits on: the user's built torso when it fits, else the ShapeData bodies. The built one carries
@@ -332,6 +385,33 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
     // Step 1b: an even shell off the UBE body, all layers together so they keep their order. Over skin that is cut
     // away (under a cuirass) points inside only shift: pulled out they made the armor stand off.
     LiftOffBody(skin, skinIndex, armorVerts, gone);
+
+    // Rigid armor (kRigidCoverShare): how many breast vertices the body copy keeps that lie under rigid shapes.
+    bool rigid = false;
+    if (opt.rigidBreasts && !bodyShapes[static_cast<std::size_t>(PartKind::Torso)].empty()) {
+        std::vector<std::uint32_t> breast;
+        for (std::uint32_t i = 0; i < a.torso.base.size() && i < a.ube.weights.size(); ++i) {
+            float w = 0.0f;
+            for (const auto& [b, x] : a.ube.weights[i])
+                if (IsBreastBone(a.ube.bones[b])) w += x;
+            if (w >= kBreastCore && !gone[i]) breast.push_back(i);
+        }
+        std::vector<bool> covered(breast.size(), false);
+        for (std::size_t s = 0; s < armorShapes.size(); ++s) {
+            if (!armorRigid[s]) continue;
+            std::vector<nifly::Triangle> tris;
+            armorShapes[s]->GetTriangles(tris);
+            const PointIndex plate(SurfaceSamples(armorVerts[s], tris));
+            std::size_t here = 0;
+            for (std::size_t j = 0; j < breast.size(); ++j)
+                if (plate.NearestDistance(skin.base[breast[j]]) <= kRigidCoverDistance) covered[j] = true, ++here;
+            if (here * 10 >= breast.size() && !breast.empty()) report.rigid.push_back(armorShapes[s]->name.get());
+        }
+        if (!breast.empty())
+            report.breastCover = static_cast<float>(std::ranges::count(covered, true)) / static_cast<float>(breast.size());
+        rigid = report.breastCover >= kRigidCoverShare;
+        if (!rigid) report.rigid.clear();
+    }
 
     for (std::size_t s = 0; s < armorShapes.size(); ++s) {
         auto* shape = armorShapes[s];
@@ -377,6 +457,11 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
         for (const auto& [shape, verts] : armor)
             if (TransferWeights(nif, shape, verts, a, opt.k)) report.weighted.push_back(shape->name.get());
     }
+
+    // Step 3c: under a rigid armor the breasts stop swinging, those of the body copy and of every shape over them.
+    if (rigid)
+        for (auto* shape : nif.GetShapes())
+            if (FoldBreastWeights(nif, shape)) report.folded.push_back(shape->name.get());
 
     // Step 4: point RaceMenu/OBody at the morphs.
     SetBodyTri(nif, opt.bodyTriPath);

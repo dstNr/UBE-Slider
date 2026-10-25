@@ -372,17 +372,40 @@ bestätigt markiert ist.
   sich kaum (Körper höchstens 0.9, Rüstung unter 0.1), im BodySlide-Original genauso. Was sich beim Anziehen ändert:
   OBodys Refit (`OClothe`), umgerechnet vor allem Nippel, `GluteSize` −8 %, Bauch etwa −3 %.
 
-### 18. Finger sinken bei einer Animation in die Hand (offen, niedrige Priorität)
+### 18. Finger sinken bei einer Animation in die Hand (Korrektur im Spiel zu testen)
 
-- Nur bei einer Animation (OAR oder Aroused: Hände streichen vom Bauch bis über die Brust), auch nackt; im Stand
-  und im RaceMenu alles richtig. Mit 3BA nicht gesehen.
+- Nur bei einer Animation, auch nackt; im Stand und im RaceMenu alles richtig. Mit 3BA ebenfalls, nur schwächer.
+  OAR-Log: „Aroused Sexy Idles - OAR“, Submod `Arousal 71-80`, `female/mt_idle.hkx` (ersetzt `MT_Idle.HKX`).
 - Nicht der Konverter: die Hand im konvertierten Handschuh gleicht der UBE-Haut-Hand (Gewichte, Bind-Pose, Positionen).
-  Skelett gleich (`skeleton_female.nif`), Knöchel und Gewichtsübergänge (auch Hand → Finger x0) am Gelenkpunkt.
-- Verworfen: die UBE-Hand ist starrer gewichtet als die 3BA-Hand (Fingerglied 90–100 % auf einem Knochen). Eine Hand
-  mit übertragenen 3BA-Fingergewichten (MO2-Mod `UBEComp Hand Test`) half im Spiel nicht; der CLI-Befehl dazu ist
-  wieder entfernt. Offline in Blender gebeugt (Grundgelenk +50° und −35°) verformen sich UBE- und 3BA-Hand gleich gut.
-- Verdacht: Fingerschlüssel dieser einen Animation (Knochenverschiebung oder extreme Winkel). Nächster Schritt erst,
-  wenn die Animationsdatei bekannt ist.
+- Verworfen: starre UBE-Fingergewichte (Hand mit übertragenen 3BA-Gewichten half im Spiel nicht) und die
+  Skalierungsschlüssel der Animation (auf 1 gesetzt, im Spiel keine Änderung).
+- Ursache (Animation, nicht UBEComp): in `Arousal 71-80` sind die Positionen aller 30 Fingerknochen auf etwa 72,5 %
+  gestaucht (Finger10: 6,1 statt 8,4 vom Handknochen), wohl für eine kleinere Hand animiert. Die übrigen Aroused-Idles
+  und die Gulan0-Idles haben die normalen Längen. Die Fingergrundgelenke liegen dadurch 2–3 Einheiten im Handrücken;
+  die UBE-Hand zeigt das stärker als die 3BA-Hand. Offline (pynifly `anim_skyrim`, Hand gegen echte Frames gehäutet)
+  verschwindet der Effekt mit den normalen Fingerpositionen bei unveränderten Rotationen.
+- Korrektur: MO2-Mod `Aroused Sexy Idles - OAR Hand Fix` mit nur `Arousal 71-80/female/mt_idle.hkx`; darin sind die
+  gespeicherten Positionswerte der Fingerspuren auf die von `Arousal 61-70` gesetzt (270 Floats), Dateigröße und alle
+  übrigen Bytes gleich. Nachgeprüft: Rotationen, Skalierungen und alle anderen Spuren unverändert.
+
+### 19. Brüste schlagen durch starre Rüstungsplatten (Fix im Spiel zu bestätigen)
+
+- Shattered Royal Armor: die Brustplatte `Cuirass_32` hängt (schon im 3BA-Original) an keinem Brustknochen, die
+  3BA-Körperkopie im selben Nif aber schon. Mit 3BA fällt das nicht auf: der 3BA-Körper hängt kaum an den
+  Brustknochen (Gesamtgewicht auf `L Breast01-03` je Brust-Vertex: Median 0.08), der UBE-Körper viel stärker (0.40;
+  `L Breast03` max 0.56 statt 0.18). Mit derselben CBPC-Konfiguration (`CBPConfig_3b_armor.txt`, Rüstungsamplituden
+  1.0) schwingt die UBE-Brust durch die starre Platte.
+- So lösen es 3BA-Rüstungen (gebaute Nifs der Liste mit Körperkopie, 503): 77 % Platte und Körper mit Brustknochen
+  (Platte wippt mit), 15 % beide ohne („No Armor Physics“), 7 % wie Shattered (starre Platte über wippendem Körper).
+- Umgesetzt (`kConverterVersion` 16): liegen sichtbare, texturierte Rüstungsteile ohne Brustknochen über mindestens
+  der Hälfte der Brust-Vertices der Körperkopie (Brustgewicht >= 0.5, Abstand <= 3), gehen die Brustgewichte der
+  Körperkopie und aller Teile im Nif auf `NPC Spine2` (`FoldBreastWeights`, Convert Schritt 3c). Form unverändert,
+  die Brustknochen bleiben ohne Gewicht gelistet. CLI `convert` zeigt `breasts under rigid shapes` und die Teile.
+- Offline: Shattered-Kürass und Vanilla-Glas-Kürass werden starr erkannt (Abdeckung 1.00), Lumpen, Bandit,
+  Wayward Knight und Silver Knight nicht (0.00). Shattered: Körperkopie und Ketten ohne Brustgewicht, Spine2 um
+  genau die Summe höher.
+- Grenzen: Teile ohne Körperkopie (anderer Slot über dem nackten Körper) bleiben wie sie sind; dort ist die Brust
+  weiter beweglich.
 
 ## Nützliche Befehle
 

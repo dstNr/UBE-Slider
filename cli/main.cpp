@@ -188,6 +188,9 @@ namespace {
         for (const auto& s : r.replacedBody) std::printf("body       %s\n", s.c_str());
         for (const auto& s : r.weighted) std::printf("weights    %s\n", s.c_str());
         for (const auto& s : r.left) std::printf("left out   %s\n", s.c_str());
+        std::printf("breasts under rigid shapes %.2f\n", r.breastCover);
+        for (const auto& s : r.rigid) std::printf("rigid      %s\n", s.c_str());
+        for (const auto& s : r.folded) std::printf("no breast  %s\n", s.c_str());
         return 0;
     }
 

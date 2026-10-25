@@ -255,6 +255,33 @@ TEST(MixWeights_ReplacesBodyBonesKeepsOwn) {
     CHECK(four.front().first == "NPC F");
 }
 
+TEST(FoldBreasts_MovesBreastWeightsToTheTarget) {
+    auto find = [](const BoneWeights& w, const std::string& b) {
+        for (const auto& [n, x] : w)
+            if (n == b) return x;
+        return 0.0f;
+    };
+    CHECK(IsBreastBone("L Breast01") && IsBreastBone("R Breast03") && IsBreastBone("NPC L Breast"));
+    CHECK(!IsBreastBone("NPC Spine2 [Spn2]") && !IsBreastBone("NPC Belly"));
+    const std::string spine = kBreastTarget;
+    // Breast share onto the spine, which the vertex had already.
+    const auto m = FoldBreasts({{"L Breast01", 0.3f}, {"L Breast02", 0.2f}, {spine, 0.4f}, {"NPC L Clavicle [LClv]", 0.1f}}, spine, true);
+    CHECK(m.size() == 2);
+    CHECK_NEAR(find(m, spine), 0.9f, 1e-5f);
+    CHECK_NEAR(find(m, "NPC L Clavicle [LClv]"), 0.1f, 1e-5f);
+    CHECK(m.front().first == spine);
+    // A vertex on the breast only goes to the spine whole.
+    const auto only = FoldBreasts({{"R Breast03", 1.0f}}, spine, true);
+    CHECK(only.size() == 1 && only.front().first == spine);
+    // Without the target: spread over the other bones; with none left: unchanged.
+    const auto spread = FoldBreasts({{"L Breast01", 0.5f}, {"NPC Spine1 [Spn1]", 0.5f}}, spine, false);
+    CHECK(spread.size() == 1 && std::abs(find(spread, "NPC Spine1 [Spn1]") - 1.0f) < 1e-5f);
+    const auto kept = FoldBreasts({{"L Breast01", 1.0f}}, spine, false);
+    CHECK(kept.size() == 1 && kept.front().first == "L Breast01");
+    // No breast bone: unchanged.
+    CHECK(FoldBreasts({{spine, 1.0f}}, spine, true).size() == 1);
+}
+
 TEST(TopSeam_FindsTheOpenLoopAtTheTop) {
     // An open tube from z 0 to z 2 in rings of four; the top ring has a split vertex (a UV seam) at the same position.
     std::vector<Vector3> v;

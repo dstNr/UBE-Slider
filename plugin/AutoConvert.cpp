@@ -375,9 +375,9 @@ namespace UBEComp::AutoConvert {
             entry.ok = true;
             Record(entry);
             logger::info("AutoConvert: converted {} ({} shapes, {} with UBE body weights, {} body parts replaced, {} left out as in the "
-                         "built mesh) -> {}",
+                         "built mesh, {} without breast physics under a rigid armor) -> {}",
                          meshText, report.converted.size(), report.weighted.size(), report.replacedBody.size(), report.left.size(),
-                         PathText(first));
+                         report.folded.size(), PathText(first));
             // The engine loads the new files once here. Meshes first written during a session stayed invisible until
             // the next start (STATUS.md item 13); one the engine cannot load is not used this session, the original
             // stays visible.
