@@ -4,6 +4,9 @@ Scriptname UBEComp_RaceMenu extends RaceMenuBase
 String Property UBE_BODY_CALLBACK = "UBEComp_UBEBody" AutoReadOnly
 
 Event OnSliderRequest(Actor player, ActorBase playerBase, Race actorRace, Bool isFemale)
+	; RaceMenuBase never flushes the slider buffer after a sliders-only data request, so every such
+	; request would send the earlier entries again plus a new one: start from an empty buffer.
+	FlushBuffer(BUFFER_SLIDERS)
 	If UBEComp.IsSupported()
 		Float value = 0.0
 		If UBEComp.IsUBE()

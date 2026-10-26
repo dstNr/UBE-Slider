@@ -420,6 +420,15 @@ bestätigt markiert ist.
   ohne frühere Umrechnung bleibt das Original. Der nächste Start nimmt die neuen Dateien (`PickGenerated`).
 - Grenze: die behaltenen alten Dateien löscht erst die nächste Umrechnung desselben Projekts.
 
+### 21. „UBE Body“ steht im RaceMenu mehrmals untereinander (Fix im Spiel zu bestätigen)
+
+- Tester 2026-10-26: schon beim Öffnen, bevor ein Regler bewegt wurde.
+- Ursache: `RaceMenuBase.OnReceiveDataRequest` ruft bei einer reinen Slider-Anfrage (Flag 0x20) `OnSliderRequest` und
+  `AddSliders(_sliders)`, leert den Puffer aber nicht (`FlushBuffer` nur bei Textur- oder Kategorie-Flags). Jede
+  weitere Anfrage schickte die alten Einträge noch einmal plus einen neuen.
+- Fix (`papyrus/UBEComp_RaceMenu.psc`): `OnSliderRequest` leert zuerst den eigenen Slider-Puffer
+  (`FlushBuffer(BUFFER_SLIDERS)`), dann wird genau ein Regler hinzugefügt.
+
 ## Nützliche Befehle
 
 ```
