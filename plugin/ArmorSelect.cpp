@@ -308,7 +308,11 @@ namespace UBEComp::ArmorSelect {
         Write<AddArmor<2>>(RELOCATION_ID(24237, 24741).address() + 0xEE, "AddArmor3");
         const auto callee = reinterpret_cast<std::uintptr_t>(AddArmor<1>::original);
         const auto check = reinterpret_cast<std::uintptr_t>(AddArmor<2>::original);
-        bool worn = Write<AddArmor<0>>(RELOCATION_ID(24232, 24736).address() + 0x302, "InitWornArmor");
+        // No E8 at site 1 is expected with DAV and handled below, so check it here instead of letting
+        // WriteCallChecked log an error; InstallForDAV logs the bytes and every real failure.
+        const auto wornSite = RELOCATION_ID(24232, 24736).address() + 0x302;
+        bool worn = *reinterpret_cast<const std::uint8_t*>(wornSite) == 0xE8 &&
+                    Write<AddArmor<0>>(wornSite, "InitWornArmor");
         if (!worn) {
             if (callee && check && callee != check) {
                 logger::error("ArmorSelect: sites 2 and 3 call different functions, DAV path not installed");
