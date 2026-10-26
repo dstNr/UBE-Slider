@@ -70,13 +70,17 @@ namespace UBEComp::AutoConvert {
             return pick ? std::optional((fs::path(name).parent_path() / *pick).string()) : std::nullopt;
         }
 
-        // Earlier files of a GeneratedOutputs name (unstamped or stamped) except `keep`.
+        // Earlier files of a GeneratedOutputs name (unstamped or stamped) except those in `keep`.
         // shortcut: a mesh the engine still holds from before loses its morphs until it reloads; fine for a rebuild.
-        void RemoveStale(const std::string& name, const std::string& keep) {
-            const auto leaf = fs::path(name).filename().string(), kept = fs::path(keep).filename().string();
+        // shortcut: files kept for a session (the engine could not see the new ones) go with the next conversion.
+        void RemoveStale(const std::string& name, const std::vector<std::string>& keep) {
+            const auto leaf = fs::path(name).filename().string();
+            std::vector<std::string> kept;
+            for (const auto& k : keep) kept.push_back(fs::path(k).filename().string());
             std::error_code ec;
             for (const auto& f : FolderNames(name))
-                if (Logic::IsGeneratedOf(leaf, f) && f != kept) fs::remove(MeshesDir() / fs::path(name).parent_path() / f, ec);
+                if (Logic::IsGeneratedOf(leaf, f) && std::ranges::find(kept, f) == kept.end())
+                    fs::remove(MeshesDir() / fs::path(name).parent_path() / f, ec);
         }
 
         // Log text of a game string (ANSI code page); the raw bytes when it does not convert.
@@ -344,6 +348,11 @@ namespace UBEComp::AutoConvert {
             const auto triRel = Logic::StampedName(outs->tri, stamp);
             const auto tri = MeshesDir() / triRel;
             const auto first = MeshesDir() / files.front();
+            // The files of an earlier conversion, there since the game started (each project converts once per
+            // session): the engine sees them, and keeps them if it cannot see the new ones.
+            std::vector<std::optional<std::string>> before;
+            for (const auto& m : outs->meshes) before.push_back(CurrentFile(m));
+            const auto triBefore = CurrentFile(outs->tri);
             ubeconv::ConvertReport report;
             const auto removeTemps = [&] {
                 for (const auto& f : files) fs::remove(Tmp(MeshesDir() / f), ec);
@@ -378,9 +387,9 @@ namespace UBEComp::AutoConvert {
                          "built mesh, {} without breast physics under a rigid armor) -> {}",
                          meshText, report.converted.size(), report.weighted.size(), report.replacedBody.size(), report.left.size(),
                          report.folded.size(), PathText(first));
-            // The engine loads the new files once here. Meshes first written during a session stayed invisible until
-            // the next start (STATUS.md item 13); one the engine cannot load is not used this session, the original
-            // stays visible.
+            // The engine loads the new files once here. Files first written during a session stay invisible to it until
+            // the next start (STATUS.md items 13 and 20); then the earlier conversion stays this session, else the
+            // original. The next start picks the new files (Logic::PickGenerated).
             bool loads = true;
             for (const auto& f : files) {
                 RE::NiPointer<RE::NiNode> model;
@@ -389,15 +398,25 @@ namespace UBEComp::AutoConvert {
                 loads = loads && ok;
                 logger::info("AutoConvert: engine load of {}: {}", SafeText(f), ok ? std::string("ok") : std::format("failed ({})", std::to_underlying(rc)));
             }
+            const bool kept = !loads && std::ranges::all_of(before, [](const auto& b) { return b.has_value(); });
             for (std::size_t i = 0; i < files.size(); ++i) {
                 const auto name = Logic::NormalizeMeshPath(outs->meshes[i]);
                 if (loads) ArmorSelect::SetGenerated(name, Logic::NormalizeMeshPath(files[i]));
+                else if (kept) ArmorSelect::SetGenerated(name, Logic::NormalizeMeshPath(*before[i]));
                 else ArmorSelect::MarkMissing(name);
             }
-            // After the switch: nothing asks for the old files any more.
-            for (std::size_t i = 0; i < files.size(); ++i) RemoveStale(outs->meshes[i], files[i]);
-            RemoveStale(outs->tri, triRel);
-            BodySwap::Rebuild3D();
+            if (kept) logger::info("AutoConvert: {}: the earlier conversion stays until the next start", meshText);
+            // After the switch: nothing asks for the old files any more, but for the kept ones.
+            for (std::size_t i = 0; i < files.size(); ++i) {
+                std::vector<std::string> keep{files[i]};
+                if (kept) keep.push_back(*before[i]);
+                RemoveStale(outs->meshes[i], keep);
+            }
+            std::vector<std::string> keepTri{triRel};
+            if (kept && triBefore) keepTri.push_back(*triBefore);
+            RemoveStale(outs->tri, keepTri);
+            // Nothing the player wears changed when the engine cannot see the new files.
+            if (loads) BodySwap::Rebuild3D();
         }
 
         // Used from catch handlers: must not throw.

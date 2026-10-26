@@ -407,6 +407,19 @@ bestätigt markiert ist.
 - Grenzen: Teile ohne Körperkopie (anderer Slot über dem nackten Körper) bleiben wie sie sind; dort ist die Brust
   weiter beweglich.
 
+### 20. Nach einer Neuumrechnung im Spiel trägt der UBE-Spieler die 3BA-Originale (Fix im Spiel zu bestätigen)
+
+- Tester 2026-10-26 (Konverter-Version 16, alle Shattered-Teile in der Sitzung neu umgerechnet): jedes
+  `engine load of !UBEGen\…: failed (1)`, danach zeigt `DIAG morphs` die Originale (`'3BA1'`, `Cuirass.tri`), schon
+  beim Neuaufbau nach der Umrechnung (08:29:37), nicht erst beim OBody-Wechsel danach.
+- Ursache: Seit den gestempelten Dateinamen (03c9f62) hat jede Neuumrechnung neue Namen, und Dateien, die erst in der
+  Sitzung entstehen, sieht die Engine bis zum nächsten Start nicht (Punkt 13). Dann setzte AutoConvert `MarkMissing`
+  (Original) und löschte die alte, geladene Umrechnung trotzdem.
+- Fix (`plugin/AutoConvert.cpp`): sieht die Engine die neuen Dateien nicht, bleibt die frühere Umrechnung bis zum
+  nächsten Start (`SetGenerated` auf die alte Datei, alte Dateien und tri werden nicht gelöscht, kein Neuaufbau). Nur
+  ohne frühere Umrechnung bleibt das Original. Der nächste Start nimmt die neuen Dateien (`PickGenerated`).
+- Grenze: die behaltenen alten Dateien löscht erst die nächste Umrechnung desselben Projekts.
+
 ## Nützliche Befehle
 
 ```
