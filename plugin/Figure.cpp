@@ -34,6 +34,7 @@ namespace UBEComp::Figure {
         std::map<std::string, float> g_last;   // 3BA input of the last conversion
         std::map<std::string, float> g_seen;   // 3BA input of the last check
         bool g_applied = false;                // the morphs under kKey match g_last
+        std::size_t g_lastCount = 0;           // UBE morphs set by the last conversion
         bool g_logNext = true;                 // log the next conversion (after a toggle or load)
         bool g_native = false;                 // the last check found a preset made for UBE
         std::unordered_set<std::string> g_unknown;
@@ -160,18 +161,56 @@ namespace UBEComp::Figure {
 
         // Off the main thread, as OBody does: applied from the main thread the body stayed wrinkled until OBody applied
         // again (STATUS.md item 10). SKEE writes the vertices at once on the main thread, queues them from any other.
-        // Applied once more a second later: the first can meet OBody still applying on its thread, and the body stays
-        // wrinkled until the next apply (the tester: picking the same preset again, which OBody alone applies, fixes it).
-        // shortcut: a fixed delay, not a cause; replace once the race is understood.
         void Apply() {
             std::thread([] {
-                for (int pass = 0; pass < 2; ++pass) {
-                    if (pass) std::this_thread::sleep_for(std::chrono::seconds(1));
-                    auto* morphs = Skee::BodyMorphs();
-                    auto* player = RE::PlayerCharacter::GetSingleton();
-                    if (morphs && player && player->Is3DLoaded()) morphs->ApplyBodyMorphs(player, true);
-                }
+                auto* morphs = Skee::BodyMorphs();
+                auto* player = RE::PlayerCharacter::GetSingleton();
+                if (morphs && player && player->Is3DLoaded()) morphs->ApplyBodyMorphs(player, true);
             }).detach();
+        }
+
+        // An OBody preset change rebuilds the player's 3D; the new shapes appear unmorphed and SKEE morphs them on attach
+        // a few hundred ms later. Our apply in between left the body wrinkled until the next OBody apply (STATUS.md item
+        // 10, log 2026-10-27: wrinkled exactly when the conversion came before SKEE's attach). Ready when every shape that
+        // carries its own BODYTRI has SKEE's SHAPEDATA, or the shapes stayed the same for kSettle (no morph of its tri
+        // applies, so SKEE never adds SHAPEDATA to it).
+        constexpr auto kSettle = std::chrono::seconds(1);
+        std::set<RE::NiAVObject*> g_shapes;
+        Clock::time_point g_shapesSince{};
+        Clock::time_point g_waitSince{};
+        bool g_waiting = false;
+
+        bool BodyReady(RE::PlayerCharacter* player) {
+            std::set<RE::NiAVObject*> shapes;
+            bool unmorphed = false;
+            if (const auto& biped = player->GetBiped(false)) {
+                for (auto& o : biped->objects) {
+                    if (auto* obj = o.partClone.get()) {
+                        RE::BSVisit::TraverseScenegraphObjects(obj, [&](RE::NiAVObject* x) {
+                            if (x->AsGeometry() && DiagExtra(x, "BODYTRI", false)) {
+                                shapes.insert(x);
+                                if (!DiagExtra(x, "SHAPEDATA", false)) unmorphed = true;
+                            }
+                            return RE::BSVisit::BSVisitControl::kContinue;
+                        });
+                    }
+                }
+            }
+            const auto now = Clock::now();
+            if (shapes != g_shapes) {
+                g_shapes = std::move(shapes);
+                g_shapesSince = now;
+            }
+            const bool ready = !unmorphed || now - g_shapesSince >= kSettle;
+            if (!ready && !g_waiting) {
+                g_waiting = true;
+                g_waitSince = now;
+            } else if (ready && g_waiting) {
+                g_waiting = false;
+                logger::info("Figure: waited {} ms for SKEE to morph the new body 3D",
+                             std::chrono::duration_cast<std::chrono::milliseconds>(now - g_waitSince).count());
+            }
+            return ready;
         }
 
         void Check() {
@@ -209,6 +248,12 @@ namespace UBEComp::Figure {
                 }
                 g_native = native;
                 if (native) input = std::move(clothe);
+                // DIAG (STATUS.md item 10): BodyFitPhysics read no UBE morphs after picking the same preset again.
+                if (g_applied && g_lastCount > 0 && !morphs->HasBodyMorphKey(player, kKey)) {
+                    logger::info("Figure: the UBE morphs were removed by someone else, converted again");
+                    g_applied = false;
+                    g_seen = input;  // the input itself did not change
+                }
                 if (g_applied && Same(input, g_last)) return;
                 // OBody sets a preset slider by slider on its own thread: convert only what held still for one check,
                 // never a half-set preset.
@@ -216,6 +261,7 @@ namespace UBEComp::Figure {
                     g_seen = input;
                     return;
                 }
+                if (!BodyReady(player)) return;
                 const auto out = ubeconv::ConvertFigure(*table, input);
                 morphs->ClearBodyMorphKeys(player, kKey);
                 for (const auto& [name, value] : out) morphs->SetMorph(player, name.c_str(), kKey, value);
@@ -223,6 +269,7 @@ namespace UBEComp::Figure {
                 logger::info("Figure: {} 3BA morphs -> {} UBE morphs", input.size(), out.size());
                 g_logNext = false;
                 g_last = std::move(input);
+                g_lastCount = out.size();
                 g_applied = true;
             } catch (...) {
                 g_applied = false;  // retry on the next tick

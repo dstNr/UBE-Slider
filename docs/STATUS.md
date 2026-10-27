@@ -158,6 +158,19 @@ bestätigt markiert ist.
 - Vermutung: Übergangszustand, während OBody auf seinem Thread noch anwendet und Figure auf dem Hauptthread den
   UBEComp-Key leert und neu setzt.
 - Fix (nicht committet, Symptom): `Apply()` wendet nach 1 s ein zweites Mal an, wie das zweite Wählen beim Tester.
+- Tester 2026-10-27: weiterhin bei manchen Presets beim ersten Wählen (Pear 16:02:36, AlmuAlim McDs' Mom 16:02:56,
+  Judy's Punk Ass 16:04:01; jeweils erneut gewählt). Auch beim UBE-Preset McDs' Mom, wo die Morph-Werte beim
+  ersten und zweiten Wählen gleich sind: Es liegt also am Anwenden, nicht an den Werten.
+- Befund im Log: Jeder OBody-Wechsel baut die 3D des Spielers neu (`DIAG rebuild #3/#1` ~40 ms danach). Der neue
+  Körper erscheint ohne Morphs (`DIAG morphs` `'…'-`, ohne SHAPEDATA), SKEE morpht ihn beim Anhängen einige 100 ms
+  später. Bei Judy wandte UBEComp 6 ms nach dem Eintrag „Körper ungemorpht“ an (16:04:02.304/.310); bei Lush
+  (richtig) war der Körper schon gemorpht. Beim zweiten Wählen wendet UBEComp nicht an, also kein Wettlauf.
+- Fix (nicht committet, `plugin/Figure.cpp`): umgerechnet und angewendet wird erst, wenn jede Form mit eigenem
+  BODYTRI SKEEs SHAPEDATA hat, oder die Formen 1 s gleich blieben. Log: `Figure: waited N ms for SKEE to morph the
+  new body 3D`. Der zweite Durchgang nach 1 s ist entfernt.
+- Offen: BodyFitPhysics las beim zweiten Wählen (16:02:46, 16:04:08) keine UBE-Morphs mehr. DIAG: fehlt der
+  `UBEComp`-Schlüssel nach einer Umrechnung, steht `Figure: the UBE morphs were removed by someone else` im Log und
+  es wird neu umgerechnet.
 
 ### 11. Daedra Seducer: nach Verwandeln Standardkopf statt UBE-Kopf (Tester 2026-10-17: behoben)
 
