@@ -39,6 +39,7 @@ namespace {
         std::filesystem::path built;  // --built: the user's built UBE torso (ConvertOptions::builtTorso)
         bool noWeights = false;       // --no-weights: keep the armor's own bone weights
         std::filesystem::path shapesOf;  // --shapes-of: the user's built mesh (ConvertOptions::armorShapes)
+        std::filesystem::path materialOf;  // --material-of: the game mesh (ConvertOptions::materialSource)
         std::filesystem::path save;      // --save: morphclip writes the nif as the last preset shaped it
     };
 
@@ -53,6 +54,8 @@ namespace {
                 a.built = argv[++i];
             } else if (!std::strcmp(argv[i], "--shapes-of") && i + 1 < argc) {
                 a.shapesOf = argv[++i];
+            } else if (!std::strcmp(argv[i], "--material-of") && i + 1 < argc) {
+                a.materialOf = argv[++i];
             } else if (!std::strcmp(argv[i], "--save") && i + 1 < argc) {
                 a.save = argv[++i];
             } else if (!std::strcmp(argv[i], "--no-weights")) {
@@ -71,7 +74,7 @@ namespace {
                      "  ubeconv-cli bones <nif> [max height]\n"
                      "  ubeconv-cli morphclip <nif> <tri> [value | <preset.xml> [weight]] [--save <nif>]\n"
                      "  ubeconv-cli refsign --root <BodySlide dir> [--root ...]\n"
-                     "  ubeconv-cli convert --root <dir> [--root ...] <in.nif> <out.nif> <out.tri> <bodyTriPath> [--cut D] [--built <torso.nif>] [--no-weights] [--shapes-of <built.nif>]\n"
+                     "  ubeconv-cli convert --root <dir> [--root ...] <in.nif> <out.nif> <out.tri> <bodyTriPath> [--cut D] [--built <torso.nif>] [--no-weights] [--shapes-of <built.nif>] [--material-of <game.nif>]\n"
                      "  ubeconv-cli compare <a.nif> <b.nif>\n"
                      "  ubeconv-cli eyes <reference.nif> <nif> [<nif> ...]\n"
                      "  ubeconv-cli headfit <vanilla head.nif> <ube head.nif> <part.nif> <out.nif> [<fadeStart> <fadeEnd>]\n"
@@ -182,12 +185,14 @@ namespace {
             if (built.Load(a.shapesOf) != 0) throw std::runtime_error("cannot load " + PathText(a.shapesOf));
             for (auto* s : built.GetShapes()) opt.armorShapes.push_back(s->name.get());
         }
+        opt.materialSource = a.materialOf;
         const auto r = Convert(*assets, a.positional[0], a.positional[1], a.positional[2], opt);
         std::printf("refSign %+.0f\n", r.refSign);
         for (const auto& s : r.converted) std::printf("converted  %s\n", s.c_str());
         for (const auto& s : r.replacedBody) std::printf("body       %s\n", s.c_str());
         for (const auto& s : r.weighted) std::printf("weights    %s\n", s.c_str());
         for (const auto& s : r.left) std::printf("left out   %s\n", s.c_str());
+        for (const auto& s : r.material) std::printf("material   %s\n", s.c_str());
         std::printf("breasts under rigid shapes %.2f\n", r.breastCover);
         for (const auto& s : r.rigid) std::printf("rigid      %s\n", s.c_str());
         for (const auto& s : r.folded) std::printf("no breast  %s\n", s.c_str());

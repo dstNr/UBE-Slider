@@ -25,9 +25,12 @@ namespace UBEComp::Logic {
 
     // Lowercase, backslashes, no leading "meshes\".
     std::string NormalizeMeshPath(std::string_view path);
+    // PGPatcher copies a mesh it patches differently per record to "_pgpatcher_dups\<n>\<path>": the path without
+    // that prefix (normalized). A hand-made UBE mesh and the BodySlide project go by it; the conversion stays per copy.
+    std::string StripPgDups(std::string_view normalized);
 
     enum class Redirect { None, HandMade, Generated };
-    // Stage 2 (hand-made "!ube\") before stage 3 ("!ubegen\"); never re-redirects such paths.
+    // Stage 2 (hand-made "!ube\" + StripPgDups) before stage 3 ("!ubegen\"); never re-redirects such paths.
     Redirect PickRedirect(std::string_view normalized, const std::function<bool(const std::string&)>& exists);
 
     // Spec A, P1: body armor also covers slot 53 so the UBE torso (32+53) hides under it.
@@ -40,10 +43,14 @@ namespace UBEComp::Logic {
         std::uint64_t mtime = 0;
         std::uint32_t converterVersion = 0;
         bool ok = false;
+        // The game mesh the material came from (ConvertOptions::materialSource); 0 without one.
+        std::uint64_t materialSize = 0;
+        std::uint64_t materialMtime = 0;
     };
     std::vector<ManifestEntry> ParseManifest(std::string_view text);
     std::string FormatManifest(const std::vector<ManifestEntry>& entries);
-    bool NeedsConversion(const ManifestEntry* existing, std::uint64_t size, std::uint64_t mtime, std::uint32_t converterVersion);
+    // `current`: the entry a conversion now would write (ok ignored).
+    bool NeedsConversion(const ManifestEntry* existing, const ManifestEntry& current);
 
     // BodySlide output "meshes\armor\x" + "cuirass" and game mesh "armor\x\cuirass_1.nif" map to the same key.
     std::string ProjectKey(std::string_view outputPath, std::string_view outputFile);

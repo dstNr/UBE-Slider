@@ -181,6 +181,10 @@ struct ConvertOptions {
     bool rigidBreasts = true;  // rigid armor: the breasts stop swinging (FoldBreastWeights)
     // When not empty, armor shapes not named here are left out: the user's BodySlide build zapped them (a bra).
     std::vector<std::string> armorShapes;
+    // When not empty, the nif the game shows for this armor (when inNif is its ShapeData). Armor shapes take the
+    // material (shader, texture set, alpha) of its shape of the same name: a patcher (PGPatcher TruePBR) changes the
+    // game mesh, never the ShapeData.
+    std::filesystem::path materialSource;
 };
 struct ConvertReport {
     std::vector<std::string> converted;     // armor shapes moved to UBE
@@ -189,6 +193,7 @@ struct ConvertReport {
     std::vector<std::string> left;          // armor shapes left out (ConvertOptions::armorShapes)
     std::vector<std::string> rigid;         // rigid shapes over the breasts, when they made the breasts rigid
     std::vector<std::string> folded;        // shapes whose breast weights went to kBreastTarget
+    std::vector<std::string> material;      // armor shapes whose material came from ConvertOptions::materialSource
     float breastCover = 0.0f;               // share of the body copy's breast vertices under rigid shapes
     float refSign = 1.0f;
 };

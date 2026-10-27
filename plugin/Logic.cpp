@@ -53,9 +53,20 @@ namespace UBEComp::Logic {
 
     std::string NormalizeMeshPath(std::string_view path) { return StripMeshes(Lower(path)); }
 
+    std::string StripPgDups(std::string_view normalized) {
+        constexpr std::string_view kDups = "_pgpatcher_dups\\";
+        if (!normalized.starts_with(kDups)) return std::string(normalized);
+        const auto rest = normalized.substr(kDups.size());
+        const auto slash = rest.find('\\');
+        if (slash == 0 || slash == std::string_view::npos ||
+            rest.substr(0, slash).find_first_not_of("0123456789") != std::string_view::npos)
+            return std::string(normalized);
+        return std::string(rest.substr(slash + 1));
+    }
+
     Redirect PickRedirect(std::string_view normalized, const std::function<bool(const std::string&)>& exists) {
         if (normalized.starts_with("!ube\\") || normalized.starts_with("!ubegen\\")) return Redirect::None;
-        if (exists("!ube\\" + std::string(normalized))) return Redirect::HandMade;
+        if (exists("!ube\\" + StripPgDups(normalized))) return Redirect::HandMade;
         if (exists("!ubegen\\" + std::string(normalized))) return Redirect::Generated;
         return Redirect::None;
     }
@@ -64,7 +75,8 @@ namespace UBEComp::Logic {
         return slot53Rule && (mask & kSlot32) ? (mask | kSlot53) : mask;
     }
 
-    // One entry per line, tab separated: output, source, size, mtime, converterVersion, ok|failed.
+    // One entry per line, tab separated: output, source, size, mtime, converterVersion, ok|failed, materialSize,
+    // materialMtime. Converter 16 and older wrote the first six only.
     std::vector<ManifestEntry> ParseManifest(std::string_view text) {
         std::vector<ManifestEntry> out;
         std::istringstream in{std::string(text)};
@@ -75,14 +87,14 @@ namespace UBEComp::Logic {
             std::istringstream ls(line);
             std::string field;
             while (std::getline(ls, field, '\t')) f.push_back(field);
-            if (f.size() != 6 || std::ranges::any_of(f.begin() + 2, f.begin() + 5, [](const std::string& n) {
-                    return n.empty() || n.find_first_not_of("0123456789") != std::string::npos;
-                })) {
+            const auto number = [](const std::string& n) { return !n.empty() && n.find_first_not_of("0123456789") == std::string::npos; };
+            if ((f.size() != 6 && f.size() != 8) || !std::ranges::all_of(f.begin() + 2, f.begin() + 5, number) ||
+                (f.size() == 8 && !std::ranges::all_of(f.begin() + 6, f.end(), number))) {
                 continue;  // stoull would wrap "-5" instead of rejecting it
             }
             try {
-                out.push_back({f[0], f[1], std::stoull(f[2]), std::stoull(f[3]),
-                               static_cast<std::uint32_t>(std::stoul(f[4])), f[5] == "ok"});
+                out.push_back({f[0], f[1], std::stoull(f[2]), std::stoull(f[3]), static_cast<std::uint32_t>(std::stoul(f[4])),
+                               f[5] == "ok", f.size() == 8 ? std::stoull(f[6]) : 0, f.size() == 8 ? std::stoull(f[7]) : 0});
             } catch (const std::exception&) {
                 // malformed line: ignored, the file is rewritten on the next conversion
             }
@@ -94,15 +106,16 @@ namespace UBEComp::Logic {
         std::ostringstream out;
         for (const auto& e : entries) {
             out << e.output << '\t' << e.source << '\t' << e.size << '\t' << e.mtime << '\t' << e.converterVersion << '\t'
-                << (e.ok ? "ok" : "failed") << '\n';
+                << (e.ok ? "ok" : "failed") << '\t' << e.materialSize << '\t' << e.materialMtime << '\n';
         }
         return out.str();
     }
 
-    bool NeedsConversion(const ManifestEntry* e, std::uint64_t size, std::uint64_t mtime, std::uint32_t version) {
+    bool NeedsConversion(const ManifestEntry* e, const ManifestEntry& now) {
         if (!e) return true;
         // A failed entry is retried only on a change, so a broken source does not loop every session.
-        return e->size != size || e->mtime != mtime || e->converterVersion != version;
+        return e->size != now.size || e->mtime != now.mtime || e->converterVersion != now.converterVersion ||
+               e->materialSize != now.materialSize || e->materialMtime != now.materialMtime;
     }
 
     std::string ProjectKey(std::string_view outputPath, std::string_view outputFile) {

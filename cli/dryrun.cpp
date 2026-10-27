@@ -197,11 +197,12 @@ namespace {
                 }
             }
         }
-        fs::path source;
+        fs::path source, material;
         if (project) {
             source = project->source;
             r.mod = project->mod;
             r.set = project->set;
+            if (const int at = Find(data, fs::path("meshes") / Utf8Path(mesh)); at >= 0) material = data[at] / "meshes" / Utf8Path(mesh);
         } else if (const int at = Find(data, fs::path("meshes") / Utf8Path(mesh)); at >= 0) {
             source = data[at] / "meshes" / Utf8Path(mesh);
             r.mod = PathText(data[at].filename());
@@ -241,6 +242,7 @@ namespace {
         fs::create_directories(first.parent_path(), ec);
         ConvertOptions options;
         options.bodyTriPath = outs->tri;
+        options.materialSource = material;
         ConvertReport report;
         const auto t0 = std::chrono::steady_clock::now();
         const bool ok = Guarded([&] { report = Convert(assets, source, first, tri, options); }, error);

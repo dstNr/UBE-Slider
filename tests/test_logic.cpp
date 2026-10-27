@@ -64,18 +64,42 @@ TEST(EffectiveSlots_AddsSlot53OnlyWithBodySlot) {
 }
 
 TEST(Manifest_RoundTripAndStaleness) {
-    std::vector<ManifestEntry> m{{"!ubegen\\armor\\a_1.nif", "armor\\a_1.nif", 100, 200, 1, true},
+    std::vector<ManifestEntry> m{{"!ubegen\\armor\\a_1.nif", "armor\\a_1.nif", 100, 200, 1, true, 300, 400},
                                  {"!ubegen\\armor\\b_1.nif", "armor\\b_1.nif", 5, 6, 1, false}};
     const auto back = ParseManifest(FormatManifest(m));
     CHECK(back.size() == 2 && back[0].source == "armor\\a_1.nif" && back[0].ok && !back[1].ok);
-    CHECK(!NeedsConversion(&back[0], 100, 200, 1));  // unchanged
-    CHECK(NeedsConversion(&back[0], 101, 200, 1));   // source changed
-    CHECK(NeedsConversion(&back[0], 100, 200, 2));   // converter upgraded
-    CHECK(!NeedsConversion(&back[1], 5, 6, 1));      // failed, source unchanged: no retry loop
-    CHECK(NeedsConversion(&back[1], 5, 7, 1));       // failed, source changed: retry
-    CHECK(NeedsConversion(&back[1], 5, 6, 2));       // failed, converter upgraded: the new one may succeed
-    CHECK(NeedsConversion(nullptr, 1, 1, 1));
+    CHECK(back[0].materialSize == 300 && back[0].materialMtime == 400 && back[1].materialSize == 0);
+    const auto now = [](std::uint64_t size, std::uint64_t mtime, std::uint32_t version, std::uint64_t matSize = 0,
+                        std::uint64_t matMtime = 0) { return ManifestEntry{"", "", size, mtime, version, false, matSize, matMtime}; };
+    CHECK(!NeedsConversion(&back[0], now(100, 200, 1, 300, 400)));  // unchanged
+    CHECK(NeedsConversion(&back[0], now(101, 200, 1, 300, 400)));   // source changed
+    CHECK(NeedsConversion(&back[0], now(100, 200, 2, 300, 400)));   // converter upgraded
+    CHECK(NeedsConversion(&back[0], now(100, 200, 1, 300, 401)));   // game mesh repatched (PGPatcher)
+    CHECK(NeedsConversion(&back[0], now(100, 200, 1)));             // game mesh gone
+    CHECK(!NeedsConversion(&back[1], now(5, 6, 1)));      // failed, source unchanged: no retry loop
+    CHECK(NeedsConversion(&back[1], now(5, 7, 1)));       // failed, source changed: retry
+    CHECK(NeedsConversion(&back[1], now(5, 6, 2)));       // failed, converter upgraded: the new one may succeed
+    CHECK(NeedsConversion(nullptr, now(1, 1, 1)));
     CHECK(ParseManifest("a\tb\t-5\t6\t1\tok\n").empty());  // negative numbers are malformed, not wrapped
+    // Converter 16 and older: six fields, no game mesh.
+    const auto old = ParseManifest("a\tb\t1\t2\t16\tok\n");
+    CHECK(old.size() == 1 && old[0].converterVersion == 16 && old[0].materialSize == 0 && old[0].materialMtime == 0);
+    CHECK(ParseManifest("a\tb\t1\t2\t16\tok\t3\n").empty());
+    CHECK(ParseManifest("a\tb\t1\t2\t16\tok\t3\tx\n").empty());
+}
+
+TEST(StripPgDups_OnlyTheNumberedPrefix) {
+    CHECK(StripPgDups("_pgpatcher_dups\\1\\armor\\x\\cuirass_1.nif") == "armor\\x\\cuirass_1.nif");
+    CHECK(StripPgDups("_pgpatcher_dups\\12\\armor\\x.nif") == "armor\\x.nif");
+    CHECK(StripPgDups("armor\\x\\cuirass_1.nif") == "armor\\x\\cuirass_1.nif");
+    CHECK(StripPgDups("_pgpatcher_dups\\a\\armor\\x.nif") == "_pgpatcher_dups\\a\\armor\\x.nif");
+    CHECK(StripPgDups("_pgpatcher_dups\\\\armor\\x.nif") == "_pgpatcher_dups\\\\armor\\x.nif");
+    CHECK(StripPgDups("_pgpatcher_dups\\1") == "_pgpatcher_dups\\1");
+    // A hand-made UBE mesh serves the copies; generated ones stay per copy.
+    const std::string dup = "_pgpatcher_dups\\1\\armor\\x.nif";
+    CHECK(PickRedirect(dup, [](const std::string& s) { return s == "!ube\\armor\\x.nif"; }) == Redirect::HandMade);
+    CHECK(PickRedirect(dup, [&](const std::string& s) { return s == "!ubegen\\" + dup; }) == Redirect::Generated);
+    CHECK(PickRedirect(dup, [](const std::string& s) { return s == "!ubegen\\armor\\x.nif"; }) == Redirect::None);
 }
 
 TEST(ProjectKey_MatchesGameMeshPaths) {

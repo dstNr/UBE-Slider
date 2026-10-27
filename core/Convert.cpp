@@ -72,6 +72,44 @@ namespace {
         nif.DeleteShape(old);
     }
 
+    // `block` of `src` with its children added to `nif`; returns its block id.
+    std::uint32_t CloneFrom(nifly::NifFile& nif, nifly::NifFile& src, const nifly::NiObject* block) {
+        auto& hdr = nif.GetHeader();
+        auto clone = block->Clone();
+        auto* b = clone.get();
+        const auto id = hdr.AddBlock(std::move(clone));
+        nif.CloneChildren(b, &src);
+        // Controllers point back at their target, which CloneChildren leaves at the block id in `src`.
+        if (auto* net = dynamic_cast<nifly::NiObjectNET*>(b))
+            for (auto* c = hdr.GetBlock(net->controllerRef); c; c = hdr.GetBlock(c->nextControllerRef)) c->targetRef.index = id;
+        return id;
+    }
+
+    // `shape` takes the shader, texture set and alpha property of `from` (in `src`). False if either has no shader of
+    // its own or the normal space differs (the converter writes the vertex normals of `shape`).
+    bool CopyMaterial(nifly::NifFile& nif, nifly::NiShape* shape, nifly::NifFile& src, nifly::NiShape* from) {
+        auto& hdr = nif.GetHeader();
+        auto* shader = nif.GetShader(shape);
+        auto* srcShader = src.GetShader(from);
+        if (!shape->HasShaderProperty() || !from->HasShaderProperty() || !shader || !srcShader ||
+            shader->IsModelSpace() != srcShader->IsModelSpace())
+            return false;
+        // Blocks another shape shares stay.
+        const auto sole = [&](const nifly::NiRef& r) { return !r.IsEmpty() && hdr.GetBlockRefCount(r.index, false) == 1; };
+        if (sole(*shape->ShaderPropertyRef())) {
+            if (shader->HasTextureSet() && sole(*shader->TextureSetRef())) hdr.DeleteBlock(*shader->TextureSetRef());
+            hdr.DeleteBlock(shader->controllerRef);
+            hdr.DeleteBlock(*shape->ShaderPropertyRef());
+        }
+        shape->ShaderPropertyRef()->index = CloneFrom(nif, src, srcShader);
+        if (shape->AlphaPropertyRef()) {
+            if (sole(*shape->AlphaPropertyRef())) hdr.DeleteBlock(*shape->AlphaPropertyRef());
+            shape->AlphaPropertyRef()->Clear();
+            if (auto* alpha = src.GetAlphaProperty(from)) shape->AlphaPropertyRef()->index = CloneFrom(nif, src, alpha);
+        }
+        return true;
+    }
+
     // Splices the UBE part into `nif` in place of `old` without the `dropped` vertices (CutAway) and returns its morphs.
     // Taken from `built` (the user's built body, same topology) when it fits, else from the ShapeData nif.
     TriShape SpliceBody(nifly::NifFile& nif, nifly::NiShape* old, const SliderBody& part,
@@ -316,6 +354,19 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
     // A list that names none of the armor shapes belongs to another mesh: ignored rather than dropping everything.
     const auto listed = [&](nifly::NiShape* s) { return std::ranges::find(opt.armorShapes, s->name.get()) != opt.armorShapes.end(); };
     const bool filter = std::ranges::any_of(nif.GetShapes(), [&](nifly::NiShape* s) { return ClassifyShape(nif, s) == PartKind::Armor && listed(s); });
+    nifly::NifFile material;
+    const bool hasMaterial = !opt.materialSource.empty() && material.Load(opt.materialSource) == 0;
+    // The armor shape of that name in the game mesh, when it is the only one.
+    const auto materialOf = [&](const std::string& name) -> nifly::NiShape* {
+        if (!hasMaterial) return nullptr;
+        nifly::NiShape* hit = nullptr;
+        for (auto* s : material.GetShapes()) {
+            if (s->name.get() != name) continue;
+            if (hit) return nullptr;
+            hit = s;
+        }
+        return hit && ClassifyShape(material, hit) == PartKind::Armor ? hit : nullptr;
+    };
     for (auto* shape : nif.GetShapes()) {
         const auto kind = ClassifyShape(nif, shape);
         if (kind == PartKind::Armor && filter && !listed(shape)) {
@@ -336,6 +387,8 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
             cutClouds[k].insert(cutClouds[k].end(), samples.begin(), samples.end());
             continue;
         }
+        if (auto* from = materialOf(shape->name.get()); from && CopyMaterial(nif, shape, material, from))
+            report.material.push_back(shape->name.get());
         armorShapes.push_back(shape);
         armorVerts.push_back(std::move(verts));
         std::vector<std::string> bones;

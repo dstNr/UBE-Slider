@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
 
 using namespace ubeconv;
 
@@ -411,4 +412,69 @@ TEST(Integration_CuirassKeepsClearance) {
     std::error_code ec;
     std::filesystem::remove(out, ec);
     std::filesystem::remove(outTri, ec);
+}
+
+// ConvertOptions::materialSource: armor shapes take the game mesh's material (PGPatcher patches the game mesh, never
+// the ShapeData). Same test data as above.
+TEST(Integration_MaterialFromGameMesh) {
+    const char* root = std::getenv("UBECOMP_TESTDATA");
+    if (!root) {
+        std::printf("  skipped: UBECOMP_TESTDATA not set\n");
+        return;
+    }
+    const std::filesystem::path d(root);
+    const std::vector<std::filesystem::path> roots{d / "ube/0base/CalienteTools/Bodyslide", d / "refs/CalienteTools/Bodyslide"};
+    const auto src = d / "shlh3ba/Sav'Har Life Hunter 2K/CalienteTools/BodySlide/ShapeData/[Zen] - SHLH Cuirass v2/[Zen] - SHLH Cuirass v2.nif";
+    const auto tmp = std::filesystem::temp_directory_path();
+    const auto game = tmp / "ubeconv_it_material_game.nif";
+    const auto out = tmp / "ubeconv_it_material.nif";
+    const auto outTri = tmp / "ubeconv_it_material.tri";
+    // The "patched" game mesh: another diffuse, an alpha property and a shader flag on the cuirass.
+    std::string pbr = "textures\\pbr\\armor\\test\\cuirass.dds";
+    std::uint32_t flags = 0;
+    {
+        nifly::NifFile g;
+        CHECK(g.Load(src) == 0);
+        auto* c = g.FindBlockByName<nifly::NiShape>("Cuirass");
+        CHECK(c && g.GetShader(c));
+        if (!c || !g.GetShader(c)) return;
+        g.SetTextureSlot(c, pbr, 0);
+        g.AssignAlphaProperty(c, std::make_unique<nifly::NiAlphaProperty>());
+        auto* sh = dynamic_cast<nifly::BSLightingShaderProperty*>(g.GetShader(c));
+        CHECK(sh);
+        if (!sh) return;
+        sh->shaderFlags2 ^= 1u << 31;
+        flags = sh->shaderFlags2;
+        std::ofstream f(game, std::ios::binary);
+        CHECK(g.Save(f) == 0);
+    }
+    const auto assets = LoadAssets(roots);
+    ConvertOptions opt;
+    opt.bodyTriPath = "armor\\test\\cuirass.tri";
+    opt.materialSource = game;
+    const auto r = Convert(*assets, src, out, outTri, opt);
+    CHECK(std::ranges::find(r.material, "Cuirass") != r.material.end());
+    CHECK(r.material.size() <= r.converted.size());
+    {
+        nifly::NifFile nif, in;
+        CHECK(nif.Load(out) == 0 && in.Load(src) == 0);
+        auto* c = nif.FindBlockByName<nifly::NiShape>("Cuirass");
+        auto* cs = in.FindBlockByName<nifly::NiShape>("Cuirass");
+        CHECK(c && cs && c->GetNumVertices() == cs->GetNumVertices());  // geometry still from the ShapeData
+        if (c) {
+            std::string tex;
+            nif.GetTextureSlot(c, tex, 0);
+            CHECK(tex == pbr);
+            CHECK(nif.GetAlphaProperty(c) != nullptr);
+            auto* sh = dynamic_cast<nifly::BSLightingShaderProperty*>(nif.GetShader(c));
+            CHECK(sh && sh->shaderFlags2 == flags);
+        }
+        // The body copy keeps its own skin material.
+        auto* base = nif.FindBlockByName<nifly::NiShape>("BaseShape");
+        std::string skin;
+        if (base) nif.GetTextureSlot(base, skin, 0);
+        CHECK(IsBodyTexture(skin));
+    }
+    std::error_code ec;
+    for (const auto& p : {game, out, outTri}) std::filesystem::remove(p, ec);
 }

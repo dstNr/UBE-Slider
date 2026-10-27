@@ -130,7 +130,7 @@ namespace UBEComp::ArmorSelect {
                 RE::TESModel* part = nullptr;
                 const auto exists = [](const std::string& p) { return p.starts_with("!ubegen\\") ? Generated(p).has_value() : Exists(p); };
                 switch (Logic::PickRedirect(normalized, exists)) {
-                    case Logic::Redirect::HandMade: part = ModelFor(source, "!UBE\\" + normalized); break;
+                    case Logic::Redirect::HandMade: part = ModelFor(source, "!UBE\\" + Logic::StripPgDups(normalized)); break;
                     case Logic::Redirect::Generated:
                         if (const auto file = Generated("!ubegen\\" + normalized)) part = ModelFor(source, *file);
                         if (g_convert) g_convert(normalized, armor);  // once per session: rebuilt if the source changed

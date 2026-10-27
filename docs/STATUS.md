@@ -451,7 +451,7 @@ bestätigt markiert ist.
   (`N.Y.A - Overwrite Output v2\SKSE\Plugins\rcs`) sind ungültiges JSON (Komma vor `}`), RCS liest sie nicht
   (`race-compatibility.log`: `Failed to read file for "expected_quote"`). Inhaltlich setzen sie die Rüstungsrasse
   ohnehin auf die UBE-Rasse selbst. ArmorSelect galt nur für die Spielfigur.
-- Fix (nicht committet, `plugin/ArmorSelect.cpp`, `plugin/Records.cpp`): Hat eine Rüstung kein ARMA für die UBE-Rasse
+- Fix (`9f16189`, `plugin/ArmorSelect.cpp`, `plugin/Records.cpp`): Hat eine Rüstung kein ARMA für die UBE-Rasse
   eines NPCs, wählt ArmorSelect das ARMA der Vanilla-Rasse nach der Namensregel (`00UBE_NordRace` -> `NordRace`,
   Vampire ebenso), auch über DAV. Bei Frauen gehen die Meshes wie bei der Spielfigur auf `!UBE`/`!UBEGen` oder in
   AutoConvert; Männer behalten die Vanilla-Meshes. Spielfigur und Vanilla-Rassen unverändert. Log einmal pro
@@ -459,6 +459,28 @@ bestätigt markiert ist.
 - Grenzen: Rüstungen ohne fertige UBE-Variante tragen NPCs bis zur Umrechnung im 3BA-Original; neue Dateien sieht
   die Engine erst nach einem Neustart (Punkt 13). Custom-UBE-Rassen ohne Vanilla-Gegenstück nach Namen bleiben wie
   bisher.
+
+### 23. PGPatcher TruePBR auf Rüstungen: UBE-Fassung bliebe ohne PBR (umgesetzt, im Spiel zu testen)
+
+- Vorschlag 2026-10-27 aus der Modlisten-Session: PGPatcher soll später auch ARMO/ARMA auf TruePBR patchen. Er patcht
+  das Spielmesh, nie die BodySlide-ShapeData. AutoConvert liest bei vorhandenem BodySlide-Projekt die ShapeData, die
+  UBE-Fassung wäre also nicht-PBR, die alternativen Texturen der ARMA (PBR-TXSTs aus `PG_1.esp`) lägen auf einem
+  Nicht-PBR-Shader. Das Manifest prüfte nur die Quelle, das hätte sich nie korrigiert.
+- Umgesetzt (nicht committet):
+  - `ConvertOptions::materialSource` (`core/Convert.cpp`): Rüstungs-Shapes übernehmen Shader (mit Texture Set und
+    Controllern) und Alpha-Property der gleichnamigen Shape im Spielmesh. Geometrie weiter aus der ShapeData. Nur wenn
+    der Name dort eindeutig ist, die Shape dort auch Rüstung ist und beide denselben Normalenraum haben. Körperteile
+    behalten die UBE-Haut. CLI: `convert --material-of <game.nif>`; `dryrun` nimmt das Spielmesh automatisch.
+  - AutoConvert gibt bei einem Projekt das lose Spielmesh als Materialquelle mit. Größe und Zeit des Spielmeshs stehen
+    im Manifest (zwei neue Spalten, alte Zeilen werden noch gelesen), `kConverterVersion` 17. Ein PGPatcher-Lauf oder
+    ein BodySlide-Neubau rechnet damit neu um; damit fällt auch die alte Lücke „anderer Zap im Neubau wird nicht
+    bemerkt“ weg.
+  - `_pgpatcher_dups\<n>\`: Das handgemachte `!UBE`-Mesh und das BodySlide-Projekt werden ohne diesen Präfix gesucht.
+    Die Umrechnung bleibt je Kopie (`!UBEGen\_pgpatcher_dups\<n>\…`), denn jede Kopie hat ihr eigenes Material.
+- Grenzen: Handgemachte `!UBE`-Meshes bekommen kein Material (nicht unseres). Liegt das Spielmesh nur im BSA, bleibt
+  es beim ShapeData-Material. Ohne Projekt war das Spielmesh schon immer die Quelle.
+- Test: Integrationstest `Integration_MaterialFromGameMesh`. Im Spiel nach dem ersten Start: alle Einträge werden
+  einmal neu umgerechnet (Version 17); Rüstungen sehen aus wie vorher.
 
 ## Nützliche Befehle
 

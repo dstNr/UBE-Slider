@@ -263,7 +263,7 @@ namespace UBEComp::AutoConvert {
                 logger::warn("AutoConvert: unsupported mesh path, skipped: {}", meshText);
                 return;
             }
-            const auto* project = PickProject(Logic::ProjectKeyForMesh(mesh));
+            const auto* project = PickProject(Logic::ProjectKeyForMesh(Logic::StripPgDups(mesh)));
             // Only projects for another body (CBBE) found, but the game mesh has a 3BA body: the 3BA project is hidden,
             // e.g. by another mod's slider set file of the same name. Convert what the game shows.
             if (project && !project->evidence && MeshHas3BA(MeshesDir() / fs::path(mesh))) {
@@ -282,10 +282,21 @@ namespace UBEComp::AutoConvert {
             Logic::ManifestEntry entry{outs->meshes.front(), PathText(relSource.empty() ? source : relSource), fs::file_size(source),
                                        static_cast<std::uint64_t>(fs::last_write_time(source).time_since_epoch().count()),
                                        kConverterVersion, false};
+            // From ShapeData the material comes from the game mesh, which a patcher (PGPatcher TruePBR) may have
+            // changed; a rebuild in BodySlide changes it too, and with it the zapped shapes.
+            fs::path material;
+            if (project) {
+                const auto game = MeshesDir() / fs::path(mesh);
+                if (fs::is_regular_file(game, ec)) {
+                    material = game;
+                    entry.materialSize = fs::file_size(game);
+                    entry.materialMtime = static_cast<std::uint64_t>(fs::last_write_time(game).time_since_epoch().count());
+                }
+            }
             const auto it = std::ranges::find(g_manifest, entry.output, &Logic::ManifestEntry::output);
             const bool outputsThere = std::ranges::all_of(outs->meshes, [](const std::string& m) { return CurrentFile(m).has_value(); });
             const Logic::ManifestEntry* known = it == g_manifest.end() || (it->ok && !outputsThere) ? nullptr : &*it;
-            if (!Logic::NeedsConversion(known, entry.size, entry.mtime, kConverterVersion)) {
+            if (!Logic::NeedsConversion(known, entry)) {
                 logger::info("AutoConvert: {} up to date ({}), skipped", meshText, known->ok ? "ok" : "failed before");
                 return;
             }
@@ -326,14 +337,13 @@ namespace UBEComp::AutoConvert {
             }
 
             // The armor shapes the user's build kept; a zapped bra stays in the ShapeData.
-            // shortcut: a rebuild with other zaps is not noticed (the manifest tracks the ShapeData); bump the converter.
             std::vector<std::string> built;
-            if (project) {
+            if (!material.empty()) {
                 std::string ignored;
                 Guarded(
                     [&] {
                         nifly::NifFile nif;
-                        if (nif.Load(MeshesDir() / fs::path(mesh)) != 0) return;
+                        if (nif.Load(material) != 0) return;
                         for (auto* s : nif.GetShapes()) built.push_back(s->name.get());
                     },
                     ignored);
@@ -365,6 +375,7 @@ namespace UBEComp::AutoConvert {
                 options.bodyTriPath = triRel;
                 options.builtTorso = BuiltTorso(outs->meshes[i].ends_with("_0.nif") ? 0 : 1);
                 options.armorShapes = built;
+                options.materialSource = material;
                 if (!Guarded([&] { report = ubeconv::Convert(*g_assets, source, Tmp(MeshesDir() / files[i]), Tmp(tri), options); }, error)) {
                     removeTemps();
                     logger::error("AutoConvert: {}: {}", meshText, error);
@@ -384,9 +395,9 @@ namespace UBEComp::AutoConvert {
             entry.ok = true;
             Record(entry);
             logger::info("AutoConvert: converted {} ({} shapes, {} with UBE body weights, {} body parts replaced, {} left out as in the "
-                         "built mesh, {} without breast physics under a rigid armor) -> {}",
+                         "built mesh, {} with the material of the game mesh, {} without breast physics under a rigid armor) -> {}",
                          meshText, report.converted.size(), report.weighted.size(), report.replacedBody.size(), report.left.size(),
-                         report.folded.size(), PathText(first));
+                         report.material.size(), report.folded.size(), PathText(first));
             // The engine loads the new files once here. Files first written during a session stay invisible to it until
             // the next start (STATUS.md items 13 and 20); then the earlier conversion stays this session, else the
             // original. The next start picks the new files (Logic::PickGenerated).
