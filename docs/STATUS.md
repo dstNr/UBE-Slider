@@ -442,6 +442,24 @@ bestätigt markiert ist.
 - Fix (`papyrus/UBEComp_RaceMenu.psc`): `OnSliderRequest` leert zuerst den eigenen Slider-Puffer
   (`FlushBuffer(BUFFER_SLIDERS)`), dann wird genau ein Regler hinzugefügt.
 
+### 22. NPCs mit fester UBE-Rasse sind nackt (Fix im Spiel zu bestätigen)
+
+- Gemeldet 2026-10-27 aus der SotN-Session: 57 NPCs aus `SotN - YI GMS Appearance.esp` / `UBE YI GMS ALTER.esp` haben
+  UBE-Rassen im Basis-Record (z. B. `00UBE_NordRace`), etwa Lydia, Aela und Serana.
+- Ursache: In der Ladeliste nennen nur 35 ARMAs eine UBE-Rasse (UBE-Körperteile, YI-Haut, 3BBB UBE patch,
+  SOS-Addon), keine Kleidung oder Rüstung. `00UBE_NordRace` hat keine ArmorRace. Die RCS-Dateien `UBE-*.json`
+  (`N.Y.A - Overwrite Output v2\SKSE\Plugins\rcs`) sind ungültiges JSON (Komma vor `}`), RCS liest sie nicht
+  (`race-compatibility.log`: `Failed to read file for "expected_quote"`). Inhaltlich setzen sie die Rüstungsrasse
+  ohnehin auf die UBE-Rasse selbst. ArmorSelect galt nur für die Spielfigur.
+- Fix (nicht committet, `plugin/ArmorSelect.cpp`, `plugin/Records.cpp`): Hat eine Rüstung kein ARMA für die UBE-Rasse
+  eines NPCs, wählt ArmorSelect das ARMA der Vanilla-Rasse nach der Namensregel (`00UBE_NordRace` -> `NordRace`,
+  Vampire ebenso), auch über DAV. Bei Frauen gehen die Meshes wie bei der Spielfigur auf `!UBE`/`!UBEGen` oder in
+  AutoConvert; Männer behalten die Vanilla-Meshes. Spielfigur und Vanilla-Rassen unverändert. Log einmal pro
+  Rüstung: `ArmorSelect: <Name> (<FormID>) has no addon for <UBE-Rasse>, NPCs of that race wear the <Rasse> addon`.
+- Grenzen: Rüstungen ohne fertige UBE-Variante tragen NPCs bis zur Umrechnung im 3BA-Original; neue Dateien sieht
+  die Engine erst nach einem Neustart (Punkt 13). Custom-UBE-Rassen ohne Vanilla-Gegenstück nach Namen bleiben wie
+  bisher.
+
 ## Nützliche Befehle
 
 ```

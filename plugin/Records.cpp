@@ -24,6 +24,7 @@ namespace UBEComp::Records {
         RE::TESObjectARMO* g_skin = nullptr;
         std::unordered_map<RE::TESRace*, RE::TESRace*> g_map;  // race -> UBE (vanilla and custom races, Spec F)
         std::unordered_set<const RE::TESRace*> g_ubeRaces;     // values of g_map
+        std::unordered_map<const RE::TESRace*, RE::TESRace*> g_vanilla;  // UBE race -> vanilla race of the name rule
 
         std::string Lower(std::string_view s) {
             std::string r(s);
@@ -194,7 +195,13 @@ namespace UBEComp::Records {
             return false;
         }
         logger::info("Records: {} races mapped to UBE, {} of them vanilla", g_map.size(), byName);
-        for (const auto& [vanilla, ube] : g_map) g_ubeRaces.insert(ube);
+        for (const auto& [vanilla, ube] : g_map) {
+            g_ubeRaces.insert(ube);
+            const char* edid = vanilla->GetFormEditorID();
+            const auto name = edid ? Logic::UbeRaceEditorId(edid) : std::nullopt;
+            const char* ubeEdid = ube->GetFormEditorID();
+            if (name && ubeEdid && Lower(*name) == Lower(ubeEdid)) g_vanilla.emplace(ube, vanilla);
+        }
         // The player keeps the vanilla race and switches with the "UBE Body" slider; RaceMenu lists playable races only.
         std::size_t hiddenRaces = 0;
         for (auto* race : dh->GetFormArray<RE::TESRace>()) {
@@ -259,6 +266,11 @@ namespace UBEComp::Records {
             if (eyes && (!eyes->validRaces || eyes->validRaces->HasForm(ube))) return eyes;
         }
         return nullptr;
+    }
+
+    RE::TESRace* VanillaFor(const RE::TESRace* ube) {
+        const auto it = g_vanilla.find(ube);
+        return it != g_vanilla.end() ? it->second : nullptr;
     }
 
     bool IsUbeAddon(const RE::TESObjectARMA* addon) {
