@@ -16,6 +16,7 @@ namespace UBEComp::State {
         bool eyes = true;                // [Eyes] bEnabled: foreign eyes on the UBE head (Spec C)
         float eyesUVIoU = 0.6f;          // [Eyes] fUVIoU: UV layout overlap with the vanilla eyes (calibrated)
         bool figure = true;                  // [Figure] bEnabled: 3BA/CBBE figure converted to UBE morphs (Spec D)
+        bool figureNpcs = true;              // [Figure] bNpcs: also for NPCs with a fixed UBE race
         float figureRegularization = 0.01f;  // [Figure] fRegularization
         float figureMin = -2.0f;             // [Figure] fMin
         float figureMax = 2.0f;              // [Figure] fMax

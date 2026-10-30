@@ -482,6 +482,25 @@ bestätigt markiert ist.
 - Test: Integrationstest `Integration_MaterialFromGameMesh`. Im Spiel nach dem ersten Start: alle Einträge werden
   einmal neu umgerechnet (Version 17); Rüstungen sehen aus wie vorher.
 
+### 24. NPCs mit fester UBE-Rasse und 3BA-Preset haben kaum Form (umgesetzt, im Spiel zu testen)
+
+- Gemeldet 2026-10-27 aus der OBody-Physik-Session: Carlotta Valentia (0001A675) und Adrianne Avenicci (0001A67C)
+  haben über `SotN - YI GMS Appearance.esp` die Rasse `00UBE_ImperialRace`. OBody gibt ihnen 3BA-Presets. BodyFitPhysics
+  las 0 bzw. 1 UBE-Morph: Auf dem UBE-Körper wirken nur die Namen, die 3BA und UBE teilen.
+- Ursache: Figure rechnete nur die Spielfigur um (`Target()`), mit genau einem Zustand.
+- Umgesetzt (nicht committet, `plugin/Figure.cpp`): Der Zustand gilt jetzt pro Körper (`Body`). Neben der Spielfigur
+  prüft der Check reihum zwei geladene NPCs je Durchlauf (alle 250 ms). In Frage kommen Frauen einer UBE-Rasse mit
+  Vanilla-Gegenstück (`Records::VanillaFor`), keine Kinder, nur mit SKEE-Morphs. Unabhängig vom UBE-Modus der
+  Spielfigur. Dieselben Regeln wie beim Spieler: UBE-Presets bleiben, nur OClothe wird umgerechnet; erst umrechnen,
+  wenn die Eingabe einen Check lang stillhält; auf SKEEs Attach-Morph warten; fehlt der Schlüssel `UBEComp`, neu
+  umrechnen. Log mit Name und FormID, z. B. `Figure: Carlotta Valentia (0001A675): 31 3BA morphs -> 220 UBE morphs`.
+  Abschaltbar mit `[Figure] bNpcs=0`.
+- Nach jedem Schreiben (Spieler und NPCs) und nach dem Entfernen beim Spieler sendet Figure das SKSE-Mod-Event
+  `UBEComp_FigureChanged` (sender: der Actor, numArg: Zahl der UBE-Morphs, 0 = entfernt). BodyFitPhysics liest nach
+  einem Auslöser nur 2 s lang; bei 10 UBE-NPCs dauert es bis zum Schreiben bis etwa 4 s, bei 20 bis etwa 8 s.
+- Grenzen: `bNpcs=0` oder `bEnabled=0` entfernt bei NPCs keine schon gesetzten Morphs (sie stehen im Spielstand).
+  Bei vielen geladenen UBE-NPCs dauert eine Runde länger (2 pro 250 ms).
+
 ## Nützliche Befehle
 
 ```

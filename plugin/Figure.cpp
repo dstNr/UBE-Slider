@@ -30,13 +30,26 @@ namespace UBEComp::Figure {
         std::atomic<const ubeconv::FigureTable*> g_table = nullptr;  // set once by the worker, never freed
         std::atomic<bool> g_off = false;                             // feature off or failed: Refresh clears stale morphs
 
-        // Main thread only.
-        std::map<std::string, float> g_last;   // 3BA input of the last conversion
-        std::map<std::string, float> g_seen;   // 3BA input of the last check
-        bool g_applied = false;                // the morphs under kKey match g_last
-        std::size_t g_lastCount = 0;           // UBE morphs set by the last conversion
-        bool g_logNext = true;                 // log the next conversion (after a toggle or load)
-        bool g_native = false;                 // the last check found a preset made for UBE
+        // The conversion state of one body. Main thread only.
+        struct Body {
+            std::map<std::string, float> last;  // 3BA input of the last conversion
+            std::map<std::string, float> seen;  // 3BA input of the last check
+            bool applied = false;               // the morphs under kKey match last
+            std::size_t lastCount = 0;          // UBE morphs set by the last conversion
+            bool logNext = true;                // log the next conversion (after a toggle or load)
+            bool native = false;                // the last check found a preset made for UBE
+            // BodyReady
+            std::set<RE::NiAVObject*> shapes;
+            Clock::time_point shapesSince{};
+            Clock::time_point waitSince{};
+            bool waiting = false;
+        };
+        Body g_player;
+        // NPCs with a fixed UBE race (STATUS.md item 24), by reference FormID. The state needs no reset on a load:
+        // the morphs come with the save, a changed input converts again, a missing key too.
+        std::unordered_map<RE::FormID, Body> g_npcs;
+        std::vector<RE::FormID> g_npcQueue;  // still to check in this round
+        constexpr std::size_t kNpcsPerCheck = 2;
         std::unordered_set<std::string> g_unknown;
 
         // Names only, copied out: skee does not lock while visiting (engine notes §11.3).
@@ -51,6 +64,18 @@ namespace UBEComp::Figure {
         RE::PlayerCharacter* Target(const ubeconv::FigureTable* table, Skee::IBodyMorphInterface* morphs) {
             auto* player = RE::PlayerCharacter::GetSingleton();
             return table && morphs && player && State::IsUBE() && Records::UbeFor(player->GetRace()) ? player : nullptr;
+        }
+
+        // A loaded woman of a UBE race that is not the player: OBody gives her 3BA/CBBE presets like anyone else.
+        bool NpcTarget(RE::Actor* actor, Skee::IBodyMorphInterface* morphs) {
+            auto* base = actor ? actor->GetActorBase() : nullptr;
+            return base && !actor->IsPlayerRef() && actor->Is3DLoaded() && !actor->IsChild() && base->GetSex() == RE::SEX::kFemale &&
+                   Records::VanillaFor(actor->GetRace()) && morphs->HasMorphs(actor);
+        }
+
+        // Log prefix: nothing for the player, "Name (FormID): " for an NPC.
+        std::string Who(RE::Actor* actor) {
+            return actor->IsPlayerRef() ? std::string() : std::format("{} ({:08X}): ", actor->GetName(), actor->GetFormID());
         }
 
         // Equal up to float noise: "sum minus our own value" is not bit-exact once our value changed.
@@ -159,13 +184,19 @@ namespace UBEComp::Figure {
             }
         }
 
+        // SKSE mod event "UBEComp_FigureChanged" (sender: the actor, numArg: UBE morphs now under kKey, 0 when removed),
+        // sent right after the morphs changed. Readers of the morphs (BodyFitPhysics) need not poll for the late write.
+        void Announce(RE::Actor* actor, std::size_t count) {
+            SKSE::ModCallbackEvent e{"UBEComp_FigureChanged", "", static_cast<float>(count), actor};
+            if (auto* source = SKSE::GetModCallbackEventSource()) source->SendEvent(&e);
+        }
+
         // Off the main thread, as OBody does: applied from the main thread the body stayed wrinkled until OBody applied
         // again (STATUS.md item 10). SKEE writes the vertices at once on the main thread, queues them from any other.
-        void Apply() {
-            std::thread([] {
+        void Apply(RE::Actor* actor) {
+            std::thread([actor = RE::NiPointer<RE::Actor>(actor)] {
                 auto* morphs = Skee::BodyMorphs();
-                auto* player = RE::PlayerCharacter::GetSingleton();
-                if (morphs && player && player->Is3DLoaded()) morphs->ApplyBodyMorphs(player, true);
+                if (morphs && actor && actor->Is3DLoaded()) morphs->ApplyBodyMorphs(actor.get(), true);
             }).detach();
         }
 
@@ -175,15 +206,11 @@ namespace UBEComp::Figure {
         // carries its own BODYTRI has SKEE's SHAPEDATA, or the shapes stayed the same for kSettle (no morph of its tri
         // applies, so SKEE never adds SHAPEDATA to it).
         constexpr auto kSettle = std::chrono::seconds(1);
-        std::set<RE::NiAVObject*> g_shapes;
-        Clock::time_point g_shapesSince{};
-        Clock::time_point g_waitSince{};
-        bool g_waiting = false;
 
-        bool BodyReady(RE::PlayerCharacter* player) {
+        bool BodyReady(RE::Actor* actor, Body& b) {
             std::set<RE::NiAVObject*> shapes;
             bool unmorphed = false;
-            if (const auto& biped = player->GetBiped(false)) {
+            if (const auto& biped = actor->GetBiped(false)) {
                 for (auto& o : biped->objects) {
                     if (auto* obj = o.partClone.get()) {
                         RE::BSVisit::TraverseScenegraphObjects(obj, [&](RE::NiAVObject* x) {
@@ -197,37 +224,33 @@ namespace UBEComp::Figure {
                 }
             }
             const auto now = Clock::now();
-            if (shapes != g_shapes) {
-                g_shapes = std::move(shapes);
-                g_shapesSince = now;
+            if (shapes != b.shapes) {
+                b.shapes = std::move(shapes);
+                b.shapesSince = now;
             }
-            const bool ready = !unmorphed || now - g_shapesSince >= kSettle;
-            if (!ready && !g_waiting) {
-                g_waiting = true;
-                g_waitSince = now;
-            } else if (ready && g_waiting) {
-                g_waiting = false;
-                logger::info("Figure: waited {} ms for SKEE to morph the new body 3D",
-                             std::chrono::duration_cast<std::chrono::milliseconds>(now - g_waitSince).count());
+            const bool ready = !unmorphed || now - b.shapesSince >= kSettle;
+            if (!ready && !b.waiting) {
+                b.waiting = true;
+                b.waitSince = now;
+            } else if (ready && b.waiting) {
+                b.waiting = false;
+                logger::info("Figure: {}waited {} ms for SKEE to morph the new body 3D", Who(actor),
+                             std::chrono::duration_cast<std::chrono::milliseconds>(now - b.waitSince).count());
             }
             return ready;
         }
 
-        void Check() {
+        // Converts the 3BA/CBBE morphs of `actor` into UBE morphs under kKey once they held still for one check.
+        void CheckBody(RE::Actor* actor, Body& b, const ubeconv::FigureTable* table, Skee::IBodyMorphInterface* morphs) {
             try {
-                DiagMorphs();  // DIAG
-                const auto* table = g_table.load();
-                auto* morphs = Skee::BodyMorphs();
-                auto* player = Target(table, morphs);
-                if (!player) return;
                 // Locked reads only (engine notes §11.3): per 3BA name the sum over all keys, minus our own key where
                 // the name is a UBE slider too. Assumes skee's sum mode (iBodyMorphMode=0, §11.1).
                 std::map<std::string, float> input, clothe;
                 for (const auto& name : table->src) {
-                    float value = morphs->GetBodyMorphs(player, name.c_str());
-                    if (std::ranges::binary_search(table->ube, name)) value -= morphs->GetMorph(player, name.c_str(), kKey);
+                    float value = morphs->GetBodyMorphs(actor, name.c_str());
+                    if (std::ranges::binary_search(table->ube, name)) value -= morphs->GetMorph(actor, name.c_str(), kKey);
                     if (std::abs(value) > 1e-6f) input[name] = value;
-                    const float refit = morphs->GetMorph(player, name.c_str(), kClotheKey);
+                    const float refit = morphs->GetMorph(actor, name.c_str(), kClotheKey);
                     if (std::abs(refit) > 1e-6f) clothe[name] = refit;
                 }
                 // A preset made for UBE already fits the UBE body: only OBody's clothed refit (3BA sliders) is
@@ -238,42 +261,81 @@ namespace UBEComp::Figure {
                 }
                 for (const auto& name : table->ube) {
                     if (std::ranges::binary_search(table->src, name)) continue;
-                    const float value = morphs->GetBodyMorphs(player, name.c_str()) - morphs->GetMorph(player, name.c_str(), kKey);
+                    const float value = morphs->GetBodyMorphs(actor, name.c_str()) - morphs->GetMorph(actor, name.c_str(), kKey);
                     if (std::abs(value) > 1e-6f) all[name] = value;
                 }
                 const bool native = ubeconv::UbeNative(*table, all);
-                if (native != g_native || (native && g_logNext)) {
-                    if (native) logger::info("Figure: the body morphs come from a preset made for UBE, only OBody's clothed refit converted");
-                    else logger::info("Figure: the body morphs come from a 3BA/CBBE preset again, converted");
+                if (native != b.native || (native && b.logNext)) {
+                    if (native) logger::info("Figure: {}the body morphs come from a preset made for UBE, only OBody's clothed refit converted", Who(actor));
+                    else logger::info("Figure: {}the body morphs come from a 3BA/CBBE preset again, converted", Who(actor));
                 }
-                g_native = native;
+                b.native = native;
                 if (native) input = std::move(clothe);
-                // DIAG (STATUS.md item 10): BodyFitPhysics read no UBE morphs after picking the same preset again.
-                if (g_applied && g_lastCount > 0 && !morphs->HasBodyMorphKey(player, kKey)) {
-                    logger::info("Figure: the UBE morphs were removed by someone else, converted again");
-                    g_applied = false;
-                    g_seen = input;  // the input itself did not change
+                // OBody applying the same preset again removed our key, the input stayed the same (STATUS.md item 10).
+                if (b.applied && b.lastCount > 0 && !morphs->HasBodyMorphKey(actor, kKey)) {
+                    logger::info("Figure: {}the UBE morphs were removed by someone else, converted again", Who(actor));
+                    b.applied = false;
+                    b.seen = input;  // the input itself did not change
                 }
-                if (g_applied && Same(input, g_last)) return;
+                if (b.applied && Same(input, b.last)) return;
                 // OBody sets a preset slider by slider on its own thread: convert only what held still for one check,
                 // never a half-set preset.
-                if (!Same(input, g_seen)) {
-                    g_seen = input;
+                if (!Same(input, b.seen)) {
+                    b.seen = input;
                     return;
                 }
-                if (!BodyReady(player)) return;
+                if (!BodyReady(actor, b)) return;
                 const auto out = ubeconv::ConvertFigure(*table, input);
-                morphs->ClearBodyMorphKeys(player, kKey);
-                for (const auto& [name, value] : out) morphs->SetMorph(player, name.c_str(), kKey, value);
-                Apply();
-                logger::info("Figure: {} 3BA morphs -> {} UBE morphs", input.size(), out.size());
-                g_logNext = false;
-                g_last = std::move(input);
-                g_lastCount = out.size();
-                g_applied = true;
+                morphs->ClearBodyMorphKeys(actor, kKey);
+                for (const auto& [name, value] : out) morphs->SetMorph(actor, name.c_str(), kKey, value);
+                Apply(actor);
+                Announce(actor, out.size());
+                logger::info("Figure: {}{} 3BA morphs -> {} UBE morphs", Who(actor), input.size(), out.size());
+                b.logNext = false;
+                b.last = std::move(input);
+                b.lastCount = out.size();
+                b.applied = true;
             } catch (...) {
-                g_applied = false;  // retry on the next tick
+                b.applied = false;  // retry on the next check
                 logger::error("Figure: exception during conversion, conversion aborted, retried on the next check");
+            }
+        }
+
+        // A few NPCs per check, round robin over the loaded ones: each read costs some hundred locked SKEE calls.
+        void CheckNpcs(const ubeconv::FigureTable* table, Skee::IBodyMorphInterface* morphs) {
+            if (!State::GetSettings().figureNpcs) return;
+            if (g_npcQueue.empty()) {
+                std::unordered_set<RE::FormID> loaded;
+                if (auto* lists = RE::ProcessLists::GetSingleton()) {
+                    for (auto* handles : {&lists->highActorHandles, &lists->middleHighActorHandles})
+                        for (auto& h : *handles)
+                            if (auto actor = h.get(); actor && NpcTarget(actor.get(), morphs)) loaded.insert(actor->GetFormID());
+                }
+                std::erase_if(g_npcs, [&](const auto& e) { return !loaded.contains(e.first); });
+                g_npcQueue.assign(loaded.begin(), loaded.end());
+            }
+            for (std::size_t n = 0; n < kNpcsPerCheck && !g_npcQueue.empty(); ++n) {
+                const auto id = g_npcQueue.back();
+                g_npcQueue.pop_back();
+                auto* actor = RE::TESForm::LookupByID<RE::Actor>(id);
+                if (actor && NpcTarget(actor, morphs)) CheckBody(actor, g_npcs[id], table, morphs);
+            }
+        }
+
+        void Check() {
+            try {
+                DiagMorphs();  // DIAG
+            } catch (...) {
+            }
+            const auto* table = g_table.load();
+            auto* morphs = Skee::BodyMorphs();
+            if (!table || !morphs) return;
+            if (auto* player = Target(table, morphs)) CheckBody(player, g_player, table, morphs);
+            try {
+                CheckNpcs(table, morphs);
+            } catch (...) {
+                g_npcQueue.clear();
+                logger::error("Figure: exception while checking NPCs, retried on the next check");
             }
         }
 
@@ -281,11 +343,12 @@ namespace UBEComp::Figure {
             try {
                 auto* morphs = Skee::BodyMorphs();
                 auto* player = RE::PlayerCharacter::GetSingleton();
-                g_applied = false;
-                g_last.clear();
+                g_player.applied = false;
+                g_player.last.clear();
                 if (!morphs || !player || !morphs->HasBodyMorphKey(player, kKey)) return;
                 morphs->ClearBodyMorphKeys(player, kKey);
-                Apply();
+                Apply(player);
+                Announce(player, 0);
                 logger::info("Figure: UBE morphs removed");
             } catch (...) {
                 logger::error("Figure: exception while removing morphs");
@@ -314,8 +377,8 @@ namespace UBEComp::Figure {
             return;
         }
         SKSE::GetTaskInterface()->AddTask([] {
-            g_applied = false;
-            g_logNext = true;
+            g_player.applied = false;
+            g_player.logNext = true;
             LogUnknown();
             Check();
         });
