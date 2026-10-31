@@ -8,6 +8,8 @@
 
 #include "ubeconv.h"
 
+#include <Windows.h>
+
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
@@ -256,6 +258,35 @@ namespace UBEComp::AutoConvert {
             return read && Logic::Has3BAEvidence(shapes, {});
         }
 
+        // DIAG (STATUS.md item 25): where new files of this session stay invisible to the engine. Win32 with the
+        // engine's relative path (MO2's VFS hooks it), then the engine on the main thread, at once and later.
+        void DiagVisibility(const std::vector<std::string>& files) {
+            for (const auto& f : files) {
+                const auto rel = "Data\\meshes\\" + f;
+                const bool attributes = GetFileAttributesA(rel.c_str()) != INVALID_FILE_ATTRIBUTES;
+                const HANDLE h = CreateFileA(rel.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+                const bool opens = h != INVALID_HANDLE_VALUE;
+                if (opens) CloseHandle(h);
+                logger::info("DIAG visibility {}: Win32 attributes {}, opens {}", SafeText(f), attributes, opens);
+            }
+            std::thread([files] {
+                int waited = 0;
+                for (const int wait : {0, 10, 60}) {
+                    std::this_thread::sleep_for(std::chrono::seconds(wait - waited));
+                    waited = wait;
+                    SKSE::GetTaskInterface()->AddTask([files, wait] {
+                        for (const auto& f : files) {
+                            RE::NiPointer<RE::NiNode> model;
+                            const auto rc = RE::BSModelDB::Demand(f.c_str(), model, {});
+                            logger::info("DIAG engine load of {} on the main thread after {} s: {}", SafeText(f), wait,
+                                         rc == RE::BSResource::ErrorCode::kNone && model ? std::string("ok")
+                                                                                          : std::format("failed ({})", std::to_underlying(rc)));
+                        }
+                    });
+                }
+            }).detach();
+        }
+
         void Process(const std::string& mesh) {
             const auto meshText = SafeText(mesh);
             const auto outs = Logic::GeneratedOutputs(mesh);
@@ -409,6 +440,7 @@ namespace UBEComp::AutoConvert {
                 loads = loads && ok;
                 logger::info("AutoConvert: engine load of {}: {}", SafeText(f), ok ? std::string("ok") : std::format("failed ({})", std::to_underlying(rc)));
             }
+            if (!loads) DiagVisibility(files);  // DIAG
             const bool kept = !loads && std::ranges::all_of(before, [](const auto& b) { return b.has_value(); });
             for (std::size_t i = 0; i < files.size(); ++i) {
                 const auto name = Logic::NormalizeMeshPath(outs->meshes[i]);
