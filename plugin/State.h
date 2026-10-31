@@ -15,6 +15,8 @@ namespace UBEComp::State {
         bool convertUnknown = true;  // [AutoConvert] bConvertUnknown: convert parts without 3BA evidence
         bool eyes = true;                // [Eyes] bEnabled: foreign eyes on the UBE head (Spec C)
         float eyesUVIoU = 0.6f;          // [Eyes] fUVIoU: UV layout overlap with the vanilla eyes (calibrated)
+        bool brows = true;               // [Brows] bEnabled: foreign brows on the UBE brow mesh (STATUS.md item 26)
+        float browsUVIoU = 0.6f;         // [Brows] fUVIoU: UV layout overlap with the UBE brows
         bool figure = true;                  // [Figure] bEnabled: 3BA/CBBE figure converted to UBE morphs (Spec D)
         bool figureNpcs = true;              // [Figure] bNpcs: also for NPCs with a fixed UBE race
         float figureRegularization = 0.01f;  // [Figure] fRegularization

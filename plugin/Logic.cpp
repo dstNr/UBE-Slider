@@ -289,7 +289,8 @@ namespace UBEComp::Logic {
         if (!ubeMode) return ubeMade;
         if (ubeMade) return false;
         if (headPartType == kFace) return true;
-        if (headPartType == kEyes) return !ubeCompatible;
+        if (ubeCompatible) return false;  // foreign eyes and brows on the UBE mesh (Spec C, STATUS.md item 26)
+        if (headPartType == kEyes) return true;
         return !headFit && headPartType != kHair;
     }
 }

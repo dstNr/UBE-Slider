@@ -273,6 +273,13 @@ TEST(HideInRaceMenu_CompatibleForeignEyesShowInUbeMode) {
     CHECK(HideInRaceMenu(false, kEyes, true, false, false));   // UBE off: UBE eyes hidden as before
 }
 
+TEST(HideInRaceMenu_CompatibleForeignBrowsShowWithoutHeadFit) {
+    constexpr std::uint32_t kBrows = 6;
+    CHECK(!HideInRaceMenu(true, kBrows, false, true, false));  // UBE on: brows on the UBE brow mesh shown
+    CHECK(HideInRaceMenu(true, kBrows, false, false, false));  // UBE on, no head fit: other foreign brows hidden
+    CHECK(!HideInRaceMenu(false, kBrows, false, true, false)); // UBE off: shown as before
+}
+
 TEST(HideInRaceMenu_HeadFitShowsForeignPartsButFacesAndEyes) {
     constexpr std::uint32_t kFace = 1, kEyes = 2, kHair = 3, kFacialHair = 4, kScar = 5, kBrows = 6;
     CHECK(!HideInRaceMenu(true, kBrows, false, false, true));       // UBE on + head fit: foreign brows shown

@@ -1,6 +1,7 @@
 #include "HeadFit.h"
 
 #include "BodySwap.h"
+#include "Eyes.h"
 #include "GameFiles.h"
 #include "Hook.h"
 #include "Logic.h"
@@ -347,6 +348,7 @@ namespace UBEComp::HeadFit {
                     if (it == parts.end() || Records::UbeMade(it->second)) continue;
                     const auto type = it->second->type.get();
                     if (type == RE::BGSHeadPart::HeadPartType::kFace || type == RE::BGSHeadPart::HeadPartType::kEyes) continue;
+                    if (Eyes::OnUbeMesh(it->second)) continue;  // brows on the UBE brow mesh fit the UBE head as they are
                     auto* geo = child->AsDynamicTriShape();
                     auto* fod = geo ? UsableFod(geo) : nullptr;
                     const auto toBone = geo ? ToHeadBone(geo) : std::nullopt;

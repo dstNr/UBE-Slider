@@ -61,6 +61,8 @@ namespace UBEComp::State {
         g_settings.convertUnknown = ini.GetBoolValue("AutoConvert", "bConvertUnknown", g_settings.convertUnknown);
         g_settings.eyes = ini.GetBoolValue("Eyes", "bEnabled", g_settings.eyes);
         g_settings.eyesUVIoU = static_cast<float>(ini.GetDoubleValue("Eyes", "fUVIoU", g_settings.eyesUVIoU));
+        g_settings.brows = ini.GetBoolValue("Brows", "bEnabled", g_settings.brows);
+        g_settings.browsUVIoU = static_cast<float>(ini.GetDoubleValue("Brows", "fUVIoU", g_settings.browsUVIoU));
         g_settings.figure = ini.GetBoolValue("Figure", "bEnabled", g_settings.figure);
         g_settings.figureNpcs = ini.GetBoolValue("Figure", "bNpcs", g_settings.figureNpcs);
         g_settings.figureRegularization = static_cast<float>(ini.GetDoubleValue("Figure", "fRegularization", g_settings.figureRegularization));
@@ -76,9 +78,9 @@ namespace UBEComp::State {
             std::ranges::transform(edid, edid.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
             g_settings.races[edid] = ini.GetValue("Races", key.pItem, "");
         }
-        logger::info("Settings: slot53Rule {}, autoConvert {}, convertUnknown {}, eyes {} ({}), figure {} (NPCs {}), headFit {} ({}..{})",
+        logger::info("Settings: slot53Rule {}, autoConvert {}, convertUnknown {}, eyes {} ({}), brows {} ({}), figure {} (NPCs {}), headFit {} ({}..{})",
                      g_settings.slot53Rule, g_settings.autoConvert, g_settings.convertUnknown, g_settings.eyes,
-                     g_settings.eyesUVIoU, g_settings.figure, g_settings.figureNpcs, g_settings.headFit,
+                     g_settings.eyesUVIoU, g_settings.brows, g_settings.browsUVIoU, g_settings.figure, g_settings.figureNpcs, g_settings.headFit,
                      g_settings.headFitFadeStart, g_settings.headFitFadeEnd);
         if (!g_settings.races.empty()) logger::info("Settings: {} [Races] entries", g_settings.races.size());
     }

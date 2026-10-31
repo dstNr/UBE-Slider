@@ -505,6 +505,35 @@ bestätigt markiert ist.
 - Grenzen: `bNpcs=0` oder `bEnabled=0` entfernt bei NPCs keine schon gesetzten Morphs (sie stehen im Spielstand).
   Bei vielen geladenen UBE-NPCs dauert eine Runde länger (2 pro 250 ms).
 
+### 25. Halsnaht bei fast jeder Rüstung im neuen Spiel (Diagnose im Spiel)
+
+- Tester 2026-10-31 (neues Spiel 14:03): Halsnaht, „sobald ich die meisten Armor oder clothes anziehe“. Jede erste
+  Umrechnung endet mit `engine load … failed (1)` (Punkt 13), also trägt die Spielerin bis zum nächsten Start das
+  3BA-Original unter dem UBE-Kopf (`MarkMissing`). In einem neuen Spiel trifft das fast jedes Teil einmal.
+- Ursache weiter offen: Code 1 ist `kNotExist`. Möglich sind MO2s VFS (neue Datei über `.tmp` + Umbenennen), ein
+  Datei-Cache der Engine oder der Aufruf vom Worker-Thread.
+- DIAG (nicht committet, `plugin/AutoConvert.cpp` `DiagVisibility`): Scheitert das Laden, loggt UBEComp, ob Win32
+  die Datei unter dem Pfad der Engine sieht und öffnet (`DIAG visibility …: Win32 attributes …, opens …`), und lädt
+  sie auf dem Main-Thread sofort, nach 10 s und nach 60 s erneut (`DIAG engine load of … on the main thread after
+  N s`).
+- Danach je nach Befund: Win32 sieht sie nicht → ohne Umbenennen schreiben; nur die Engine nicht → feste, beim Start
+  vorhandene Dateinamen (Platzhalter) oder Neuladen nach dem Laden eines Spielstands; Main-Thread ok → dort laden.
+  Rückfall: Vorab-Umrechnung im CLI, solange das Spiel aus ist.
+
+### 26. Fremde Augenbrauen sinken bei Mimik in den UBE-Kopf (umgesetzt, im Spiel zu testen)
+
+- Tester 2026-10-31: eigene (Nicht-UBE-)Brauen sitzen in Ruhe richtig, mit Mimik sinken sie in den Kopf.
+- Ursache: HeadFit passt nur die Grundform (FOD) an den UBE-Kopf an; die Mimik-Morphs kommen aus der Brauen-TRI der
+  Mod und gehören zum Vanilla-/HPH-Kopf.
+- Fix wie bei den Augen (Spec C): Fremde weibliche Brauen mit Texturset, deren UV-Layout zu den UBE-Brauen passt
+  (`[Brows] fUVIoU`, Standard 0.6; Vanilla-Layout-Brauen wie HPH/Ashe Anew messen 0.68), bekommen im UBE-Modus Mesh
+  und drei TRI-Pfade der Standardbrauen der UBE-Rasse. Die Textur bleibt die eigene (Texturset). HeadFit lässt diese
+  Brauen aus, und das RaceMenu zeigt sie auch ohne HeadFit. Log: `Eyes: … brow head parts usable in UBE mode` beim
+  Start, `Eyes: N foreign brow head parts use the UBE mesh` beim Umschalten.
+- Grenzen: Bei 68 % UV-Überdeckung kann die Textur auf dem UBE-Mesh leicht verschoben sitzen. Brauen ohne Texturset
+  (meist 3D-Khajiit-Brauen) bleiben bei HeadFit. Wie bei den Augen trifft der Tausch im UBE-Modus auch NPCs ohne
+  FaceGen, die diese Brauen tragen (Kopf aus Teilen).
+
 ## Nützliche Befehle
 
 ```

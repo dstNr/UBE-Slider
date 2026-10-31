@@ -246,26 +246,30 @@ namespace UBEComp::Records {
 
     bool UbeMade(const RE::BGSHeadPart* part) { return FromUbePlugin(part); }
 
-    RE::BGSHeadPart* UbeDefaultEyes(RE::TESRace* ube, RE::SEX sex) {
+    RE::BGSHeadPart* UbeDefaultPart(RE::TESRace* ube, RE::SEX sex, RE::BGSHeadPart::HeadPartType type) {
         if (!ube || sex >= RE::SEX::kTotal) return nullptr;
-        const auto eyesOf = [sex](const RE::TESRace* race) -> RE::BGSHeadPart* {
+        const auto partOf = [sex, type](const RE::TESRace* race) -> RE::BGSHeadPart* {
             const auto* face = race->faceRelatedData[sex];
             if (!face || !face->headParts) return nullptr;
             for (auto* part : *face->headParts) {
-                if (part && part->type.get() == RE::BGSHeadPart::HeadPartType::kEyes) return part;
+                if (part && part->type.get() == type) return part;
             }
             return nullptr;
         };
-        if (auto* own = eyesOf(ube)) return own;
+        if (auto* own = partOf(ube)) return own;
         // UBE ships default eyes only for some races (e.g. none for Dark Elf or the vampires); without UBE eyes the
         // vanilla eyes sit on the UBE head. Borrow another UBE race's default that is valid here; lowest form ID first.
         std::vector<const RE::TESRace*> others(g_ubeRaces.begin(), g_ubeRaces.end());
         std::ranges::sort(others, {}, &RE::TESRace::formID);
         for (const auto* other : others) {
-            auto* eyes = eyesOf(other);
-            if (eyes && (!eyes->validRaces || eyes->validRaces->HasForm(ube))) return eyes;
+            auto* part = partOf(other);
+            if (part && (!part->validRaces || part->validRaces->HasForm(ube))) return part;
         }
         return nullptr;
+    }
+
+    RE::BGSHeadPart* UbeDefaultEyes(RE::TESRace* ube, RE::SEX sex) {
+        return UbeDefaultPart(ube, sex, RE::BGSHeadPart::HeadPartType::kEyes);
     }
 
     RE::TESRace* VanillaFor(const RE::TESRace* ube) {
@@ -279,11 +283,11 @@ namespace UBEComp::Records {
         return std::ranges::any_of(addon->additionalRaces, [](const RE::TESRace* r) { return g_ubeRaces.contains(r); });
     }
 
-    std::vector<RE::BGSHeadPart*> ForeignEyes() {
+    std::vector<RE::BGSHeadPart*> ForeignParts(RE::BGSHeadPart::HeadPartType type) {
         std::vector<RE::BGSHeadPart*> out;
         for (const auto& [part, ubeMade] : g_menuParts) {
-            if (ubeMade || part->type.get() != RE::BGSHeadPart::HeadPartType::kEyes || !part->validRaces) continue;
-            // Base-game eye parts are excluded: UBE has its own versions, and they would hit every NPC without FaceGen.
+            if (ubeMade || part->type.get() != type || !part->validRaces) continue;
+            // Base-game parts are excluded: UBE has its own versions, and they would hit every NPC without FaceGen.
             const auto* file = part->GetFile(0);
             if (file) {
                 static constexpr std::array baseGame{"Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm"};
@@ -305,6 +309,21 @@ namespace UBEComp::Records {
                 if (!face || !face->headParts) continue;
                 for (const auto* part : *face->headParts) {
                     if (!part || part->type.get() != RE::BGSHeadPart::HeadPartType::kEyes) continue;
+                    const char* model = part->GetModel();
+                    if (model && *model && std::ranges::find(out, std::string(model)) == out.end()) out.emplace_back(model);
+                }
+            }
+        }
+        return out;
+    }
+
+    std::vector<std::string> UbeDefaultMeshes(RE::BGSHeadPart::HeadPartType type) {
+        std::vector<std::string> out;
+        for (const auto* ube : g_ubeRaces) {
+            for (const auto* face : ube->faceRelatedData) {
+                if (!face || !face->headParts) continue;
+                for (const auto* part : *face->headParts) {
+                    if (!part || part->type.get() != type) continue;
                     const char* model = part->GetModel();
                     if (model && *model && std::ranges::find(out, std::string(model)) == out.end()) out.emplace_back(model);
                 }

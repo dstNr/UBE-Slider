@@ -131,7 +131,7 @@ namespace UBEComp::Logic {
     std::string ModelCacheKey(std::uintptr_t sourceModel, std::string_view path);
 
     // RaceMenu lists playable head parts only. UBE off: UBE-made parts are hidden. UBE on: UBE-made parts show; of the
-    // foreign ones, faces stay hidden and eyes show only if `ubeCompatible` (Spec C). The other foreign types show if
+    // foreign ones, faces stay hidden, eyes show only if `ubeCompatible` (Spec C) and brows always if. The other foreign types show if
     // `headFit` (Spec E fits them to the UBE head), else only hair (UBE makes vanilla hair valid for its races on purpose).
     // `ubeMade`: originally valid for a UBE race and for none of the mapped vanilla races.
     bool HideInRaceMenu(bool ubeMode, std::uint32_t headPartType, bool ubeMade, bool ubeCompatible, bool headFit);
