@@ -274,8 +274,9 @@ namespace UBEComp::Figure {
                 // OBody applying the same preset again removed our key, the input stayed the same (STATUS.md item 10).
                 if (b.applied && b.lastCount > 0 && !morphs->HasBodyMorphKey(actor, kKey)) {
                     logger::info("Figure: {}the UBE morphs were removed by someone else, converted again", Who(actor));
+                    // The input must still hold still for one check: whoever removed them may be setting a preset
+                    // (2026-10-31 08:58:54: a half-set UBE preset was taken for a 3BA one and converted).
                     b.applied = false;
-                    b.seen = input;  // the input itself did not change
                 }
                 if (b.applied && Same(input, b.last)) return;
                 // OBody sets a preset slider by slider on its own thread: convert only what held still for one check,

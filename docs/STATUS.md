@@ -171,6 +171,10 @@ bestätigt markiert ist.
 - Offen: BodyFitPhysics las beim zweiten Wählen (16:02:46, 16:04:08) keine UBE-Morphs mehr. DIAG: fehlt der
   `UBEComp`-Schlüssel nach einer Umrechnung, steht `Figure: the UBE morphs were removed by someone else` im Log und
   es wird neu umgerechnet.
+- Test 2026-10-31: Die Zeile kommt (08:49:32, 08:58:54, 08:59:01). Bei 08:58:54 rechnete Figure aber sofort um,
+  während die Eingabe sich noch änderte: Das UBE-Preset „Lush and Lithe - Nude“ galt als 3BA-Preset (81 3BA-Morphs,
+  0,5 s später 77), erst 08:59:01 wieder als UBE-Preset. Ursache: Der Pfad setzte `seen = input` und übersprang das
+  Stillhalten. Fix (nicht committet): Auch dort muss die Eingabe einen Check lang stillhalten.
 
 ### 11. Daedra Seducer: nach Verwandeln Standardkopf statt UBE-Kopf (Tester 2026-10-17: behoben)
 
