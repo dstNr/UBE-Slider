@@ -318,6 +318,45 @@ TEST(IsBodyTexture_IncludesUbe) {
     CHECK(IsBodyTexture("Textures/!UBE/Body/FemaleBody_1_d.dds"));
     CHECK(IsBodyTexture("textures\\!ube\\body\\femalehands_1_d.dds"));
     CHECK(!IsBodyTexture("textures\\armor\\shlh\\cuirass_d.dds"));
+    CHECK(IsBodyTexture("textures\\actors\\character\\argonianfemale\\argonianfemalebody.dds"));
+    CHECK(IsBodyTexture("textures\\Eidolon\\Skins\\Liska\\FemaleBody_1_D.dds"));
+    // Clothing named after the body it covers (STATUS.md item 27).
+    CHECK(!IsBodyTexture("textures\\clothes\\blacksmith\\f\\BlacksmithFemaleBody.dds"));
+}
+
+TEST(FaceTri_ReadsInFileOrderAndWritesBack) {
+    // FRTRI003 with 3 vertices, 1 triangle, no UVs, 1 morph and a tail byte.
+    std::string bytes = "FRTRI003";
+    const auto put = [&](auto v) { bytes.append(reinterpret_cast<const char*>(&v), sizeof v); };
+    for (std::int32_t h : {3, 1, 0, 0, 0, 0, 0, 1, 0, 0}) put(h);
+    bytes.append(16, '\0');
+    for (float f : {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f}) put(f);
+    for (std::int32_t i : {0, 1, 2}) put(i);
+    put(std::int32_t(6));
+    bytes.append("Mood1", 6);
+    put(0.5f);
+    for (std::int16_t d : {1, 2, 3, 0, 0, 0, -4, 0, 2}) put(d);
+    bytes.push_back('T');
+    const auto file = std::filesystem::temp_directory_path() / "ubeconv_facetri.tri";
+    std::ofstream(file, std::ios::binary).write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+
+    auto tri = ReadFaceTri(file);
+    CHECK(tri.verts.size() == 3);
+    CHECK_NEAR(tri.verts[0].x, 1.0f, 0.0f);
+    CHECK_NEAR(tri.verts[0].z, 3.0f, 0.0f);
+    CHECK_NEAR(tri.verts[2].x, 7.0f, 0.0f);
+    CHECK(tri.tris.size() == 1 && tri.tris[0].p2 == 1);
+    CHECK(tri.morphs.size() == 1 && tri.morphs[0].name == "Mood1");
+    CHECK_NEAR(tri.morphs[0].deltas[0].x, 0.5f, 1e-6f);
+    CHECK_NEAR(tri.morphs[0].deltas[2].x, -2.0f, 1e-6f);
+
+    tri.morphs[0].deltas[1] = Vector3(0, 1, 0);
+    WriteFaceTri(file, tri);
+    const auto back = ReadFaceTri(file);
+    CHECK(back.tail == "T");
+    CHECK_NEAR(back.morphs[0].deltas[1].y, 1.0f, 1e-4f);
+    CHECK_NEAR(back.morphs[0].deltas[2].x, -2.0f, 1e-4f);
+    std::filesystem::remove(file);
 }
 
 TEST(DistanceOf_ByIndexAndNearest) {

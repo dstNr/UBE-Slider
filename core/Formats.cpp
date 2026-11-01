@@ -3,8 +3,10 @@
 #include <tinyxml2.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <stdexcept>
 
@@ -223,6 +225,108 @@ std::vector<TriShape> ReadTri(const std::filesystem::path& file) {
         }
     }
     return shapes;
+}
+
+namespace {
+    // FRTRI003 header after the magic: these int32 counts, then 16 reserved bytes.
+    enum FaceHeader { kVerts, kTris, kQuads, kUnknown2, kUnknown3, kUVs, kFlags, kMorphs, kModifiers, kModVerts, kFaceHeaderInts };
+    constexpr std::size_t kMorphCountAt = 8 + 4 * kMorphs;
+
+    void Skip(std::istream& in, std::size_t bytes) {
+        in.seekg(static_cast<std::streamoff>(bytes), std::ios::cur);
+        if (!in) throw std::runtime_error("unexpected end of file");
+    }
+}  // namespace
+
+FaceTri ReadFaceTri(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) throw std::runtime_error("cannot open " + PathText(file));
+    char magic[8]{};
+    in.read(magic, 8);
+    if (!in || std::string(magic, 8) != "FRTRI003") throw std::runtime_error("not a FaceGen TRI file: " + PathText(file));
+    std::array<std::int32_t, kFaceHeaderInts> h{};
+    for (auto& v : h) v = Read<std::int32_t>(in);
+    if (std::ranges::any_of(h, [](std::int32_t v) { return v < 0; })) throw std::runtime_error("bad TRI header: " + PathText(file));
+    Skip(in, 16);
+    FaceTri tri;
+    tri.verts.resize(h[kVerts]);
+    for (auto& v : tri.verts) {
+        // Separate reads: the order arguments are evaluated in is unspecified.
+        const auto x = Read<float>(in), y = Read<float>(in), z = Read<float>(in);
+        v = Vector3(x, y, z);
+    }
+    Skip(in, std::size_t(h[kModVerts]) * 12);
+    // nifly triangles hold 16-bit indices.
+    const auto index = [&] {
+        const auto i = Read<std::uint32_t>(in);
+        if (i >= tri.verts.size() || i > 0xFFFF) throw std::runtime_error("TRI triangle out of range: " + PathText(file));
+        return static_cast<std::uint16_t>(i);
+    };
+    for (std::int32_t i = 0; i < h[kTris]; ++i) {
+        const auto a = index(), b = index(), c = index();
+        tri.tris.emplace_back(a, b, c);
+    }
+    for (std::int32_t i = 0; i < h[kQuads]; ++i) {
+        const auto a = index(), b = index(), c = index(), d = index();
+        tri.tris.emplace_back(a, b, c);
+        tri.tris.emplace_back(a, c, d);
+    }
+    if (h[kUVs] > 0) Skip(in, std::size_t(h[kUVs]) * 8 + std::size_t(h[kTris]) * 12 + std::size_t(h[kQuads]) * 16);
+    const auto morphsAt = static_cast<std::size_t>(in.tellg());
+    tri.morphs.resize(h[kMorphs]);
+    for (auto& m : tri.morphs) {
+        const auto len = Read<std::int32_t>(in);
+        if (len <= 0 || len > 1024) throw std::runtime_error("bad TRI morph name: " + PathText(file));
+        std::string name(static_cast<std::size_t>(len), '\0');
+        in.read(name.data(), len);
+        if (!in) throw std::runtime_error("unexpected end of file");
+        m.name = name.c_str();
+        const auto scale = Read<float>(in);
+        m.deltas.resize(tri.verts.size());
+        for (auto& d : m.deltas) {
+            const auto x = Read<std::int16_t>(in), y = Read<std::int16_t>(in), z = Read<std::int16_t>(in);
+            d = Vector3(x * scale, y * scale, z * scale);
+        }
+    }
+    const auto tailAt = static_cast<std::size_t>(in.tellg());
+    in.seekg(0, std::ios::end);
+    const auto end = static_cast<std::size_t>(in.tellg());
+    std::string all(end, '\0');
+    in.seekg(0);
+    in.read(all.data(), static_cast<std::streamsize>(end));
+    if (!in) throw std::runtime_error("cannot read " + PathText(file));
+    tri.head = all.substr(0, morphsAt);
+    tri.tail = all.substr(tailAt);
+    return tri;
+}
+
+void WriteFaceTri(const std::filesystem::path& file, const FaceTri& tri) {
+    std::int32_t verts = 0, morphs = 0;
+    if (tri.head.size() < kMorphCountAt + 4) throw std::runtime_error("TRI header missing");
+    std::memcpy(&verts, tri.head.data() + 8 + 4 * kVerts, 4);
+    std::memcpy(&morphs, tri.head.data() + kMorphCountAt, 4);
+    if (std::size_t(verts) != tri.verts.size() || std::size_t(morphs) != tri.morphs.size())
+        throw std::runtime_error("TRI vertex or morph count changed");
+    std::ofstream out(file, std::ios::binary);
+    if (!out) throw std::runtime_error("cannot write " + PathText(file));
+    out.write(tri.head.data(), static_cast<std::streamsize>(tri.head.size()));
+    for (const auto& m : tri.morphs) {
+        if (m.deltas.size() != tri.verts.size()) throw std::runtime_error("TRI morph " + m.name + " has the wrong vertex count");
+        Write(out, static_cast<std::int32_t>(m.name.size() + 1));
+        out.write(m.name.c_str(), static_cast<std::streamsize>(m.name.size() + 1));
+        float maxAbs = 0.0f;
+        for (const auto& d : m.deltas) maxAbs = std::max({maxAbs, std::abs(d.x), std::abs(d.y), std::abs(d.z)});
+        const float scale = maxAbs > 0.0f ? maxAbs / 32767.0f : 1.0f;
+        Write(out, scale);
+        for (const auto& d : m.deltas) {
+            Write(out, static_cast<std::int16_t>(std::lround(d.x / scale)));
+            Write(out, static_cast<std::int16_t>(std::lround(d.y / scale)));
+            Write(out, static_cast<std::int16_t>(std::lround(d.z / scale)));
+        }
+    }
+    out.write(tri.tail.data(), static_cast<std::streamsize>(tri.tail.size()));
+    out.close();
+    if (!out) throw std::runtime_error("write failed: " + PathText(file));
 }
 
 }  // namespace ubeconv

@@ -77,6 +77,21 @@ struct TriShape {
 void WriteTri(const std::filesystem::path& file, const std::vector<TriShape>& shapes);
 std::vector<TriShape> ReadTri(const std::filesystem::path& file);
 
+// ---- FaceGen expression morphs of a head part (.tri, "FRTRI003") ----
+struct FaceMorph {
+    std::string name;
+    std::vector<Vector3> deltas;  // one per vertex
+};
+struct FaceTri {
+    std::vector<Vector3> verts;         // base positions, as the part's .nif stores them
+    std::vector<nifly::Triangle> tris;  // quads split in two
+    std::vector<FaceMorph> morphs;
+    std::string head, tail;  // the bytes before and after the morphs, written back as read
+};
+FaceTri ReadFaceTri(const std::filesystem::path& file);
+// Writes `tri` with its morphs re-quantised; the vertex and morph counts must be those that were read.
+void WriteFaceTri(const std::filesystem::path& file, const FaceTri& tri);
+
 // ---- Nearest-neighbour interpolation ----
 // k nearest points with inverse-square-distance weights summing to 1.
 class PointIndex {
@@ -316,6 +331,9 @@ public:
     // p's closest surface point; follow: 1 up to fadeStart from the surface, linear to 0 at fadeEnd. Open edges count
     // too: lashes on the eye rim follow the lids.
     HeadBinding Bind(const Vector3& p, float fadeStart, float fadeEnd) const;
+    // p's closest surface point among those whose normal faces like `normal` (dot at least minDot), searched around
+    // the k nearest vertices; Bind's point if none does. Keeps an upper lip off the lower lip of another head.
+    HeadBinding BindFacing(const Vector3& p, const Vector3& normal, float minDot, std::size_t k) const;
     const std::vector<nifly::Triangle>& Triangles() const { return tris_; }
     const std::vector<Vector3>& Points() const { return index_.Points(); }
 

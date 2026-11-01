@@ -13,6 +13,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -78,6 +79,7 @@ namespace {
                      "  ubeconv-cli compare <a.nif> <b.nif>\n"
                      "  ubeconv-cli eyes <reference.nif> <nif> [<nif> ...]\n"
                      "  ubeconv-cli headfit <vanilla head.nif> <ube head.nif> <part.nif> <out.nif> [<fadeStart> <fadeEnd>]\n"
+                     "  ubeconv-cli expressions <vanilla head.nif> <vanilla.tri> <ube head.nif> <ube.tri> <out dir> <brows.nif> <brows.tri> [<part.nif> <part.tri> ...]\n"
                      "  ubeconv-cli clip --root <dir> [--root ...] <a.nif> [<b.nif>]\n"
                      "  ubeconv-cli dryrun --mo2 <instance> --profile <name> --data <game Data> --out <dir>"
                      " [--extra <Data-like dir> ...] [--limit N] [--only <path part>]\n"
@@ -648,6 +650,163 @@ namespace {
         if (part.Save(a.positional[3]) != 0) throw std::runtime_error("cannot save " + a.positional[3]);
         return 0;
     }
+
+    // Moves a FaceGen TRI's base and morph deltas into head-bone space. The engine applies a TRI by vertex index to its
+    // nif's largest shape, so the base becomes that shape's points; the TRI's own may differ a little (Expressive Facial
+    // Animation was made on another vanilla head, up to 1.2 units off). The skin to head-bone transform may rotate a
+    // little (the vanilla head), so deltas turn with it. Returns that transform for TriMorphsBack.
+    nifly::MatTransform TriToHeadBone(const std::string& nifPath, FaceTri& tri) {
+        constexpr float kMaxOff = 2.0f;
+        nifly::NifFile nif;
+        if (nif.Load(nifPath) != 0) throw std::runtime_error("cannot load " + nifPath);
+        auto* shape = LargestShape(nif);
+        const auto* skin = shape ? nif.GetVertsForShape(shape) : nullptr;
+        nifly::MatTransform toBone;
+        if (!skin || !nif.GetShapeTransformSkinToBone(shape, kHeadBone, toBone))
+            throw std::runtime_error(nifPath + ": no shape skinned to the head bone");
+        if (skin->size() != tri.verts.size()) throw std::runtime_error(nifPath + ": vertex count differs from its TRI");
+        for (std::size_t i = 0; i < tri.verts.size(); ++i) {
+            const auto off = tri.verts[i].DistanceTo((*skin)[i]);
+            if (off > kMaxOff)
+                throw std::runtime_error(std::format("{}: its TRI is not in the same vertex order (vertex {} is {:.3f} off)", nifPath, i, off));
+            tri.verts[i] = toBone.ApplyTransform((*skin)[i]);
+        }
+        for (auto& m : tri.morphs)
+            for (auto& d : m.deltas) d = toBone.ApplyTransformToDiff(d);
+        return toBone;
+    }
+
+    void TriMorphsBack(FaceTri& tri, const nifly::MatTransform& toBone) {
+        const auto toSkin = toBone.InverseTransform();
+        for (auto& m : tri.morphs)
+            for (auto& d : m.deltas) d = toSkin.ApplyTransformToDiff(d);
+    }
+
+    bool IsExpressionMorph(const std::string& name) { return name.starts_with("Dialogue") || name.starts_with("Mood"); }
+
+    float LargestMove(const std::vector<Vector3>& deltas) {
+        float most = 0.0f;
+        for (const auto& d : deltas) most = std::max(most, d.length());
+        return most;
+    }
+
+    // STATUS.md item 30: expressions on the UBE head. The tester's choice: happy and surprised come from a
+    // vanilla-topology head (Expressive Facial Animation), every UBE vertex taking the delta at its closest vanilla point
+    // facing the same way; the other Dialogue/Mood morphs stay UBE's. Parts (brows first, then lashes, mouth, eye rims)
+    // keep their own UBE morph plus the change of the UBE head under them, fading off the skin. Then the brows reach at
+    // least vanilla strength in surprise (0.80) and brow raise (0.41): such a morph is scaled on the head and every part
+    // alike, so nothing parts from the skin. Blink, phoneme, look and combat morphs stay UBE's. Writes the TRIs under
+    // <out dir> with their file names.
+    int ExpressionsCmd(const Args& a) {
+        if (a.positional.size() < 7 || (a.positional.size() - 5) % 2 != 0) return Usage();
+        constexpr float kMinDot = 0.3f, kFadeStart = 0.3f, kFadeEnd = 1.0f, kMaxScale = 3.0f;
+        constexpr std::size_t kNearest = 16;
+        constexpr std::array<std::string_view, 2> kTake{"Happy", "Surprise"};
+        constexpr std::array<std::pair<std::string_view, float>, 2> kBrowFloor{{{"Surprise", 0.80f}, {"BrowUp", 0.41f}}};
+        const auto has = [](const std::string& name, std::string_view word) { return name.find(word) != std::string::npos; };
+        const std::filesystem::path outDir = a.positional[4];
+        std::filesystem::create_directories(outDir);
+        auto vanillaTri = ReadFaceTri(a.positional[1]);
+        auto ubeTri = ReadFaceTri(a.positional[3]);
+        TriToHeadBone(a.positional[0], vanillaTri);
+        const auto ubeToBone = TriToHeadBone(a.positional[2], ubeTri);
+        const auto& vanillaBase = vanillaTri.verts;
+        const auto& ubeBase = ubeTri.verts;
+        const HeadSurface vanilla(vanillaBase, vanillaTri.tris), ube(ubeBase, ubeTri.tris);
+
+        std::vector<HeadBinding> bind(ubeBase.size());
+        std::vector<float> gap(ubeBase.size());
+        for (std::size_t i = 0; i < ubeBase.size(); ++i) {
+            Vector3 n;
+            ube.Height(ubeBase[i], &n);
+            bind[i] = vanilla.BindFacing(ubeBase[i], n, kMinDot, kNearest);
+            const auto& f = vanillaTri.tris[bind[i].tri];
+            gap[i] = (vanillaBase[f.p1] * bind[i].w[0] + vanillaBase[f.p2] * bind[i].w[1] + vanillaBase[f.p3] * bind[i].w[2]).DistanceTo(ubeBase[i]);
+        }
+        auto sorted = gap;
+        std::ranges::sort(sorted);
+        std::printf("UBE head %zu verts -> vanilla head %zu verts; gap to the bound point p50 %.3f p90 %.3f p99 %.3f max %.3f\n",
+                    ubeBase.size(), vanillaBase.size(), sorted[sorted.size() / 2], sorted[sorted.size() * 9 / 10],
+                    sorted[sorted.size() * 99 / 100], sorted.back());
+
+        // Head: the taken morphs, keeping UBE's own for the parts.
+        const std::vector<Vector3> zero(vanillaBase.size());
+        std::map<std::string, std::vector<Vector3>> before;  // name -> UBE's own head morph
+        for (auto& m : ubeTri.morphs) {
+            if (!IsExpressionMorph(m.name) || std::ranges::none_of(kTake, [&](auto w) { return has(m.name, w); })) continue;
+            const auto src = std::ranges::find(vanillaTri.morphs, m.name, &FaceMorph::name);
+            if (src == vanillaTri.morphs.end()) throw std::runtime_error("vanilla TRI lacks " + m.name);
+            before[m.name] = m.deltas;
+            // Per vertex the stronger of the two, blended smoothly: Expressive's smile does not lift the brows, UBE's
+            // does, and that lift stays.
+            const auto taken = FollowHead(bind, vanillaTri.tris, zero, src->deltas);
+            for (std::size_t i = 0; i < taken.size(); ++i) {
+                const float e = taken[i].length() * taken[i].length(), u = m.deltas[i].length() * m.deltas[i].length();
+                const float w = e + u > 0.0f ? e / (e + u) : 0.0f;
+                m.deltas[i] = taken[i] * w + m.deltas[i] * (1.0f - w);
+            }
+        }
+
+        // Parts follow the head's change.
+        struct Part {
+            std::filesystem::path file;
+            FaceTri tri;
+            nifly::MatTransform toBone;
+        };
+        std::vector<Part> parts;
+        for (std::size_t p = 5; p < a.positional.size(); p += 2) {
+            Part part{a.positional[p + 1], ReadFaceTri(a.positional[p + 1]), {}};
+            part.toBone = TriToHeadBone(a.positional[p], part.tri);
+            std::vector<HeadBinding> partBind;
+            std::size_t follow = 0;
+            for (const auto& v : part.tri.verts) {
+                partBind.push_back(ube.Bind(v, kFadeStart, kFadeEnd));
+                follow += partBind.back().follow > 0.0f;
+            }
+            for (auto& m : part.tri.morphs) {
+                const auto it = before.find(m.name);
+                if (it == before.end()) continue;
+                const auto now = std::ranges::find(ubeTri.morphs, m.name, &FaceMorph::name);
+                const auto add = FollowHead(partBind, ubeTri.tris, it->second, now->deltas);
+                for (std::size_t i = 0; i < add.size(); ++i) m.deltas[i] += add[i];
+            }
+            std::printf("%-30s %6zu verts, %6zu follow the head\n", part.file.filename().string().c_str(), part.tri.verts.size(), follow);
+            parts.push_back(std::move(part));
+        }
+
+        // Brow floors: one factor per morph, from the brows (the first part), on the head and every part.
+        std::printf("%-20s %5s %9s %9s %9s %9s %6s\n", "morph", "from", "head old", "head new", "brows", "brows new", "scale");
+        for (auto& m : ubeTri.morphs) {
+            const bool taken = before.contains(m.name);
+            const auto floor = std::ranges::find_if(kBrowFloor, [&](const auto& f) { return has(m.name, f.first); });
+            if (!IsExpressionMorph(m.name) && floor == kBrowFloor.end()) continue;
+            const auto& browMorphs = parts.front().tri.morphs;
+            const auto brow = std::ranges::find(browMorphs, m.name, &FaceMorph::name);
+            const float browMove = brow != browMorphs.end() ? LargestMove(brow->deltas) : 0.0f;
+            const float headOld = LargestMove(taken ? before[m.name] : m.deltas);
+            float scale = 1.0f;
+            if (floor != kBrowFloor.end() && browMove > 0.0f && browMove < floor->second) {
+                scale = std::min(floor->second / browMove, kMaxScale);
+                for (auto& d : m.deltas) d *= scale;
+                for (auto& part : parts) {
+                    const auto pm = std::ranges::find(part.tri.morphs, m.name, &FaceMorph::name);
+                    if (pm == part.tri.morphs.end()) continue;
+                    for (auto& d : pm->deltas) d *= scale;
+                }
+            }
+            std::printf("%-20s %5s %9.2f %9.2f %9.2f %9.2f %6.2f\n", m.name.c_str(), taken ? "expr" : "ube", headOld,
+                        LargestMove(m.deltas), browMove, browMove * scale, scale);
+        }
+
+        auto ubeOut = ubeTri;
+        TriMorphsBack(ubeOut, ubeToBone);
+        WriteFaceTri(outDir / std::filesystem::path(a.positional[3]).filename(), ubeOut);
+        for (auto& part : parts) {
+            TriMorphsBack(part.tri, part.toBone);
+            WriteFaceTri(outDir / part.file.filename(), part.tri);
+        }
+        return 0;
+    }
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -664,6 +823,7 @@ int main(int argc, char** argv) {
         if (cmd == "eyes") return EyesCmd(args);
         if (cmd == "clip") return ClipCmd(args);
         if (cmd == "headfit") return HeadFitCmd(args);
+        if (cmd == "expressions") return ExpressionsCmd(args);
         if (cmd == "dryrun") return DryRun(argc, argv);
         if (cmd == "morphs") return Morphs(argc, argv);
         return Usage();

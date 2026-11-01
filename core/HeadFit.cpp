@@ -129,6 +129,34 @@ HeadBinding HeadSurface::Bind(const Vector3& p, float fadeStart, float fadeEnd) 
     return b;
 }
 
+HeadBinding HeadSurface::BindFacing(const Vector3& p, const Vector3& normal, float minDot, std::size_t k) const {
+    const auto& v = index_.Points();
+    HeadBinding b;
+    float best = std::numeric_limits<float>::max();
+    for (const auto i : index_.Nearest(p, k)) {
+        for (const auto t : incident_[i]) {
+            const auto& f = tris_[t];
+            const auto w = ClosestOnTriangle(p, v[f.p1], v[f.p2], v[f.p3]);
+            auto n = normals_[f.p1] * w[0] + normals_[f.p2] * w[1] + normals_[f.p3] * w[2];
+            n.Normalize();
+            if (n.dot(normal) < minDot) continue;
+            const float d = (v[f.p1] * w[0] + v[f.p2] * w[1] + v[f.p3] * w[2]).DistanceTo(p);
+            if (d < best) {
+                best = d;
+                b.tri = t;
+                b.w = w;
+            }
+        }
+    }
+    b.follow = 1.0f;
+    if (best == std::numeric_limits<float>::max()) {
+        float d = 0.0f;
+        bool open = false;
+        Closest(p, b.tri, b.w, d, open);
+    }
+    return b;
+}
+
 std::vector<Vector3> FollowHead(const std::vector<HeadBinding>& bind, const std::vector<nifly::Triangle>& tris,
                                 const std::vector<Vector3>& from, const std::vector<Vector3>& to) {
     if (from.size() != to.size()) throw std::invalid_argument("FollowHead: the heads differ in vertex count");
