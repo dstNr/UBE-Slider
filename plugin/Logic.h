@@ -137,6 +137,19 @@ namespace UBEComp::Logic {
     // part the first default of its type. An invalid part without a default of its type stays.
     std::vector<std::size_t> HeadPartsToReplace(std::span<const HeadPartRef> current, std::span<const std::uint32_t> defaultTypes);
 
+    // STATUS.md item 32: the player wears copies of compatible foreign eyes and brows that use the UBE mesh; the
+    // records themselves stay untouched, so NPC heads keep mesh and TRI together.
+    enum class WornPart : std::uint8_t { kOther, kCompatible, kCopy };
+    enum class PartSwap : std::uint8_t { kToCopy, kToOriginal };
+    struct PartChange {
+        std::size_t pos = 0;
+        PartSwap swap = PartSwap::kToCopy;
+        bool operator==(const PartChange&) const = default;
+    };
+    // With the UBE head, compatible originals become copies; without (UBE off, male, beast form, or a save being
+    // written: saves keep only real records), copies become their originals.
+    std::vector<PartChange> PlayerPartChanges(std::span<const WornPart> worn, bool useCopies);
+
     // ArmorSelect's model-copy cache: ARMAs sharing a mesh can have different alternate textures, so the
     // copy belongs to the source model and the new path together.
     std::string ModelCacheKey(std::uintptr_t sourceModel, std::string_view path);

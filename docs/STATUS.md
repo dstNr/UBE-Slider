@@ -610,6 +610,35 @@ bestätigt markiert ist.
   Vertices von der FOD-Basis, auf 0,05 gerundet), nur bei Änderung: `DIAG face <Shape> <EDID> (<FormID>) ...`.
   Bewegt sich der Kopf (live > 0) und die Brauen bleiben bei 0, sind sie starr.
 
+### 32. NPC-Brauen und -Augen bewegen sich im UBE-Modus nicht (Entwurf gebaut, nicht eingebaut)
+
+- Bis v18 schrieb `Eyes::Sync` Modell- und TRI-Pfade der kompatiblen fremden Augen und Brauen in die Records selbst. Das
+  galt für alle Figuren. Die FaceGen-Köpfe der NPCs behalten aber ihr altes Mesh: 562 Frauenköpfe mit getauschten Brauen
+  (102/371/… Vertices gegen 501 der UBE-TRI) und 47 mit Vanilla-Augen (176 gegen 1892). Listen und Bericht:
+  NYA-Repo `berichte/2026-11-01-ube-brauen-augen-npc*`. Ob die Engine bei FaceGen-NPCs die TRI über den Record lädt, ist offen.
+- Entwurf (`plugin/Eyes.cpp`, `Logic::PlayerPartChanges`): Die Records bleiben unangetastet. Die Spielerin trägt mit
+  UBE-Kopf Laufzeit-Kopien ihrer kompatiblen Augen und Brauen (Form-Factory, generierte FormID, gleiche EditorID,
+  Texture Set des Originals, Modell und TRIs vom UBE-Standardteil). Die Kopie wird direkt in die Head-Part-Liste
+  geschrieben. Eine Wahl in RaceMenu (Original) tauscht `Eyes::Poll` im HeadFit-Tick (höchstens einmal je Sekunde, dann
+  Neuaufbau). Bei `kSaveGame` kommen die Originale in die Liste, einen Frame später wieder die Kopien. Spielstände
+  enthalten also nur echte Records.
+- Annahmen, im Spiel zu prüfen: generierte FormID reicht für Kopfaufbau und SKEE; `kSaveGame` kommt vor dem Schreiben des
+  Spielstands; RaceMenu setzt das Original nicht in jedem Frame neu.
+- Prüfpunkte zum Tausch beim Speichern (größtes Risiko, mit der Projektleitung abgestimmt):
+  - Autosave beim Zellwechsel und beim Schlafen, Quicksave im Kampf, Speichern direkt nach einer RaceMenu-Wahl: Der
+    Spielstand enthält nur Originale (DIAG face direkt nach dem Speichern, dann Laden).
+  - Einen so erstellten Spielstand ohne UBEComp-DLL laden: Die Spielerin trägt die Original-Teile, ohne Fehlermeldung.
+  - Kein sichtbares Flackern und kein Ruckler beim Speichern. Falls doch: Dauer messen (Log "copies back after the
+    save (… ms)"; fehlt die Zeile nach "originals in place for the save", trägt die Spielerin die Originale weiter).
+  - Ohne `kSaveGame` (Absturz, Alt+F4) entsteht kein Spielstand. Zu prüfen ist, dass jeder Weg, der einen Spielstand
+    schreibt (auch Autosave), `kSaveGame` vorher schickt. Sonst enthielte er Kopien.
+- DIAG face erweitert (`HeadFit.cpp`, `DiagFaces`): neben der Spielerin auch der Dialogpartner (`MenuTopicManager`
+  speaker, sonst lastSpeaker) und der Actor unter dem Fadenkreuz, je Zeile mit Rolle, Name und Ref-ID. Grenze 10000
+  Zeilen. Ziele im Spiel: Bei einem NPC mit getauschten Brauen (Liste im Bericht) zeigen Modell, TRI und FOD dieselbe
+  Vertexzahl, und `live` steigt im Dialog über 0. Bei der Spielerin zeigt die Brauen-Zeile die Kopie (andere FormID,
+  UBE-Mesh) und ebenfalls `live` > 0.
+- Einbau vor Start 5 freigegeben (Vorgabe des Nutzers: erst alles bauen, Tests danach), nur mit dem Ja des Nutzers.
+
 ## Nützliche Befehle
 
 ```

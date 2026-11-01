@@ -81,9 +81,11 @@ namespace {
                 UBEComp::TintSwap::RemapAfterLoad();
                 UBEComp::TintSwap::RegenerateFace();
             }
+        } else if (m->type == SKSE::MessagingInterface::kSaveGame) {
+            UBEComp::Eyes::BeforeSave();  // catches its own exceptions
         } else if (m->type == SKSE::MessagingInterface::kPreLoadGame) {
             UBEComp::TintSwap::RestoreMenuSwap();
-            // The load builds with the original eye paths; ReapplySkin swaps them again after the load.
+            // The save holds the original eye and brow parts; ReapplySkin gives the player the copies again.
             try {
                 UBEComp::Eyes::Reset();
             } catch (...) {

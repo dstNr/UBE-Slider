@@ -13,6 +13,7 @@
 #include <mutex>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace UBEComp::Eyes {
 
@@ -36,21 +37,32 @@ namespace UBEComp::Eyes {
         }
 
         // Field writes, not SetModel: the virtual setter of TESModelTextureSwap may touch the alternate textures.
-        // The model and TRI fields are written one after another: a loader thread building a from-parts NPC head in
-        // that microsecond window could pair the new mesh with an old TRI (engine notes §10.2/§10.3); accepted risk of the record swap.
+        // Only copies are written, never a record of the load order.
         void Write(RE::BGSHeadPart* part, const Paths& paths) {
             part->model = paths.model;
             for (std::size_t i = 0; i < paths.tris.size(); ++i) part->morphs[i].model = paths.tris[i];
         }
 
-        // Eyes (Spec C) and brows (STATUS.md item 26) take the same record swap; only the references differ.
+        // Eyes (Spec C) and brows (STATUS.md item 26) take the same copies; only the references differ.
         struct Kind {
             Type type;
-            const char* name;                                      // log noun
-            std::unordered_map<RE::BGSHeadPart*, Paths> originals;  // every compatible part, filled by Classify
-            const RE::BGSHeadPart* target = nullptr;               // the part whose paths are written now
+            const char* name;                                // log noun
+            std::unordered_set<const RE::BGSHeadPart*> compatible;  // every compatible part, filled by Classify
+            const RE::BGSHeadPart* target = nullptr;         // the UBE part whose paths the copies carry now
         };
         std::array<Kind, 2> g_kinds{{{Type::kEyes, "eye"}, {Type::kEyebrows, "brow"}}};
+
+        // STATUS.md item 32: the player's copies. Writing the records themselves (up to v18) also pointed NPC heads at
+        // UBE TRIs whose vertex count does not match the mesh in their FaceGen file (brows 102/371 against 501), so
+        // their brows and eyes did not move. A copy lives for the session and is reused; saves never hold one.
+        std::unordered_map<const RE::BGSHeadPart*, RE::BGSHeadPart*> g_copyOf;  // original -> copy
+        std::unordered_map<const RE::BGSHeadPart*, RE::BGSHeadPart*> g_originalOf;  // copy -> original
+
+        Kind* KindOf(const RE::BGSHeadPart* part) {
+            for (auto& kind : g_kinds)
+                if (kind.type == part->type.get()) return &kind;
+            return nullptr;
+        }
 
         // The UBE default part of the kind for the player's race and sex (Records::UbeDefaultPart); nullptr outside UBE mode or in beast form.
         const RE::BGSHeadPart* PlayerTarget(Type type) {
@@ -61,13 +73,74 @@ namespace UBEComp::Eyes {
             return Records::UbeDefaultPart(ube, npc->GetSex(), type);
         }
 
-        bool PlayerWears(const Kind& kind) {
+        // A runtime head part with every field of `original` but the target's mesh and TRIs. It keeps the EditorID:
+        // the engine finds a part's geometry by it (engine notes §10.1), and the original is never attached at the same
+        // time. [I] A generated FormID (FF...) is enough for the head build and for SKEE; to verify in game.
+        RE::BGSHeadPart* MakeCopy(const RE::BGSHeadPart* original, const RE::BGSHeadPart* target) {
+            auto* factory = RE::IFormFactory::GetConcreteFormFactoryByType<RE::BGSHeadPart>();
+            auto* copy = factory ? factory->Create() : nullptr;
+            if (!copy) return nullptr;
+            copy->SetFormID(RE::TESDataHandler::GetSingleton()->GetNextID(), false);
+            copy->SetFormEditorID(original->formEditorID.c_str());
+            copy->flags = original->flags;
+            copy->type = original->type;
+            for (auto* extra : original->extraParts) copy->extraParts.push_back(extra);
+            copy->textureSet = original->textureSet;  // the look of the chosen part stays
+            copy->color = original->color;
+            copy->validRaces = original->validRaces;
+            Write(copy, PathsOf(target));
+            return copy;
+        }
+
+        // Main thread, g_mutex held. Applies Logic::PlayerPartChanges to the player's worn parts by writing the head part
+        // array in place: ChangeHeadPart would also take extra parts in and out and mark the face changed, and the
+        // array keeps its size. True if a part changed.
+        bool SwapWorn(bool useCopies) {
             auto* player = RE::PlayerCharacter::GetSingleton();
             auto* npc = player ? player->GetActorBase() : nullptr;
-            for (std::int8_t i = 0; npc && npc->headParts && i < npc->numHeadParts; ++i) {
-                if (kind.originals.contains(npc->headParts[i])) return true;
+            if (!npc || !npc->headParts) return false;
+            std::vector<Logic::WornPart> worn;
+            for (std::int8_t i = 0; i < npc->numHeadParts; ++i) {
+                const auto* part = npc->headParts[i];
+                const auto* kind = part ? KindOf(part) : nullptr;
+                worn.push_back(!kind                           ? Logic::WornPart::kOther
+                               : g_originalOf.contains(part)   ? Logic::WornPart::kCopy
+                               : kind->compatible.contains(part) ? Logic::WornPart::kCompatible
+                                                               : Logic::WornPart::kOther);
             }
-            return false;
+            bool changed = false;
+            for (const auto& c : Logic::PlayerPartChanges(worn, useCopies)) {
+                auto*& slot = npc->headParts[c.pos];
+                if (c.swap == Logic::PartSwap::kToOriginal) {
+                    slot = g_originalOf.at(slot);
+                    changed = true;
+                    continue;
+                }
+                const auto* target = KindOf(slot)->target;
+                if (!target) continue;
+                auto& copy = g_copyOf[slot];
+                if (!copy) {
+                    copy = MakeCopy(slot, target);
+                    if (!copy) {
+                        logger::error("Eyes: cannot create a copy of {}, it keeps its own mesh", slot->formEditorID.c_str());
+                        g_copyOf.erase(slot);
+                        continue;
+                    }
+                    g_originalOf.emplace(copy, slot);
+                    logger::info("Eyes: copy of {} ({:08X}) on the UBE mesh as {:08X}", slot->formEditorID.c_str(),
+                                 slot->GetFormID(), copy->GetFormID());
+                }
+                slot = copy;
+                changed = true;
+            }
+            return changed;
+        }
+
+        bool WearsCopy() {
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            auto* npc = player ? player->GetActorBase() : nullptr;
+            return npc && npc->headParts &&
+                   std::any_of(npc->headParts, npc->headParts + npc->numHeadParts, [](const RE::BGSHeadPart* p) { return g_originalOf.contains(p); });
         }
 
         // `key` is the normalized mesh path (Logic::NormalizeMeshPath). nullopt if missing or unreadable.
@@ -100,7 +173,6 @@ namespace UBEComp::Eyes {
                 return;
             }
             std::unordered_map<std::string, bool> byMesh;  // normalized path -> matches a reference
-            std::size_t usable = 0;
             for (auto* part : parts) {
                 const char* model = part->GetModel();
                 if (!model || !*model) continue;
@@ -115,15 +187,12 @@ namespace UBEComp::Eyes {
                     }
                     it = byMesh.emplace(key, ok).first;
                 }
-                if (it->second) {
-                    kind.originals.emplace(part, PathsOf(part));
-                    ++usable;
-                }
+                if (it->second) kind.compatible.insert(part);
             }
             const auto compatible = std::ranges::count_if(byMesh, [](const auto& m) { return m.second; });
             const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
             logger::info("Eyes: {} meshes checked, {} compatible, {} {} head parts usable in UBE mode ({} ms)",
-                         byMesh.size(), compatible, usable, kind.name, ms);
+                         byMesh.size(), compatible, kind.compatible.size(), kind.name, ms);
         }
 
         // Brows on the UBE mesh keep their texture only through the part's texture set (the NIF's own textures
@@ -135,6 +204,8 @@ namespace UBEComp::Eyes {
             });
             return parts;
         }
+
+        std::chrono::steady_clock::time_point g_lastPollSwap;
     }  // namespace
 
     void Install() {
@@ -152,47 +223,89 @@ namespace UBEComp::Eyes {
     }
 
     bool UbeCompatible(const RE::BGSHeadPart* part) {
-        auto* p = const_cast<RE::BGSHeadPart*>(part);
-        return std::ranges::any_of(g_kinds, [p](const Kind& k) { return k.originals.contains(p); });
+        const std::lock_guard lock(g_mutex);
+        if (const auto it = g_originalOf.find(part); it != g_originalOf.end()) part = it->second;
+        return std::ranges::any_of(g_kinds, [part](const Kind& k) { return k.compatible.contains(part); });
     }
 
     bool OnUbeMesh(const RE::BGSHeadPart* part) {
-        auto* p = const_cast<RE::BGSHeadPart*>(part);
         const std::lock_guard lock(g_mutex);
-        return std::ranges::any_of(g_kinds, [p](const Kind& k) { return k.target && k.originals.contains(p); });
+        return g_originalOf.contains(part);
     }
 
     // ponytail: the target follows the player's sex at the last Sync; a sex change in RaceMenu without a race or UBE switch keeps the other sex's mesh until the next load.
     bool Sync() {
         try {
             const std::lock_guard lock(g_mutex);
-            bool rebuild = false;
+            bool retarget = false;
             for (auto& kind : g_kinds) {
                 const auto* target = PlayerTarget(kind.type);
-                if (target == kind.target || kind.originals.empty()) continue;
-                if (target) {
-                    const auto paths = PathsOf(target);
-                    for (auto& [part, original] : kind.originals) Write(part, paths);
-                } else {
-                    for (auto& [part, original] : kind.originals) Write(part, original);
-                }
+                if (target == kind.target) continue;
                 kind.target = target;
-                logger::info("Eyes: {} foreign {} head parts {}", kind.originals.size(), kind.name,
-                             target ? "use the UBE mesh" : "use their own mesh");
-                rebuild |= PlayerWears(kind);
+                retarget = true;
+                if (!target) continue;
+                // Existing copies follow the new target (race or sex change).
+                for (auto& [original, copy] : g_copyOf) {
+                    if (original->type.get() == kind.type) Write(copy, PathsOf(target));
+                }
             }
-            return rebuild;
+            const bool useCopies = std::ranges::any_of(g_kinds, [](const Kind& k) { return k.target; });
+            const bool swapped = SwapWorn(useCopies);
+            if (swapped || retarget) {
+                logger::info("Eyes: the player wears {} compatible eyes and brows", useCopies ? "UBE-mesh copies of" : "the original");
+            }
+            return swapped || (retarget && WearsCopy());  // a worn copy took a new target's paths
         } catch (...) {
             logger::error("Eyes: exception in Sync");
         }
         return false;
     }
 
+    bool Poll() {
+        try {
+            const std::lock_guard lock(g_mutex);
+            if (std::ranges::none_of(g_kinds, [](const Kind& k) { return k.target; })) return false;
+            // RaceMenu picks the original record; at most one swap per second, so a menu that sets the part again and
+            // again cannot make the head rebuild every frame.
+            const auto now = std::chrono::steady_clock::now();
+            if (now - g_lastPollSwap < std::chrono::seconds(1) || !SwapWorn(true)) return false;
+            g_lastPollSwap = now;
+            logger::info("Eyes: a newly chosen eye or brow part now uses its UBE-mesh copy");
+            return true;
+        } catch (...) {
+            logger::error("Eyes: exception in Poll");
+        }
+        return false;
+    }
+
+    void BeforeSave() {
+        try {
+            const std::lock_guard lock(g_mutex);
+            if (!SwapWorn(false)) return;
+            logger::info("Eyes: original eyes and brows in place for the save");
+        } catch (...) {
+            logger::error("Eyes: exception before the save");
+            return;
+        }
+        const auto start = std::chrono::steady_clock::now();
+        // [I] SKSE sends kSaveGame before the game writes the save (skse64 Hooks_SaveLoad.cpp, SaveGame_Hook), and the
+        // game writes the player's change form within that call; the task runs a frame later, so the copies come back
+        // after the save. The 3D keeps showing the copies in between.
+        SKSE::GetTaskInterface()->AddTask([start] {
+            try {
+                const std::lock_guard lock(g_mutex);
+                if (std::ranges::any_of(g_kinds, [](const Kind& k) { return k.target; }) && SwapWorn(true)) {
+                    logger::info("Eyes: UBE-mesh copies back after the save ({} ms)",
+                                 std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count());
+                }
+            } catch (...) {
+                logger::error("Eyes: exception after the save");
+            }
+        });
+    }
+
     void Reset() {
         const std::lock_guard lock(g_mutex);
-        for (auto& kind : g_kinds) {
-            for (auto& [part, original] : kind.originals) Write(part, original);
-            kind.target = nullptr;
-        }
+        for (auto& kind : g_kinds) kind.target = nullptr;  // the loaded save holds originals; Sync decides again
     }
 }

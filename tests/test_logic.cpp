@@ -268,6 +268,16 @@ TEST(HeadPartsToReplace_OnlyPartsInvalidForTheNewRace) {
     CHECK(HeadPartsToReplace(vampire, std::span<const std::uint32_t>{}).empty());
 }
 
+TEST(PlayerPartChanges_CopiesOnlyWithTheUbeHead) {
+    using enum WornPart;
+    const std::array<WornPart, 4> worn{kOther, kCompatible, kCopy, kCompatible};
+    CHECK(PlayerPartChanges(worn, true) ==
+          (std::vector<PartChange>{{1, PartSwap::kToCopy}, {3, PartSwap::kToCopy}}));
+    CHECK(PlayerPartChanges(worn, false) == (std::vector<PartChange>{{2, PartSwap::kToOriginal}}));
+    const std::array<WornPart, 1> none{kOther};
+    CHECK(PlayerPartChanges(none, true).empty());
+}
+
 TEST(HideInRaceMenu_OnlyTheActiveHeadInTheLists) {
     constexpr std::uint32_t kEyes = 2, kHair = 3, kBrows = 6;
     CHECK(HideInRaceMenu(true, kBrows, false, false, false));   // UBE on: HPH brows hidden

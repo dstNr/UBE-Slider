@@ -240,9 +240,9 @@ namespace UBEComp::HeadFit {
             return it != g_fits.end() ? it->second : nullptr;
         }
 
-        Parts PlayerParts(RE::PlayerCharacter* player) {
+        Parts PlayerParts(RE::Actor* actor) {
             Parts parts;
-            auto* npc = player->GetActorBase();
+            auto* npc = actor->GetActorBase();
             for (std::int8_t i = 0; npc->headParts && i < npc->numHeadParts; ++i) Collect(npc->headParts[i], parts);
             return parts;
         }
@@ -317,11 +317,12 @@ namespace UBEComp::HeadFit {
         // counts (ubeconv::CombineMoves): most sliders morph head and brows alike, the sum moved the brows twice. While RaceMenu is open, only new parts get a full fit, so the parts do not jump at every pause
         // of a slider; the others get it once the menu is closed. The full fit runs on the ticker thread once the head
         // has held still for 200 ms. Called each tick and right after every slider morph (ApplySliderMorphHook).
-        // DIAG (STATUS.md item 31): brows seemed rigid in dialogue and SexLab scenes. Every 2 s, per face part of the
-        // player: head part, model and TRI paths with the vertex counts of shape, FOD and each TRI, and the live
-        // expression amount (largest distance of the drawn vertices from the FOD base). Logged when a line changes.
+        // DIAG (STATUS.md items 31, 32): brows seemed rigid in dialogue and SexLab scenes. Every 2 s, per face part of the
+        // player, the dialogue partner and the actor under the crosshair: head part, model and TRI paths with the vertex
+        // counts of shape, FOD and each TRI, and the live expression amount (largest distance of the drawn vertices from
+        // the FOD base). Logged when a line changes.
         std::chrono::steady_clock::time_point g_diagFaceAt;
-        std::unordered_map<std::string, std::string> g_diagFaceLast;  // child name -> last line
+        std::unordered_map<std::string, std::string> g_diagFaceLast;  // actor and child name -> last line
         std::unordered_map<std::string, std::string> g_triCounts;     // TRI key -> "n" or "?"
         int g_diagFaceLines = 0;
 
@@ -336,13 +337,11 @@ namespace UBEComp::HeadFit {
             return std::format("'{}' {}", path, it->second);
         }
 
-        void DiagFace(RE::PlayerCharacter* player) {
-            const auto now = std::chrono::steady_clock::now();
-            if (g_diagFaceLines >= 3000 || now - g_diagFaceAt < std::chrono::seconds(2)) return;
-            g_diagFaceAt = now;
-            auto* face = player && player->GetActorBase() ? player->GetFaceNode() : nullptr;
+        void DiagFace(RE::Actor* actor, std::string_view role) {
+            auto* face = actor && actor->GetActorBase() ? actor->GetFaceNode() : nullptr;
             if (!face) return;
-            const auto parts = PlayerParts(player);
+            const auto who = std::format("{} {} ({:08X})", role, actor->GetDisplayFullName(), actor->GetFormID());
+            const auto parts = PlayerParts(actor);
             for (auto& child : face->GetChildren()) {
                 const auto it = child ? parts.find(child->name.c_str()) : parts.end();
                 if (it == parts.end()) continue;
@@ -373,11 +372,31 @@ namespace UBEComp::HeadFit {
                                               TriText(part->morphs[RE::BGSHeadPart::MorphIndices::kDefaultMorph].model.c_str()),
                                               TriText(part->morphs[RE::BGSHeadPart::MorphIndices::kChargenMorph].model.c_str()),
                                               fod ? std::to_string(fod->vertexCount) : "-", live);
-                auto& last = g_diagFaceLast[child->name.c_str()];
+                auto& last = g_diagFaceLast[std::format("{:08X} {}", actor->GetFormID(), child->name.c_str())];
                 if (line == last) continue;
                 last = line;
                 ++g_diagFaceLines;
-                logger::info("DIAG face {}", line);
+                logger::info("DIAG face {} | {}", who, line);
+            }
+        }
+
+        void DiagFaces() {
+            const auto now = std::chrono::steady_clock::now();
+            if (g_diagFaceLines >= 10000 || now - g_diagFaceAt < std::chrono::seconds(2)) return;
+            g_diagFaceAt = now;
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            DiagFace(player, "player");
+            RE::Actor* speaker = nullptr;
+            if (auto* topics = RE::MenuTopicManager::GetSingleton()) {
+                auto ref = topics->speaker.get();
+                if (!ref) ref = topics->lastSpeaker.get();
+                speaker = ref ? ref->As<RE::Actor>() : nullptr;
+                if (speaker && speaker != player) DiagFace(speaker, "speaker");
+            }
+            if (auto* pick = RE::CrosshairPickData::GetSingleton()) {
+                const auto ref = pick->GetActiveTarget().get();
+                auto* target = ref ? ref->As<RE::Actor>() : nullptr;
+                if (target && target != player && target != speaker) DiagFace(target, "crosshair");
             }
         }
 
@@ -385,7 +404,8 @@ namespace UBEComp::HeadFit {
         void Tick() {
             g_queued = false;
             try {
-                DiagFace(RE::PlayerCharacter::GetSingleton());  // DIAG
+                DiagFaces();  // DIAG
+                if (Eyes::Poll()) BodySwap::Rebuild3D();  // a part chosen in RaceMenu takes its UBE-mesh copy
                 auto* ui = RE::UI::GetSingleton();
                 const bool wasMenu = g_raceMenu;  // DIAG
                 g_raceMenu = ui && ui->IsMenuOpen(RE::RaceSexMenu::MENU_NAME);

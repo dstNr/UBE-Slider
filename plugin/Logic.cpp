@@ -297,6 +297,15 @@ namespace UBEComp::Logic {
         return out;
     }
 
+    std::vector<PartChange> PlayerPartChanges(std::span<const WornPart> worn, bool useCopies) {
+        std::vector<PartChange> out;
+        const auto from = useCopies ? WornPart::kCompatible : WornPart::kCopy;
+        for (std::size_t i = 0; i < worn.size(); ++i) {
+            if (worn[i] == from) out.push_back({i, useCopies ? PartSwap::kToCopy : PartSwap::kToOriginal});
+        }
+        return out;
+    }
+
     std::string ModelCacheKey(std::uintptr_t sourceModel, std::string_view path) {
         // Hex has no '|', so the key is unambiguous.
         return std::format("{:X}|{}", sourceModel, path);
