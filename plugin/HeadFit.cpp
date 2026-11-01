@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <format>
 #include <memory>
 #include <mutex>
@@ -316,10 +317,75 @@ namespace UBEComp::HeadFit {
         // counts (ubeconv::CombineMoves): most sliders morph head and brows alike, the sum moved the brows twice. While RaceMenu is open, only new parts get a full fit, so the parts do not jump at every pause
         // of a slider; the others get it once the menu is closed. The full fit runs on the ticker thread once the head
         // has held still for 200 ms. Called each tick and right after every slider morph (ApplySliderMorphHook).
+        // DIAG (STATUS.md item 31): brows seemed rigid in dialogue and SexLab scenes. Every 2 s, per face part of the
+        // player: head part, model and TRI paths with the vertex counts of shape, FOD and each TRI, and the live
+        // expression amount (largest distance of the drawn vertices from the FOD base). Logged when a line changes.
+        std::chrono::steady_clock::time_point g_diagFaceAt;
+        std::unordered_map<std::string, std::string> g_diagFaceLast;  // child name -> last line
+        std::unordered_map<std::string, std::string> g_triCounts;     // TRI key -> "n" or "?"
+        int g_diagFaceLines = 0;
+
+        std::string TriText(const char* path) {
+            if (!path || !*path) return "-";
+            const auto key = Logic::NormalizeMeshPath(path);
+            auto it = g_triCounts.find(key);
+            if (it == g_triCounts.end()) {
+                const auto n = GameFiles::TriVertexCount(key);
+                it = g_triCounts.emplace(key, n ? std::to_string(*n) : "?").first;
+            }
+            return std::format("'{}' {}", path, it->second);
+        }
+
+        void DiagFace(RE::PlayerCharacter* player) {
+            const auto now = std::chrono::steady_clock::now();
+            if (g_diagFaceLines >= 3000 || now - g_diagFaceAt < std::chrono::seconds(2)) return;
+            g_diagFaceAt = now;
+            auto* face = player && player->GetActorBase() ? player->GetFaceNode() : nullptr;
+            if (!face) return;
+            const auto parts = PlayerParts(player);
+            for (auto& child : face->GetChildren()) {
+                const auto it = child ? parts.find(child->name.c_str()) : parts.end();
+                if (it == parts.end()) continue;
+                const auto* part = it->second;
+                auto* geo = child->AsDynamicTriShape();
+                std::uint32_t verts = 0;
+                if (auto* tri = child->AsTriShape()) verts = tri->GetTrishapeRuntimeData().vertexCount;
+                auto* fod = geo ? geo->GetExtraData<RE::BSFaceGenBaseMorphExtraData>("FOD") : nullptr;
+                std::string live = "-";
+                if (geo && fod && fod->vertexData && verts && fod->vertexCount == verts) {
+                    auto& dyn = geo->GetDynamicTrishapeRuntimeData();
+                    RE::BSSpinLockGuard guard(dyn.lock);
+                    const auto stride = dyn.dynamicData ? dyn.dataSize / verts : 0;
+                    if (stride >= 12) {
+                        float most = 0.0f;
+                        const auto* bytes = static_cast<const std::uint8_t*>(dyn.dynamicData);
+                        for (std::uint32_t i = 0; i < verts; ++i) {
+                            const auto* p = reinterpret_cast<const float*>(bytes + std::size_t(i) * stride);
+                            most = std::max(most, RE::NiPoint3(p[0], p[1], p[2]).GetDistance(fod->vertexData[i]));
+                        }
+                        live = std::format("{:.2f}", std::round(most * 20.0f) / 20.0f);
+                    }
+                }
+                const auto line = std::format("{} {} ({:08X}) type {} model '{}' {} | race {} | expr {} | chargen {} | fod {} | live {}",
+                                              child->name.c_str(), part->GetFormEditorID(), part->GetFormID(),
+                                              static_cast<int>(part->type.get()), part->GetModel() ? part->GetModel() : "", verts,
+                                              TriText(part->morphs[RE::BGSHeadPart::MorphIndices::kRaceMorph].model.c_str()),
+                                              TriText(part->morphs[RE::BGSHeadPart::MorphIndices::kDefaultMorph].model.c_str()),
+                                              TriText(part->morphs[RE::BGSHeadPart::MorphIndices::kChargenMorph].model.c_str()),
+                                              fod ? std::to_string(fod->vertexCount) : "-", live);
+                auto& last = g_diagFaceLast[child->name.c_str()];
+                if (line == last) continue;
+                last = line;
+                ++g_diagFaceLines;
+                logger::info("DIAG face {}", line);
+            }
+        }
+
         int g_diagLines = 0;  // DIAG
         void Tick() {
             g_queued = false;
             try {
+                DiagFace(RE::PlayerCharacter::GetSingleton());  // DIAG
                 auto* ui = RE::UI::GetSingleton();
                 const bool wasMenu = g_raceMenu;  // DIAG
                 g_raceMenu = ui && ui->IsMenuOpen(RE::RaceSexMenu::MENU_NAME);

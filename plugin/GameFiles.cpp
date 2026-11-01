@@ -2,7 +2,9 @@
 
 #include "Seh.h"
 
+#include <cstring>
 #include <sstream>
+#include <string_view>
 #include <stdexcept>
 #include <vector>
 
@@ -33,5 +35,17 @@ namespace UBEComp::GameFiles {
                 if (nif.Load(in) != 0) throw std::runtime_error("not a nif");
             },
             error);
+    }
+
+    std::optional<std::uint32_t> TriVertexCount(const std::string& key) {
+        RE::BSResourceNiBinaryStream stream("meshes\\" + key);
+        if (!stream.good()) return std::nullopt;
+        char head[12]{};
+        const auto before = stream.tell();
+        stream.read(head, sizeof head);
+        if (stream.tell() - before != sizeof head || std::string_view(head, 8) != "FRTRI003") return std::nullopt;
+        std::uint32_t count = 0;
+        std::memcpy(&count, head + 8, sizeof count);
+        return count;
     }
 }

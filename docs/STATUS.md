@@ -446,7 +446,7 @@ bestätigt markiert ist.
 - Fix (`papyrus/UBEComp_RaceMenu.psc`): `OnSliderRequest` leert zuerst den eigenen Slider-Puffer
   (`FlushBuffer(BUFFER_SLIDERS)`), dann wird genau ein Regler hinzugefügt.
 
-### 22. NPCs mit fester UBE-Rasse sind nackt (Fix im Spiel zu bestätigen)
+### 22. NPCs mit fester UBE-Rasse sind nackt (Fix wirkt nicht, siehe Punkt 29)
 
 - Gemeldet 2026-10-27 aus der SotN-Session: 57 NPCs aus `SotN - YI GMS Appearance.esp` / `UBE YI GMS ALTER.esp` haben
   UBE-Rassen im Basis-Record (z. B. `00UBE_NordRace`), etwa Lydia, Aela und Serana.
@@ -505,7 +505,7 @@ bestätigt markiert ist.
 - Grenzen: `bNpcs=0` oder `bEnabled=0` entfernt bei NPCs keine schon gesetzten Morphs (sie stehen im Spielstand).
   Bei vielen geladenen UBE-NPCs dauert eine Runde länger (2 pro 250 ms).
 
-### 25. Halsnaht bei fast jeder Rüstung im neuen Spiel (Diagnose im Spiel)
+### 25. Halsnaht bei fast jeder Rüstung im neuen Spiel (Fix im Spiel zu testen)
 
 - Tester 2026-10-31 (neues Spiel 14:03): Halsnaht, „sobald ich die meisten Armor oder clothes anziehe“. Jede erste
   Umrechnung endet mit `engine load … failed (1)` (Punkt 13), also trägt die Spielerin bis zum nächsten Start das
@@ -519,6 +519,24 @@ bestätigt markiert ist.
 - Danach je nach Befund: Win32 sieht sie nicht → ohne Umbenennen schreiben; nur die Engine nicht → feste, beim Start
   vorhandene Dateinamen (Platzhalter) oder Neuladen nach dem Laden eines Spielstands; Main-Thread ok → dort laden.
   Rückfall: Vorab-Umrechnung im CLI, solange das Spiel aus ist.
+- Befund 2026-10-31 15:26 (Fellrüstung): Die Dateien liegen in `overwrite\meshes\!UBEGen\…`, Win32 sieht und öffnet sie
+  (`attributes true, opens true`), die Engine scheitert aber auch auf dem Main-Thread nach 0, 10 und 60 s (`failed (1)`).
+  Kein Schreib- oder Zeitproblem. Offen: Merkt sich die Engine den ersten Fehlschlag (erstes Laden lief auf dem
+  Worker), oder sieht sie grundsätzlich nur Dateien, die beim Start da waren?
+- Probe 2026-10-31 (Start 15:48): Zwei beim Laden der Daten neu angelegte Kopien einer UBE-Mesh scheitern beide mit
+  `failed (1)`, auch beim allerersten Laden auf dem Main-Thread. Ursache damit: Die Engine sieht nur Loose-Dateien, die
+  beim Spielstart schon da waren. Der Worker-Thread war es nicht.
+- Fix (umgesetzt, im Spiel zu testen; `plugin/AutoConvert.cpp`): Slots. Bei jedem Start notiert AutoConvert die
+  vollständigen Slots unter `!UBEGen\_slots\` (je `sNNN_0.nif`, `sNNN_1.nif`, `sNNN.nif`, `sNNN.tri`, 64 Stück) und legt
+  fehlende als Platzhalter (leere Nif, leere Tri) für den nächsten Start an. Eine Umrechnung der Sitzung schreibt wie
+  bisher ihre gestempelten Dateien und kopiert sie zusätzlich in den nächsten freien Slot, mit BODYTRI auf die Slot-Tri.
+  Lädt die Engine den Slot (`AutoConvert: engine load of !UBEGen\_slots\…: ok`), zeigt die Rüstung ihn sofort; ab dem
+  nächsten Start übernehmen die gestempelten Dateien. Jeder Slot dient einmal pro Sitzung (die Engine hält Modelle nach
+  Pfad). Log beim Start: `AutoConvert: N slots for conversions in this session, M slot files laid out for the next start`.
+- Grenzen: Im ersten Start nach dem Einbau gibt es noch keine Slots (Naht wie bisher). Mehr als 64 neue Umrechnungen
+  in einer Sitzung: der Rest wie bisher bis zum nächsten Start (`no slot left`). Ob das Überschreiben einer beim Start
+  vorhandenen Datei wirkt, zeigt erst der Test.
+- Die Diagnose (`DiagVisibility`, `DiagProbe`) ist entfernt; `PrepareSlots` löscht `!UBEGen\_diag\`.
 
 ### 26. Fremde Augenbrauen sinken bei Mimik in den UBE-Kopf (umgesetzt, im Spiel zu testen)
 
@@ -534,10 +552,69 @@ bestätigt markiert ist.
   (meist 3D-Khajiit-Brauen) bleiben bei HeadFit. Wie bei den Augen trifft der Tausch im UBE-Modus auch NPCs ohne
   FaceGen, die diese Brauen tragen (Kopf aus Teilen).
 
+### 27. Schmiedeschürze wird nie umgerechnet (eingebaut, im Spiel zu testen)
+
+- Lauf 3 Start 2 (2026-11-01): `clothes\blacksmith\f\torso_1.nif up to date (failed before), skipped`. Die Shape
+  `Apron01Down` hat `textures\clothes\blacksmith\f\BlacksmithFemaleBody.dds`; `IsBodyTexture` suchte „femalebody“
+  irgendwo im Pfad, die Prüfung „schon UBE“ hielt die Schürze für einen UBE-Körper und trug sie als `failed` ein.
+- Fix (`core/Mesh.cpp`): Körpertextur nur, wenn der Dateiname mit `femalebody`/`femalehands` beginnt oder der Pfad
+  unter `actors\character\` bzw. `!UBE\` liegt (Argonier-Haut bleibt erkannt). `kConverterVersion` 18, damit der
+  `failed`-Eintrag neu umgerechnet wird; alle anderen Einträge rechnet AutoConvert dabei einmal neu um.
+- Dry-Run: `clothes\blacksmith\f\torso` und `torsoa` jetzt `converted` (Projekt „DH 3BA Blacksmith Outfit“).
+
+### 28. Umgerechnet wird die Vanilla-Rüstung statt des Replacers (eingebaut, im Spiel zu testen)
+
+- Tester 2026-11-01: „nach dem Umrechnen ist es die default Vanilla rüstung“, z. B. Leder. Manifest:
+  `armor\studded\female\body_0.nif <- ShapeData\3BA Vanilla\Body\3BA Leather.nif`, obwohl „Somewhere in Between - 3BA
+  Armor compilation replacer“ (`DH 3BA Leather armor`) dasselbe Mesh baut und das Spielmesh aus diesem Projekt stammt.
+- Ursache: `PickProject` nahm das erste 3BA-Projekt des Ausgabepfads in Verzeichnisreihenfolge („3BA Vanilla …“ vor
+  „DH …“).
+- Fix (`Logic::PickProject`, Plugin und `dryrun`): unter den vorhandenen Projekten das mit den meisten Shape-Namen des
+  gebauten Spielmeshs, dann 3BA, dann das erste. Ohne loses Spielmesh wie bisher. Die geänderte Quelle rechnet über das
+  Manifest neu um. Dry-Run Leder: Projekt „DH 3BA Leather armor“, 30 Shapes (Jacket, Trousers, Belt …).
+
+### 29. YI-NPCs ganz nackt (DIAG eingebaut, wartet auf Start 3)
+
+- Lauf 3 Start 2: Adrianne Avenicci und laut Tester alle YI-NPCs ganz nackt, auch ohne Schuhe. Punkt 22 greift laut Log
+  (`ArmorSelect: Blacksmith's Apron … NPCs of that race wear the ImperialRace addon`), Schuhe umgerechnet (Slot s016).
+  RCS lädt die `UBE-*.json` inzwischen (8 Rüstungsrassen, Hook auf `IsValidRace`). Ursache offen.
+- DIAG (`plugin/Figure.cpp` `DiagNpc`): Für jede von Figure geprüfte NPC-Frau pro belegtem Biped-Slot Item, ARMA, Modellpfad
+  und das geladene 3D mit allen Shapes (`c` = gecullt), bei Änderung: `DIAG npc <Name> (<FormID>): race …: | s32 …`.
+  Zeigt, ob die Kleidung im Biped fehlt, ohne 3D bleibt oder geladen, aber unsichtbar ist.
+
+### 30. Mimik auf dem UBE-Kopf wirkt schwach (TRIs gebaut, nicht eingebaut)
+
+- Tester Lauf 3: Gesichtsausdrücke kaum sichtbar. Im Dialog steuert Better Facial Animations die Mimik aus dem Audio und
+  bekam bisher keine Emotion (Leitung, SentimentAnalysis=1 gesetzt); die TRIs wirken vor allem bei SexLab/MFG, Moods, Idles.
+- Messung (größter Vertex-Weg): Expressive Facial Animation ist nicht stärker als Vanilla, meist schwächer; UBE liegt in
+  derselben Größe. Schwächer als Vanilla ist UBE bei Happy (Kopf 0,30 gegen 0,65), Surprise (0,48 gegen 0,79; Brauen
+  0,29 gegen 0,80) und BrowUp (Brauen 0,27 gegen 0,41). Wut, Angst und Grübeln sind bei UBE stärker.
+- Entscheid Nutzer: je Morph den stärkeren, Happy und Surprise von Expressive, Brauen mindestens Vanilla bei Surprise und
+  BrowUp, Mund, Wimpern und Augenränder ziehen mit.
+- `ubeconv-cli expressions`: bindet jeden UBE-Vertex an den nächsten gleich gerichteten Punkt des Vanilla-Kopfs (Lücke
+  p50 0,10, p99 0,86). Happy/Surprise: je Vertex weich zum stärkeren Delta gemischt (Gewicht |e|²/(|e|²+|u|²)), sonst
+  verlöre das Lächeln UBEs Brauen-Hebung (Brauen 0,29 → 0,04). Teile bekommen ihren UBE-Morph plus die Änderung des Kopfs
+  unter ihnen. Brauen-Untergrenzen: ein Faktor je Morph auf Kopf und allen Teilen (Surprise ×1,5, BrowUp ×1,53). Basis ist
+  jeweils das Nif nach Vertex-Index (die Expressive-TRI wurde auf einem anderen Vanilla-Kopf gebaut, bis 1,2 Einheiten
+  Abweichung), in Kopf-Bone-Raum samt der kleinen Drehung des Vanilla-Kopfs.
+- Ergebnis: Kopf Surprise 0,80, MoodHappy 0,59, BrowUp 0,41; Brauen Surprise 0,80, Happy 0,29 (wie bisher).
+- Lesefehler behoben: `ReadFaceTri` las x und z vertauscht (Reihenfolge von Funktionsargumenten ist nicht festgelegt).
+- Einbau erst, wenn DIAG face (Punkt 31) zeigt, dass die Brauen grundsätzlich reagieren. Vorher Sichtprüfung in Blender.
+
+### 31. Brauen wirken im Dialog und in SexLab-Szenen starr (DIAG gebaut, nicht eingebaut)
+
+- Tester: Brauen bewegen sich in Dialogen und SexLab-Szenen kaum. Der Brauen-Tausch (Punkt 26) setzt Modell und alle drei
+  TRI-Pfade zusammen; UBE-Brauen-Mesh und -TRI haben je 501 Vertices, die TRI hat alle Mimik-Morphs. Ursache offen.
+- DIAG (`plugin/HeadFit.cpp` `DiagFace`): alle 2 s je Gesichtsteil der Spielerin Head Part, Modell mit Vertex-Zahl, die
+  drei TRI-Pfade mit der Vertex-Zahl aus der Datei, FOD-Vertex-Zahl und der Live-Ausschlag (größter Abstand der gezeichneten
+  Vertices von der FOD-Basis, auf 0,05 gerundet), nur bei Änderung: `DIAG face <Shape> <EDID> (<FormID>) ...`.
+  Bewegt sich der Kopf (live > 0) und die Brauen bleiben bei 0, sind sie starr.
+
 ## Nützliche Befehle
 
 ```
 ubeconv-cli inspect <nif|tri>
+ubeconv-cli expressions <vanilla head.nif> <vanilla.tri> <ube head.nif> <ube.tri> <out dir> <brows.nif> <brows.tri> [<part.nif> <part.tri> ...]
 ubeconv-cli bones <nif> [max height]
 ubeconv-cli morphclip <nif> <tri> [value | <preset.xml> [weight]]
 ubeconv-cli morphs --mo2 <instance> --profile <name> --data <game Data> --preset <3BA preset.xml> [--weight W] [--refit] --out <UBE preset.xml>
