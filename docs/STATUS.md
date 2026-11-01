@@ -452,7 +452,7 @@ bestätigt markiert ist.
   UBE-Rassen im Basis-Record (z. B. `00UBE_NordRace`), etwa Lydia, Aela und Serana.
 - Ursache: In der Ladeliste nennen nur 35 ARMAs eine UBE-Rasse (UBE-Körperteile, YI-Haut, 3BBB UBE patch,
   SOS-Addon), keine Kleidung oder Rüstung. `00UBE_NordRace` hat keine ArmorRace. Die RCS-Dateien `UBE-*.json`
-  (`N.Y.A - Overwrite Output v2\SKSE\Plugins\rcs`) sind ungültiges JSON (Komma vor `}`), RCS liest sie nicht
+  (`SotN - Overwrite Output v2\SKSE\Plugins\rcs`, früher `N.Y.A - …`) sind ungültiges JSON (Komma vor `}`), RCS liest sie nicht
   (`race-compatibility.log`: `Failed to read file for "expected_quote"`). Inhaltlich setzen sie die Rüstungsrasse
   ohnehin auf die UBE-Rasse selbst. ArmorSelect galt nur für die Spielfigur.
 - Fix (`9f16189`, `plugin/ArmorSelect.cpp`, `plugin/Records.cpp`): Hat eine Rüstung kein ARMA für die UBE-Rasse
