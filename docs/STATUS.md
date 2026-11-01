@@ -582,7 +582,7 @@ bestätigt markiert ist.
   und das geladene 3D mit allen Shapes (`c` = gecullt), bei Änderung: `DIAG npc <Name> (<FormID>): race …: | s32 …`.
   Zeigt, ob die Kleidung im Biped fehlt, ohne 3D bleibt oder geladen, aber unsichtbar ist.
 
-### 30. Mimik auf dem UBE-Kopf wirkt schwach (TRIs gebaut, nicht eingebaut)
+### 30. Mimik auf dem UBE-Kopf wirkt schwach (TRIs eingebaut 2026-11-01, im Spiel ungetestet)
 
 - Tester Lauf 3: Gesichtsausdrücke kaum sichtbar. Im Dialog steuert Better Facial Animations die Mimik aus dem Audio und
   bekam bisher keine Emotion (Leitung, SentimentAnalysis=1 gesetzt); die TRIs wirken vor allem bei SexLab/MFG, Moods, Idles.
@@ -599,7 +599,15 @@ bestätigt markiert ist.
   Abweichung), in Kopf-Bone-Raum samt der kleinen Drehung des Vanilla-Kopfs.
 - Ergebnis: Kopf Surprise 0,80, MoodHappy 0,59, BrowUp 0,41; Brauen Surprise 0,80, Happy 0,29 (wie bisher).
 - Lesefehler behoben: `ReadFaceTri` las x und z vertauscht (Reihenfolge von Funktionsargumenten ist nicht festgelegt).
-- Einbau erst, wenn DIAG face (Punkt 31) zeigt, dass die Brauen grundsätzlich reagieren. Vorher Sichtprüfung in Blender.
+- Sichtprüfung 2026-11-01 (Blender, Kopf mit Brauen, Wimpern, Mund und Augenhüllen; neutral, alt, neu): keine Fehler.
+  Basen identisch, geändert nur Mood/DialogueSurprise, Mood/DialogueHappy und BrowUpLeft/Right. Brauen und Wimpern
+  bleiben auf der Haut (Abstand zum Kopf ≤ 0,04 wie neutral). Nebenwirkung: Die Augenhüllen (outer, shadows, wetness)
+  bewegen sich bei Surprise und Happy bis 0,11 mit, vorher bis 0,08. Im Bild ist das nicht sichtbar.
+- Eingebaut vor Start 5 mit Ja des Nutzers: 7 TRIs in `mods\UBEComp\meshes\!UBE\` (Head, Brows, Lashes, Mouth, Eyes). Sie
+  überdecken die losen Dateien von UBE 2.0. Erzeugt mit dem `expressions`-Befehl unten, der Vanilla-Kopf aus Expressive
+  Facegen Morphs SE, die TRI aus Expressive Facial Animation -Female Edition-. Rücknahme: die 7 Dateien löschen. Das gilt
+  für alle Frauen mit UBE-Kopf, auch für NPCs. Prüfpunkt: Die Mimik ist in SexLab/MFG und bei Moods sichtbar stärker, die
+  Brauen heben sich bei Überraschung, nichts sticht an Lidern und Mund durch.
 
 ### 31. Brauen wirken im Dialog und in SexLab-Szenen starr (DIAG gebaut, nicht eingebaut)
 
