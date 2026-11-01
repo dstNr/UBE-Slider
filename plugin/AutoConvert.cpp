@@ -8,15 +8,15 @@
 
 #include "ubeconv.h"
 
-#include <Windows.h>
-
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <cwctype>
 #include <deque>
 #include <format>
 #include <fstream>
+#include <future>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
@@ -42,6 +42,7 @@ namespace UBEComp::AutoConvert {
         struct Project {
             fs::path source;  // ShapeData nif
             bool evidence = false;
+            std::vector<std::string> shapes;
         };
         bool g_prepared = false;
         std::unique_ptr<const ubeconv::Assets> g_assets;
@@ -114,12 +115,16 @@ namespace UBEComp::AutoConvert {
                 try {
                     for (const auto& s : ubeconv::ReadOsp(it->path())) {
                         std::vector<Logic::ShapeInfo> shapes;
-                        for (const auto& sh : s.shapes) shapes.push_back({sh.name, 0});
+                        std::vector<std::string> names;
+                        for (const auto& sh : s.shapes) {
+                            shapes.push_back({sh.name, 0});
+                            names.push_back(sh.name);
+                        }
                         std::vector<std::string> sliders;
                         for (const auto& sl : s.sliders) sliders.push_back(sl.name);
                         g_projects[Logic::ProjectKey(s.outputPath, s.outputFile)].push_back(
                             {bodySlide / "ShapeData" / Utf8Path(s.dataFolder) / Utf8Path(s.sourceFile),
-                             Logic::Has3BAEvidence(shapes, sliders)});
+                             Logic::Has3BAEvidence(shapes, sliders), std::move(names)});
                         ++sets;
                     }
                 } catch (...) {
@@ -227,25 +232,10 @@ namespace UBEComp::AutoConvert {
             return true;
         }
 
-        // Among the slider sets that build this mesh, one whose ShapeData nif exists; 3BA ones first
-        // (a mod's CBBE and 3BA projects often share the output path).
-        const Project* PickProject(const std::string& key) {
-            const auto it = g_projects.find(key);
-            if (it == g_projects.end()) return nullptr;
-            const Project* pick = nullptr;
-            for (const auto& p : it->second) {
-                std::error_code ec;
-                if (!fs::is_regular_file(p.source, ec)) continue;
-                if (p.evidence) return &p;
-                if (!pick) pick = &p;
-            }
-            return pick;
-        }
-
-        // The loose nif has a 3BA body part (Logic::Has3BAEvidence); false if missing or unreadable.
-        bool MeshHas3BA(const fs::path& file) {
+        // The shapes of a loose nif; empty if missing or unreadable.
+        std::vector<Logic::ShapeInfo> LooseShapes(const fs::path& file) {
             std::error_code ec;
-            if (!fs::is_regular_file(file, ec)) return false;
+            if (!fs::is_regular_file(file, ec)) return {};
             std::vector<Logic::ShapeInfo> shapes;
             std::string error;
             const bool read = Guarded(
@@ -255,36 +245,110 @@ namespace UBEComp::AutoConvert {
                     for (auto* s : nif.GetShapes()) shapes.push_back({s->name.get(), s->GetNumVertices()});
                 },
                 error);
-            return read && Logic::Has3BAEvidence(shapes, {});
+            return read ? shapes : std::vector<Logic::ShapeInfo>{};
         }
 
-        // DIAG (STATUS.md item 25): where new files of this session stay invisible to the engine. Win32 with the
-        // engine's relative path (MO2's VFS hooks it), then the engine on the main thread, at once and later.
-        void DiagVisibility(const std::vector<std::string>& files) {
-            for (const auto& f : files) {
-                const auto rel = "Data\\meshes\\" + f;
-                const bool attributes = GetFileAttributesA(rel.c_str()) != INVALID_FILE_ATTRIBUTES;
-                const HANDLE h = CreateFileA(rel.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-                const bool opens = h != INVALID_HANDLE_VALUE;
-                if (opens) CloseHandle(h);
-                logger::info("DIAG visibility {}: Win32 attributes {}, opens {}", SafeText(f), attributes, opens);
+        // The slider set that built this mesh (Logic::PickProject against the game mesh `built`).
+        const Project* PickProject(const std::string& key, const std::vector<Logic::ShapeInfo>& built) {
+            const auto it = g_projects.find(key);
+            if (it == g_projects.end()) return nullptr;
+            std::vector<Logic::ProjectCandidate> candidates;
+            for (const auto& p : it->second) {
+                std::error_code ec;
+                candidates.push_back({fs::is_regular_file(p.source, ec), p.evidence, p.shapes});
             }
-            std::thread([files] {
-                int waited = 0;
-                for (const int wait : {0, 10, 60}) {
-                    std::this_thread::sleep_for(std::chrono::seconds(wait - waited));
-                    waited = wait;
-                    SKSE::GetTaskInterface()->AddTask([files, wait] {
-                        for (const auto& f : files) {
-                            RE::NiPointer<RE::NiNode> model;
-                            const auto rc = RE::BSModelDB::Demand(f.c_str(), model, {});
-                            logger::info("DIAG engine load of {} on the main thread after {} s: {}", SafeText(f), wait,
-                                         rc == RE::BSResource::ErrorCode::kNone && model ? std::string("ok")
-                                                                                          : std::format("failed ({})", std::to_underlying(rc)));
-                        }
-                    });
+            std::vector<std::string> names;
+            for (const auto& s : built) names.push_back(s.name);
+            const auto pick = Logic::PickProject(candidates, names);
+            return pick ? &it->second[*pick] : nullptr;
+        }
+
+        std::string LoadText(RE::BSResource::ErrorCode rc, bool model) {
+            return rc == RE::BSResource::ErrorCode::kNone && model ? std::string("ok") : std::format("failed ({})", std::to_underlying(rc));
+        }
+
+        // Slots (STATUS.md item 25): the engine sees only loose files that were there when the game started, so a
+        // conversion of this session goes into fixed files laid out at an earlier start. One conversion per slot and session:
+        // the engine keeps models by path.
+        constexpr int kSlots = 64;
+        constexpr std::array<std::string_view, 4> kSlotFiles{"_0.nif", "_1.nif", ".nif", ".tri"};
+        std::deque<int> g_freeSlots;  // complete since the game started; worker only once it runs
+
+        std::string SlotFile(int slot, std::string_view suffix) {
+            return (fs::path("!UBEGen") / "_slots" / std::format("s{:03}{}", slot, suffix)).string();
+        }
+
+        // Install: notes the complete slots and lays out the missing files for the next start.
+        void PrepareSlots() {
+            std::error_code ec;
+            fs::remove_all(GenDir() / "_diag", ec);  // probes of the item 25 diagnosis
+            fs::create_directories(GenDir() / "_slots", ec);
+            int made = 0;
+            for (int slot = 0; slot < kSlots; ++slot) {
+                bool complete = true;
+                for (const auto suffix : kSlotFiles) {
+                    const auto path = MeshesDir() / SlotFile(slot, suffix);
+                    if (fs::exists(path, ec)) continue;
+                    complete = false;
+                    // Placeholders: an empty nif, an empty tri.
+                    std::string error;
+                    const bool written = suffix == ".tri" ? std::ofstream(path, std::ios::binary).good() : Guarded([&] {
+                        nifly::NifFile nif;
+                        nif.Create(nifly::NiVersion::getSSE());
+                        if (nif.Save(path) != 0) throw std::runtime_error("cannot write " + PathText(path));
+                    }, error);
+                    if (written) ++made;
                 }
-            }).detach();
+                if (complete) g_freeSlots.push_back(slot);
+            }
+            logger::info("AutoConvert: {} slots for conversions in this session, {} slot files laid out for the next start",
+                         g_freeSlots.size(), made);
+        }
+
+        // Copies a published conversion into the next free slot, its meshes' BODYTRI pointing at the slot's tri. The slot's
+        // meshes in the order of `files` (relative to Data\meshes); nullopt if no slot is left or a write fails.
+        std::optional<std::vector<std::string>> FillSlot(const std::vector<std::string>& files, const fs::path& tri) {
+            if (g_freeSlots.empty()) return std::nullopt;
+            const int slot = g_freeSlots.front();
+            g_freeSlots.pop_front();  // also after a failed write: its files are in an unknown state
+            const auto slotTri = SlotFile(slot, ".tri");
+            std::vector<std::string> out;
+            std::string error;
+            const bool ok = Guarded([&] {
+                fs::copy_file(tri, MeshesDir() / slotTri, fs::copy_options::overwrite_existing);
+                for (const auto& f : files) {
+                    nifly::NifFile nif;
+                    if (nif.Load(MeshesDir() / f) != 0) throw std::runtime_error("cannot load " + SafeText(f));
+                    ubeconv::SetBodyTri(nif, slotTri);
+                    out.push_back(SlotFile(slot, f.ends_with("_0.nif") ? "_0.nif" : f.ends_with("_1.nif") ? "_1.nif" : ".nif"));
+                    if (nif.Save(MeshesDir() / out.back()) != 0) throw std::runtime_error("cannot write " + out.back());
+                }
+            }, error);
+            if (!ok) {
+                logger::error("AutoConvert: slot {}: {}", slot, error);
+                return std::nullopt;
+            }
+            return out;
+        }
+
+        // The engine loads `files` once on the main thread; "ok" or "failed (n)" each. Waits at most 30 s; a timeout
+        // counts as failed.
+        std::vector<std::string> LoadOnMain(const std::vector<std::string>& files) {
+            auto done = std::make_shared<std::promise<std::vector<std::string>>>();
+            auto result = done->get_future();
+            SKSE::GetTaskInterface()->AddTask([files, done] {
+                std::vector<std::string> out;
+                for (const auto& f : files) {
+                    RE::NiPointer<RE::NiNode> model;
+                    const auto rc = RE::BSModelDB::Demand(f.c_str(), model, {});
+                    out.push_back(LoadText(rc, model != nullptr));
+                }
+                done->set_value(std::move(out));
+            });
+            if (result.wait_for(std::chrono::seconds(30)) != std::future_status::ready) {
+                return std::vector<std::string>(files.size(), "failed (no main thread answer in 30 s)");
+            }
+            return result.get();
         }
 
         void Process(const std::string& mesh) {
@@ -294,10 +358,11 @@ namespace UBEComp::AutoConvert {
                 logger::warn("AutoConvert: unsupported mesh path, skipped: {}", meshText);
                 return;
             }
-            const auto* project = PickProject(Logic::ProjectKeyForMesh(Logic::StripPgDups(mesh)));
+            const auto gameShapes = LooseShapes(MeshesDir() / fs::path(mesh));
+            const auto* project = PickProject(Logic::ProjectKeyForMesh(Logic::StripPgDups(mesh)), gameShapes);
             // Only projects for another body (CBBE) found, but the game mesh has a 3BA body: the 3BA project is hidden,
             // e.g. by another mod's slider set file of the same name. Convert what the game shows.
-            if (project && !project->evidence && MeshHas3BA(MeshesDir() / fs::path(mesh))) {
+            if (project && !project->evidence && Logic::Has3BAEvidence(gameShapes, {})) {
                 logger::info("AutoConvert: {}: no 3BA BodySlide project found, converting the 3BA game mesh", meshText);
                 project = nullptr;
             }
@@ -429,22 +494,26 @@ namespace UBEComp::AutoConvert {
                          "built mesh, {} with the material of the game mesh, {} without breast physics under a rigid armor) -> {}",
                          meshText, report.converted.size(), report.weighted.size(), report.replacedBody.size(), report.left.size(),
                          report.material.size(), report.folded.size(), PathText(first));
-            // The engine loads the new files once here. Files first written during a session stay invisible to it until
-            // the next start (STATUS.md items 13 and 20); then the earlier conversion stays this session, else the
-            // original. The next start picks the new files (Logic::PickGenerated).
-            bool loads = true;
-            for (const auto& f : files) {
-                RE::NiPointer<RE::NiNode> model;
-                const auto rc = RE::BSModelDB::Demand(f.c_str(), model, {});
-                const bool ok = rc == RE::BSResource::ErrorCode::kNone && model;
-                loads = loads && ok;
-                logger::info("AutoConvert: engine load of {}: {}", SafeText(f), ok ? std::string("ok") : std::format("failed ({})", std::to_underlying(rc)));
+            // Files first written during a session stay invisible to the engine until the next start (STATUS.md items 13,
+            // 20 and 25): this session shows a slot copy the engine loads once here. Without one the earlier conversion
+            // stays this session, else the original. The next start picks the new files (Logic::PickGenerated).
+            auto slot = FillSlot(files, tri);
+            if (slot) {
+                const auto results = LoadOnMain(*slot);
+                bool ok = true;
+                for (std::size_t i = 0; i < results.size(); ++i) {
+                    logger::info("AutoConvert: engine load of {}: {}", (*slot)[i], results[i]);
+                    ok = ok && results[i] == "ok";
+                }
+                if (!ok) slot.reset();
+            } else {
+                logger::warn("AutoConvert: {}: no slot left, shown from the next start", meshText);
             }
-            if (!loads) DiagVisibility(files);  // DIAG
+            const bool loads = slot.has_value();
             const bool kept = !loads && std::ranges::all_of(before, [](const auto& b) { return b.has_value(); });
             for (std::size_t i = 0; i < files.size(); ++i) {
                 const auto name = Logic::NormalizeMeshPath(outs->meshes[i]);
-                if (loads) ArmorSelect::SetGenerated(name, Logic::NormalizeMeshPath(files[i]));
+                if (loads) ArmorSelect::SetGenerated(name, Logic::NormalizeMeshPath((*slot)[i]));
                 else if (kept) ArmorSelect::SetGenerated(name, Logic::NormalizeMeshPath(*before[i]));
                 else ArmorSelect::MarkMissing(name);
             }
@@ -514,6 +583,7 @@ namespace UBEComp::AutoConvert {
             return;
         }
         g_data = fs::current_path() / "Data";
+        PrepareSlots();
         std::thread(Run).detach();
         // Last: if anything above throws, ArmorSelect runs without a callback (main.cpp catches).
         ArmorSelect::SetConvertCallback(Request);

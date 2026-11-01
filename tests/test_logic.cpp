@@ -136,6 +136,21 @@ TEST(Has3BAEvidence_ShapeNameVertexCountOrSlider) {
     CHECK(!Has3BAEvidence({}, {}));
 }
 
+TEST(PickProject_BuiltShapesThen3BAThenFirst) {
+    const ProjectCandidate vanilla3ba{true, true, {"3BA", "Studded", "StuddedFur", "StuddedShoulder"}};
+    const ProjectCandidate cbbe{true, false, {"CBBE", "Studded", "StuddedFur", "StuddedShoulder"}};
+    const ProjectCandidate replacer{true, true, {"3BA", "Jacket", "Trousers", "Belt"}};
+    // A replacer's 3BA project and 3BA Vanilla's build the same leather armor: the game mesh tells which was built.
+    CHECK(PickProject({vanilla3ba, cbbe, replacer}, {"3BA", "jacket", "Trousers", "Belt"}) == std::optional<std::size_t>(2));
+    CHECK(PickProject({vanilla3ba, cbbe, replacer}, {"3BA", "Studded", "StuddedFur", "StuddedShoulder"}) == std::optional<std::size_t>(0));
+    // No loose game mesh: 3BA ones first, else the first.
+    CHECK(PickProject({cbbe, replacer, vanilla3ba}, {}) == std::optional<std::size_t>(1));
+    CHECK(PickProject({cbbe}, {}) == std::optional<std::size_t>(0));
+    // Missing ShapeData never counts.
+    CHECK(PickProject({ProjectCandidate{false, true, replacer.shapes}, vanilla3ba}, {"Jacket"}) == std::optional<std::size_t>(1));
+    CHECK(!PickProject({ProjectCandidate{false, true, {}}}, {}).has_value());
+}
+
 TEST(MatchDavPatch_BothMovEncodingsAndTail) {
     const std::array<std::uint8_t, 0x17> xbyak{0x4C, 0x89, 0xEA, 0x48, 0x89, 0xE9, 0x48, 0xB8, 0x88, 0x77, 0x66, 0x55,
                                                0x44, 0x33, 0x22, 0x11, 0xFF, 0xD0, 0x90, 0x90, 0x90, 0x90, 0x90};

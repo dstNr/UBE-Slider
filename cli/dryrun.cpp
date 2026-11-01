@@ -93,6 +93,7 @@ namespace {
         fs::path source;  // ShapeData nif, empty if no root has it
         std::string mod, set;
         bool evidence = false;
+        std::vector<std::string> shapes;
     };
 
     // Slider sets of all BodySlide roots. A set file in a higher root hides same-named ones below (VFS).
@@ -110,14 +111,18 @@ namespace {
                 try {
                     for (const auto& s : ReadOsp(it->path())) {
                         std::vector<Logic::ShapeInfo> shapes;
-                        for (const auto& sh : s.shapes) shapes.push_back({sh.name, 0});
+                        std::vector<std::string> names;
+                        for (const auto& sh : s.shapes) {
+                            shapes.push_back({sh.name, 0});
+                            names.push_back(sh.name);
+                        }
                         std::vector<std::string> sliders;
                         for (const auto& sl : s.sliders) sliders.push_back(sl.name);
                         const auto rel = fs::path("ShapeData") / Utf8Path(s.dataFolder) / Utf8Path(s.sourceFile);
                         const int at = Find(bs, rel);
                         projects[Logic::ProjectKey(s.outputPath, s.outputFile)].push_back(
                             {at < 0 ? fs::path() : bs[at] / rel, PathText(root.parent_path().parent_path().filename()), s.name,
-                             Logic::Has3BAEvidence(shapes, sliders)});
+                             Logic::Has3BAEvidence(shapes, sliders), std::move(names)});
                         ++sets;
                     }
                 } catch (...) {
@@ -128,15 +133,14 @@ namespace {
         return projects;
     }
 
-    // As PickProject in the plugin: a set whose ShapeData exists, 3BA ones first.
-    const Project* PickProject(const std::vector<Project>& list) {
-        const Project* pick = nullptr;
-        for (const auto& p : list) {
-            if (p.source.empty()) continue;
-            if (p.evidence) return &p;
-            if (!pick) pick = &p;
-        }
-        return pick;
+    // As in the plugin (Logic::PickProject against the game mesh's shapes).
+    const Project* PickProject(const std::vector<Project>& list, const std::vector<Logic::ShapeInfo>& built) {
+        std::vector<Logic::ProjectCandidate> candidates;
+        for (const auto& p : list) candidates.push_back({!p.source.empty(), p.evidence, p.shapes});
+        std::vector<std::string> names;
+        for (const auto& s : built) names.push_back(s.name);
+        const auto pick = Logic::PickProject(candidates, names);
+        return pick ? &list[*pick] : nullptr;
     }
 
     std::pair<std::size_t, std::size_t> Inside(const std::vector<ShapeClearance>& shapes) {
@@ -177,25 +181,23 @@ namespace {
             r.outcome = "unsupported mesh path";
             return r;
         }
-        const auto* project = PickProject(list);
+        std::vector<Logic::ShapeInfo> built;
+        if (const int at = Find(data, fs::path("meshes") / Utf8Path(mesh)); at >= 0) {
+            std::string error;
+            const auto file = data[at] / "meshes" / Utf8Path(mesh);
+            Guarded(
+                [&] {
+                    nifly::NifFile nif;
+                    if (nif.Load(file) != 0) throw std::runtime_error("cannot load");
+                    for (auto* s : nif.GetShapes()) built.push_back({s->name.get(), s->GetNumVertices()});
+                },
+                error);
+        }
+        const auto* project = PickProject(list, built);
         // As the plugin: a project for another body does not build the 3BA mesh the game shows.
-        if (project && !project->evidence) {
-            if (const int at = Find(data, fs::path("meshes") / Utf8Path(mesh)); at >= 0) {
-                std::vector<Logic::ShapeInfo> shapes;
-                std::string error;
-                const auto file = data[at] / "meshes" / Utf8Path(mesh);
-                const bool read = Guarded(
-                    [&] {
-                        nifly::NifFile nif;
-                        if (nif.Load(file) != 0) throw std::runtime_error("cannot load");
-                        for (auto* s : nif.GetShapes()) shapes.push_back({s->name.get(), s->GetNumVertices()});
-                    },
-                    error);
-                if (read && Logic::Has3BAEvidence(shapes, {})) {
-                    r.detail += "no 3BA project, game mesh used; ";
-                    project = nullptr;
-                }
-            }
+        if (project && !project->evidence && Logic::Has3BAEvidence(built, {})) {
+            r.detail += "no 3BA project, game mesh used; ";
+            project = nullptr;
         }
         fs::path source, material;
         if (project) {

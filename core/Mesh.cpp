@@ -226,7 +226,11 @@ std::vector<Vector3> GlobalNormals(nifly::NifFile& nif, nifly::NiShape* shape) {
 
 bool IsBodyTexture(std::string diffusePath) {
     const auto p = Lower(std::move(diffusePath));
-    return p.find("femalebody") != std::string::npos || p.find("femalehands") != std::string::npos;
+    if (p.find("femalebody") == std::string::npos && p.find("femalehands") == std::string::npos) return false;
+    // A clothing texture may carry the word too (clothes\blacksmith\f\blacksmithfemalebody.dds).
+    const auto name = p.substr(p.find_last_of('\\') + 1);
+    return name.starts_with("femalebody") || name.starts_with("femalehands") ||
+           p.find("actors\\character\\") != std::string::npos || p.find("!ube\\") != std::string::npos;
 }
 
 PartKind ClassifyTexture(std::string diffusePath, float centroidZ) {

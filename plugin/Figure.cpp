@@ -184,6 +184,36 @@ namespace UBEComp::Figure {
             }
         }
 
+        // DIAG (STATUS.md item 29): YI NPCs show naked. Per worn biped slot of an NPC the item, the addon, the model the
+        // slot points at and its loaded 3D with every shape (c = culled). Logged when it changes.
+        std::unordered_map<RE::FormID, std::string> g_diagNpc;
+        void DiagNpc(RE::Actor* actor) {
+            const auto& biped = actor->GetBiped(false);
+            if (!biped) return;
+            std::string line;
+            for (std::size_t i = 0; i < std::size(biped->objects); ++i) {
+                auto& o = biped->objects[i];
+                if (!o.item) continue;
+                line += std::format(" | s{} {:08X}/{:08X} '{}'", i, o.item->GetFormID(), o.addon ? o.addon->GetFormID() : 0,
+                                    o.part ? o.part->GetModel() : "-");
+                auto* obj = o.partClone.get();
+                if (!obj) {
+                    line += " no 3D";
+                    continue;
+                }
+                line += std::format(" 3D '{}'{}{}", obj->name.c_str(), obj->parent ? "" : " unattached", obj->GetAppCulled() ? " c" : "");
+                RE::BSVisit::TraverseScenegraphObjects(obj, [&](RE::NiAVObject* x) {
+                    if (auto* g = x->AsGeometry()) line += std::format(" '{}'{}", g->name.c_str(), g->GetAppCulled() ? " c" : "");
+                    return RE::BSVisit::BSVisitControl::kContinue;
+                });
+            }
+            auto& last = g_diagNpc[actor->GetFormID()];
+            if (line != last) {
+                last = line;
+                logger::info("DIAG npc {}race {}:{}", Who(actor), actor->GetRace() ? actor->GetRace()->GetFormEditorID() : "?", line);
+            }
+        }
+
         // SKSE mod event "UBEComp_FigureChanged" (sender: the actor, numArg: UBE morphs now under kKey, 0 when removed),
         // sent right after the morphs changed. Readers of the morphs (BodyFitPhysics) need not poll for the late write.
         void Announce(RE::Actor* actor, std::size_t count) {
@@ -243,6 +273,7 @@ namespace UBEComp::Figure {
         // Converts the 3BA/CBBE morphs of `actor` into UBE morphs under kKey once they held still for one check.
         void CheckBody(RE::Actor* actor, Body& b, const ubeconv::FigureTable* table, Skee::IBodyMorphInterface* morphs) {
             try {
+                if (!actor->IsPlayerRef()) DiagNpc(actor);  // DIAG
                 // Locked reads only (engine notes §11.3): per 3BA name the sum over all keys, minus our own key where
                 // the name is a UBE slider too. Assumes skee's sum mode (iBodyMorphMode=0, §11.1).
                 std::map<std::string, float> input, clothe;

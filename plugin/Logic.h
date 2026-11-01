@@ -88,6 +88,17 @@ namespace UBEComp::Logic {
     // Engine notes §9: a shape named "3BA*", the full 3BA body vertex count, or a 3BA-only slider.
     bool Has3BAEvidence(const std::vector<ShapeInfo>& shapes, const std::vector<std::string>& projectSliders);
 
+    // A slider set that builds a mesh.
+    struct ProjectCandidate {
+        bool exists = false;    // its ShapeData nif is there
+        bool evidence = false;  // Has3BAEvidence
+        std::vector<std::string> shapes;
+    };
+    // Several sets often build one mesh: a mod's CBBE and 3BA projects, or a replacer's 3BA project and 3BA Vanilla's of
+    // the armor it replaces (STATUS.md item 28). Among those that exist: the one with the most shape names of the built
+    // game mesh (`built`, empty if it is not loose), then 3BA ones, then the first. nullopt if none exists.
+    std::optional<std::size_t> PickProject(const std::vector<ProjectCandidate>& candidates, const std::vector<std::string>& built);
+
     // Engine notes §1, DAV coexistence: the 0x17 bytes at InitWornForm+0x2F0 after DAV's patch are
     // `mov rdx,r13; mov rcx,rbp; mov rax,imm64; call rax; nop x5`. Returns DAV's call target (the imm64).
     std::optional<std::uintptr_t> MatchDavPatch(std::span<const std::uint8_t, 0x17> code);

@@ -213,6 +213,24 @@ namespace UBEComp::Logic {
         return false;
     }
 
+    std::optional<std::size_t> PickProject(const std::vector<ProjectCandidate>& candidates, const std::vector<std::string>& built) {
+        std::vector<std::string> names;
+        for (const auto& b : built) names.push_back(Lower(b));
+        std::optional<std::size_t> pick;
+        std::size_t best = 0;
+        for (std::size_t i = 0; i < candidates.size(); ++i) {
+            const auto& c = candidates[i];
+            if (!c.exists) continue;
+            std::size_t score = 0;
+            for (const auto& s : c.shapes) score += std::ranges::find(names, Lower(s)) != names.end();
+            if (!pick || score > best || (score == best && c.evidence && !candidates[*pick].evidence)) {
+                pick = i;
+                best = score;
+            }
+        }
+        return pick;
+    }
+
     std::optional<std::uintptr_t> MatchDavPatch(std::span<const std::uint8_t, 0x17> code) {
         // Xbyak emits 89 /r for a reg-reg mov; 8B /r is the other valid encoding.
         constexpr std::array<std::uint8_t, 6> movs89{0x4C, 0x89, 0xEA, 0x48, 0x89, 0xE9};  // mov rdx,r13; mov rcx,rbp
