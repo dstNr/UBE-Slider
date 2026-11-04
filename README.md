@@ -28,21 +28,18 @@ Settings in `SKSE\Plugins\UBEComp.ini`:
 - `[AutoConvert] bEnabled` - 1: convert 3BA armor to UBE on first equip.
 - `[AutoConvert] bConvertUnknown` - 1: also convert parts without proof that they are 3BA (assumed 3BA, noted in the log).
 - `[Eyes] bEnabled` - 1: eye mods with the vanilla eye UV layout are selectable in UBE mode (default: 1).
-- `[HeadFit] bEnabled` - 1: hair, brows, scars and other head parts from mods are fitted to the UBE head (default: 1).
+- `[Brows] bEnabled` - 1: brow mods whose texture layout fits the UBE default brows (`fUVIoU`, default: 0.6) use the UBE brow mesh and TRIs with their own texture in UBE mode so they move with the UBE face during expressions (default: 1).
+- `[HeadFit] bEnabled` - 1: hair, non-swapped brows, scars and other head parts from mods are fitted to the UBE head (default: 1).
 - `[Figure] bEnabled` - 1: transfer the player's 3BA/CBBE body shape to UBE within about a second (default: 1).
+- `[Figure] bNpcs` - 1: also convert 3BA/CBBE body shapes to UBE morphs for female NPCs of a fixed UBE race (`00UBE_NordRace`, etc.) in either mode (default: 1).
 
 Logs: `UBEComp.log` and `UBEComp_Unconverted.txt` in the SKSE log folder,
 `Documents\My Games\Skyrim Special Edition\SKSE\` (GOG: `Skyrim Special Edition GOG`). This holds under MO2 too,
 even where other plugins log to a list-specific folder such as `Skyrim.INI`.
 
-## Eyes
+## Eyes & Brows
 
-In UBE mode RaceMenu lists the eyes of eye mods whose meshes have the vanilla eye UV layout. While UBE mode is on they use
-the UBE eye mesh and TRIs with the mod's textures. Other eye mods stay hidden. The layout overlap with the vanilla eyes must reach
-`[Eyes] fUVIoU`; turn the feature off with `[Eyes] bEnabled=0`. Side effect: NPCs without a FaceGen
-file that wear the same eye-mod head part also get the UBE eye mesh in UBE mode (base-game eyes are excluded).
-With `[Eyes] bEnabled=0`, a save that wears compatible eyes in UBE mode shows the eye mod's own mesh on the UBE head
-until other eyes are picked.
+In UBE mode RaceMenu lists the eyes of eye mods whose meshes have the vanilla eye UV layout (`[Eyes] fUVIoU`, default `0.6`) and the brows of brow mods whose texture layout fits the UBE default brows (`[Brows] fUVIoU`, default `0.6`). While UBE mode is on, the player wears runtime head-part copies that combine the UBE eye/brow mesh and TRIs with the mod's textures so they move with the UBE face during expressions; before saving (`kSaveGame`), the original head parts are put back in place so save files contain only real records and NPCs keep their own FaceGen geometry. Turn these off with `[Eyes] bEnabled=0` or `[Brows] bEnabled=0`. Brows without a matching texture set stay with HeadFit.
 
 ## Custom races
 
@@ -71,7 +68,7 @@ mode lists only UBE's own parts, hair and compatible eye mods, as before.
 
 ## Figure transfer
 
-When UBE mode is on, the player's 3BA or CBBE body shape is automatically converted to UBE morphs and follows every change (in OBody, RaceMenu, BodySlide presets, or via script). The conversion runs in the background; no menu or slider adjustment is needed. Turn it off with `[Figure] bEnabled=0` in `UBEComp.ini`.
+When UBE mode is on, the player's 3BA or CBBE body shape is automatically converted to UBE morphs and follows every change (in OBody, RaceMenu, BodySlide presets, or via script). With `[Figure] bNpcs=1` (default), female NPCs of a fixed UBE race (`00UBE_NordRace`, etc.) whose preset is 3BA/CBBE also get their figure converted to UBE morphs in either mode. After each update, the plugin sends the `UBEComp_FigureChanged` SKSE mod event. The conversion runs in the background; no menu or slider adjustment is needed. Turn it off with `[Figure] bEnabled=0` in `UBEComp.ini`.
 
 The transfer assumes RaceMenu's default body morph mode, where the values of all mods add up (`iBodyMorphMode=0` in `skee64.ini`, engine notes §11.1).
 
@@ -93,7 +90,7 @@ Set the slider to 0 and save before removing the mod. Then remove `UBEComp` and,
 
 ## Known limits
 
-- Player only; NPCs are untouched.
+- The RaceMenu UBE toggle and HeadFit are player-only; female NPCs of a fixed UBE race (`00UBE_*`) receive UBE armor selection and figure transfer (`[Figure] bNpcs=1`), while vanilla-race NPCs are untouched.
 - CBBE family only.
 - Head parts follow the baseline measurement.
 - No CBBE skin textures.
@@ -130,6 +127,17 @@ an untracked `build.local.bat` (or the environment):
 
 Without `PAPYRUS_COMPILER` only the ESP is built. `package.ps1` builds `dist\UBEComp-<version>.7z` from a finished
 build, but only after `tools/privacy-check-dist.sh` printed `CLEAN` for the staged files.
+
+Offline CLI tool (`build\ubeconv-cli.exe`):
+
+```
+ubeconv-cli inspect <nif|tri>
+ubeconv-cli expressions <vanilla head.nif> <vanilla.tri> <ube head.nif> <ube.tri> <out dir> <brows.nif> <brows.tri> [<part.nif> <part.tri> ...]
+ubeconv-cli bones <nif> [max height]
+ubeconv-cli morphclip <nif> <tri> [value | <preset.xml> [weight]]
+ubeconv-cli morphs --mo2 <instance> --profile <name> --data <game Data> --preset <3BA preset.xml> [--weight W] [--refit] --out <UBE preset.xml>
+ubeconv-cli clip --root <BodySlide dir> [--root ...] <3BA nif> [<converted nif>]
+```
 
 In-game test checklist: `docs/TESTING.md`.
 
