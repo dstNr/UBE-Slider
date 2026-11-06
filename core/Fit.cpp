@@ -117,6 +117,7 @@ struct FitSolver::Impl {
         std::uint32_t tri = 0;
         std::array<float, 3> w{};
         float h0 = 0.0f;  // height over the 3BA reference along its blended normal
+        float d0 = 0.0f;  // signed distance to the 3BA reference (HeadSurface::Height); NaN over an open edge
         // The rest of the point's offset from its foot point, across that normal: p = foot + normal * h0 + offset. A
         // target keeps it (delta form), so a reference that does not change moves no point sideways.
         Vector3 offset;
@@ -345,12 +346,25 @@ struct FitSolver::Impl {
         return steps;
     }
 
-    // The skin point a held point stands on: where its soft target `t`, moved out along its reference normal `dir`,
-    // reaches the skin. From deep under a bump the closest skin point slides sideways and the held cloth stretches
-    // (tripled over a test bump). Sphere tracing: a step of the depth never crosses the skin. `normal`: the skin
-    // normal at the foot.
+    // The skin point a held point stands on: where its soft target `t`, moved along its reference normal `dir`, reaches
+    // the skin, and the normal it is held along. Sphere tracing: a step of the distance never crosses the skin.
+    // - Outside the skin: in along -dir, held along `dir`. The closest skin point flips between the two walls of a
+    //   crease (the midline, the spine), and the walls' normals pull the points of a thin part apart.
+    // - Inside: out along dir, held along the skin normal at the foot. From deep under a bump the closest skin point
+    //   slides sideways and the held cloth stretches (tripled over a test bump).
     static void FootOf(const HeadSurface& surface, const FitSkin& skin, Vector3 t, const Vector3& dir, Vector3& foot,
                        Vector3& normal, std::uint32_t& tri) {
+        if (surface.Height(t) > kStepTolerance) {
+            for (int step = 0; step < 16; ++step) {
+                const float h = surface.Height(t);
+                if (!(h > kStepTolerance)) break;  // on the skin, in it, or over an open edge
+                t -= dir * h;
+            }
+            foot = t;
+            normal = dir;
+            tri = surface.Bind(t, 0.0f, 1.0f).tri;
+            return;
+        }
         for (int step = 0; step < 16; ++step) {
             const float h = surface.Height(t);
             if (!(h < -kStepTolerance)) break;  // out, on the skin, or over an open edge
@@ -364,9 +378,10 @@ struct FitSolver::Impl {
     }
 
     // The active set after a solve to `x`, rank by rank from the innermost: a point comes in when it lies in the skin,
-    // when it belongs to an inner shape and lies more than kActiveTolerance under kSolveGap, or when it lies lower than
-    // the nearest point of a lower rank beneath it (within kLayerReach, less than kLayerBeneath across the skin normal)
-    // plus kLayerGap. It is then held at the larger of these heights over the foot point of its soft target
+    // when it belongs to an inner shape and lies more than kActiveTolerance under kSolveGap, or when it lay above the
+    // nearest point of a lower rank beneath it (within kLayerReach, less than kLayerBeneath across the skin normal) in
+    // the 3BA original and now lies lower over it than then, up to kLayerGap. It is then held at the larger of these
+    // heights over the foot point of its soft target
     // (`targets`, reference normals `dirs`, see FootOf). Hidden points and points over an open skin edge (no height)
     // stay out, also out of the layer search; points over cut skin are not held. Points in the set stay in, their
     // height only grows. Returns the number of points that came in or whose held place moved farther than
@@ -399,7 +414,9 @@ struct FitSolver::Impl {
 
                 float need = -INFINITY;
                 if (h < 0.0f || (info.inner && h < kSolveGap - kActiveTolerance)) need = kSolveGap;
-                float nearest = kLayerReach, lower = NAN;  // the height of the nearest lower point beneath
+                // The nearest lower point beneath: its planned height and how far the point lay over it in the 3BA
+                // original.
+                float nearest = kLayerReach, lower = NAN, above = 0.0f;
                 // A point seamed to a lower rank is no subject (seamBelow). Any other point's partners share its rank
                 // or lie higher, so its own partner never serves as the point beneath.
                 for (const auto& b : seamBelow[i] ? std::span<const Rank>() : std::span<const Rank>(below)) {
@@ -410,10 +427,17 @@ struct FitSolver::Impl {
                         if ((d - normal * d.dot(normal)).length() >= kLayerBeneath) continue;  // beside, not beneath
                         nearest = dist;
                         lower = planned[b.ids[j]];
+                        above = points[i].d0 - points[b.ids[j]].d0;
                         break;
                     }
                 }
-                if (!std::isnan(lower) && h < lower + kLayerGap) need = std::max(need, lower + kLayerGap);
+                // Only where the point lay above it, and by no more than it did: level or interlaced parts (a
+                // monogram's letters) never lift each other. Measured as `h` is (Point::d0), so a pair that kept its
+                // place compares equal; within kActiveTolerance counts as level, under kStepTolerance as kept.
+                if (!std::isnan(lower) && above > kActiveTolerance) {
+                    const float floor = lower + std::min(kLayerGap, above);
+                    if (h < floor - kStepTolerance) need = std::max(need, floor);
+                }
 
                 if (a.on) {
                     if (!(need > a.height)) continue;
@@ -480,7 +504,8 @@ FitSolver::FitSolver(const FitInput& in) : impl_(std::make_unique<Impl>()) {
             point.w = b.w;
             // Over an open edge (a collar above the neck rim) the reference holds no place for the point: shape
             // keeping carries it.
-            point.weight = std::isnan(surface.Height(p)) ? 0.0f : Smoothstep(b.follow);
+            point.d0 = surface.Height(p);
+            point.weight = std::isnan(point.d0) ? 0.0f : Smoothstep(b.follow);
             point.shape = s;
             Vector3 at, n;
             Frame(m.refBase, normals, m.refTris[b.tri], b.w, m.sign, at, n);

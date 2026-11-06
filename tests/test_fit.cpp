@@ -502,6 +502,97 @@ TEST(SolveFit_AttachmentRidesOnItsPlate) {
     CHECK_NEAR(after, before, 0.05f);  // measured 0.9000 -> 0.8998; aiming at its own height: 1.119, maxStretch 0.563
 }
 
+TEST(SolveFit_LevelPartsDoNotLiftEachOther) {
+    const auto sphere = SphereMesh(10, 24, 48);
+    const auto ref = BodyOf(sphere);
+    const FitSkin skin{sphere.verts, sphere.tris, {}};
+    // Two outer strips 1.5 over the cap that cross over the pole at the same height (a monogram's letters): `a` along
+    // x, `b` along y, its sphere turned by 4 degrees about x so no point doubles one of `a`. Beyond |y| = 4 `b` rises
+    // by 0.3 per unit: its mean height is higher, so it is the upper rank and the layer rule compares it with `a`.
+    const auto a = Keep(SphereMesh(11.5f, 24, 48), [](const Vector3& v) { return v.z >= 6.0f && std::fabs(v.y) < 1.5f; });
+    auto turned = SphereMesh(11.5f, 24, 48);
+    const float c = std::cos(4.0f * 3.14159265f / 180.0f), s = std::sin(4.0f * 3.14159265f / 180.0f);
+    for (auto& v : turned.verts) v = Vector3(v.x, c * v.y - s * v.z, s * v.y + c * v.z);
+    auto b = Keep(turned, [](const Vector3& v) { return v.z >= 6.0f && std::fabs(v.x) < 1.5f; });
+    for (auto& v : b.verts)
+        if (std::fabs(v.y) > 4.0f) v = v * ((11.5f + 0.3f * (std::fabs(v.y) - 4.0f)) / 11.5f);
+    FitInput in;
+    in.shapes = {{"a", a.verts, a.tris}, {"b", b.verts, b.tris}};
+    in.ref = &ref;
+    in.refUbe = sphere.verts;
+    in.skin = &skin;
+    FitReport report;
+    const auto out = SolveFit(in, report);
+    CHECK(Doubled(a.verts, b.verts).empty());
+    float moved = 0.0f;
+    for (std::size_t i = 0; i < a.verts.size(); ++i) moved = std::max(moved, out[0][i].DistanceTo(a.verts[i]));
+    for (std::size_t i = 0; i < b.verts.size(); ++i) moved = std::max(moved, out[1][i].DistanceTo(b.verts[i]));
+    CHECK(report.activeRounds == 0);  // the rule lifting `b` kLayerGap over `a`: 2 rounds, maxStretch 0.19, moved 0.14
+    CHECK(report.maxStretch < 0.05f);
+    CHECK(moved < 1e-3f);  // same reference on both sides: outer layers keep every point
+}
+
+namespace {
+    constexpr float kCreaseUp = 10.0f;  // lift of the groove below, see SolveFit_BridgesAGrooveInAZone
+
+    // A V-groove along y: walls of slope 1 meeting at x = 0, x from -10 to 10, y from 0 to 20, vertex spacing 0.5.
+    Mesh VGroove() {
+        auto m = GridMesh(41, 0.5f, [](float x, float) { return kCreaseUp + std::fabs(x - 10.0f); });
+        for (auto& v : m.verts) v.x -= 10.0f;
+        return m;
+    }
+
+    // A thin blade standing in the plane x = 0: two sheets at x = +-half, from y = 6 to 14 (spacing 0.5), its rows at
+    // `zs` over kCreaseUp, joined along the top and the bottom row (a closed flat tube).
+    Mesh Blade(float half, const std::vector<float>& zs) {
+        std::vector<Vector3> loop;  // the cross-section: up the +x sheet, down the -x sheet
+        for (const float z : zs) loop.emplace_back(half, 0.0f, kCreaseUp + z);
+        for (auto it = zs.rbegin(); it != zs.rend(); ++it) loop.emplace_back(-half, 0.0f, kCreaseUp + *it);
+        Mesh m;
+        constexpr int columns = 17;
+        for (int k = 0; k < columns; ++k)
+            for (const auto& p : loop) m.verts.emplace_back(p.x, 6.0f + 0.5f * static_cast<float>(k), p.z);
+        const auto n = loop.size();
+        const auto at = [&](int k, std::size_t i) { return static_cast<std::uint16_t>(k * n + i % n); };
+        for (int k = 0; k + 1 < columns; ++k)
+            for (std::size_t i = 0; i < n; ++i) {
+                m.tris.emplace_back(at(k, i), at(k + 1, i), at(k + 1, i + 1));
+                m.tris.emplace_back(at(k, i), at(k + 1, i + 1), at(k, i + 1));
+            }
+        return m;
+    }
+}  // namespace
+
+TEST(SolveFit_PinInACreaseDoesNotTear) {
+    const auto groove = VGroove();
+    const auto ref = BodyOf(groove);
+    // An inner plate kSolveGap over both walls (x from -6 to 6, y from 4 to 16), and an outer blade 0.1 thick standing
+    // on it in the crease (rows from 0.5 to 3 over kCreaseUp, mean distance 1.2). The real skin lies 0.1 higher than
+    // the UBE reference: the plate comes out under kSolveGap and is held higher, the layer rule then holds the blade's
+    // bottom row over it. The closest skin point of a blade target near the crease lies on either wall, so pins from
+    // it pulled the two sheets apart and tore the short edges across the blade (measured 1.50; traced in along the
+    // target's own normal 0.31, of it 0.15 without any pin).
+    const auto plate = GridMesh(25, 0.5f, [](float x, float) { return kCreaseUp + std::fabs(x - 6.0f) + kSolveGap * std::sqrt(2.0f); });
+    Mesh platePlaced = plate;
+    for (auto& v : platePlaced.verts) v += Vector3(-6.0f, 4.0f, 0.0f);
+    std::vector<float> rows;
+    for (int k = 0; k <= 10; ++k) rows.push_back(0.5f + 0.25f * static_cast<float>(k));
+    const auto blade = Blade(0.05f, rows);
+    auto raised = groove.verts;
+    for (auto& v : raised) v.z += 0.1f;
+    const FitSkin skin{raised, groove.tris, {}};
+    FitInput in;
+    in.shapes = {{"plate", platePlaced.verts, platePlaced.tris}, {"blade", blade.verts, blade.tris}};
+    in.ref = &ref;
+    in.refUbe = groove.verts;
+    in.skin = &skin;
+    FitReport report;
+    SolveFit(in, report);
+    CHECK(report.activeRounds > 0);
+    CHECK(report.inside == 0);
+    CHECK(report.maxStretch < 0.5f);
+}
+
 TEST(SmoothSkin_KeepsOpenEdgesAndFlattensASpike) {
     auto grid = GridMesh(5, 1.0f, [](float, float) { return 0.0f; });
     grid.verts[2 * 5 + 2].z = 1.0f;  // the middle vertex, all its neighbours flat

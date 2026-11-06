@@ -577,12 +577,13 @@ public:
     FitSolver(FitSolver&&) noexcept;
     FitSolver& operator=(FitSolver&&) noexcept;
     // `refUbe` parallel to the reference base; `start` (null: the 3BA points pulled toward their targets) per shape.
-    // Points that end up in the skin, inner layers more than kActiveTolerance under kSolveGap, and points lower than
-    // the layer beneath them plus kLayerGap are held hard at that height over the skin and solved again (active set,
-    // at most kMaxActive times). Shapes less than kLayerGap apart in mean height are one layer. Points over cut skin
-    // keep their own height. In zones the targets and bindings change (ZoneRule); the hard condition stays with the
-    // real skin. Returns the solved points per shape. Throws
-    // std::invalid_argument on a size mismatch, or (with points to solve) for a skin without vertices or triangles.
+    // Points that end up in the skin, inner layers more than kActiveTolerance under kSolveGap, and points that lay over
+    // the layer beneath them and now lie lower over it than then (up to kLayerGap; level parts never lift each other)
+    // are held hard at that height over the skin and solved again (active set, at most kMaxActive times). Shapes less
+    // than kLayerGap apart in mean height are one layer. Points over cut skin keep their own height. In zones the
+    // targets and bindings change (ZoneRule); the hard condition stays with the real skin. Returns the solved points
+    // per shape. Throws std::invalid_argument on a size mismatch, or (with points to solve) for a skin without
+    // vertices or triangles.
     std::vector<std::vector<Vector3>> Solve(const std::vector<Vector3>& refUbe, const FitSkin& skin,
                                             const std::vector<std::vector<Vector3>>* start, FitReport& report);
 
