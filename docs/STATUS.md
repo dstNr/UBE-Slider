@@ -669,7 +669,10 @@ bestätigt markiert ist.
   AutoConvert jede sichtbare umgewandelte Rüstung nacheinander neu (ca. 2–4 s je Rüstung im Hintergrund, je ein Neuaufbau
   des Trägers). Höchstens 64 je Sitzung erscheinen sofort, der Rest ab dem nächsten Start.
 
-### 34. Schwarze Dreiecke am Becken umgewandelter Rüstungen (v20 gebaut 2026-11-06, im Spiel ungetestet)
+### 34. Schwarze Dreiecke am Becken umgewandelter Rüstungen (v20 eingebaut 2026-11-06, Lauf 11 bestanden)
+
+- Lauf 11: Gotha ohne Hüftdreiecke, „Blue String Bikini“ (offenes Becken) ohne Löcher, Cavaro und Shudad neu
+  umgewandelt und in Ordnung, Neuaufbau nur am Träger (Lydia), kein „no main thread answer“.
 
 - Lauf 10: Gotha Rensa F an Lydia zeigte neben der Hosen-V zwei schwarze Dreiecke, auch nach einem Neustart
   (`up to date (ok), skipped`). Keine alte Generation: Ordner und Slot s021 enthielten nur die Umwandlung von 14:43.
