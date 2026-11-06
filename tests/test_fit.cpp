@@ -110,14 +110,18 @@ TEST(SolveFit_InnerPointUnderTheGapRisesToIt) {
     const auto sphere = SphereMesh(10, 24, 48);
     const auto ref = BodyOf(sphere);
     const FitSkin skin{sphere.verts, sphere.tris, {}};
-    // Loose points (one inner shape, no triangles) 0.1 over skin vertices of three rings: kSolveGap is the least
-    // height, so each rises to it and no further.
+    // One inner shape of loose points (no triangles) over skin vertices of three rings: nine 0.1 over the skin, nine
+    // 0.5 (mean 0.3). kSolveGap is the least height: the low points aim at it and reach it without being held, the
+    // high ones keep 0.5. Aiming at h0 the low points would only be held at kSolveGap (an active round).
     std::vector<Vector3> points;
-    for (const int ring : {3, 8, 14})
-        for (const int j : {0, 7, 20}) {
-            const auto& v = sphere.verts[2 + (ring - 1) * 48 + j];
-            points.push_back(v * (10.1f / 10.0f));
-        }
+    std::vector<float> heights;
+    for (const float h : {0.1f, 0.5f})
+        for (const int ring : {3, 8, 14})
+            for (const int j : {0, 7, 20}) {
+                const auto& v = sphere.verts[2 + (ring - 1) * 48 + j + (h > 0.3f ? 3 : 0)];
+                points.push_back(v * ((10.0f + h) / 10.0f));
+                heights.push_back(h);
+            }
     FitInput in;
     in.shapes = {{"points", points, {}}};
     in.ref = &ref;
@@ -127,9 +131,10 @@ TEST(SolveFit_InnerPointUnderTheGapRisesToIt) {
     const auto out = SolveFit(in, report);
     const HeadSurface surface(skin.base, skin.tris);
     for (std::size_t i = 0; i < points.size(); ++i) {
-        CHECK_NEAR(surface.Height(points[i]), 0.1f, 1e-3f);
-        CHECK_NEAR(surface.Height(out[0][i]), kSolveGap, 1e-3f);
+        CHECK_NEAR(surface.Height(points[i]), heights[i], 1e-3f);
+        CHECK_NEAR(surface.Height(out[0][i]), std::max(heights[i], kSolveGap), 1e-3f);
     }
+    CHECK(report.held == 0 && report.activeRounds == 0);
 }
 
 namespace {
@@ -944,6 +949,66 @@ TEST(SolveFit_DenseRegionDoesNotOutweighSparse) {
     };
     const float sparse = follows(1.0f), dense = follows(-1.0f);
     CHECK(sparse >= 0.9f * dense);
+}
+
+TEST(SolveFit_TargetForcesBalanceByArea) {
+    // A lattice like SolveFit_DenseRegionDoesNotOutweighSparse's, 1.5 over the flat skin: an outer shape bound by
+    // Smoothstep(0.9) alike everywhere, with columns every 0.5 on the left half and every 1 on the right one (twice the
+    // points per area). The UBE reference stretches the sparse right half by 30 % in x: the targets there are 1.3 x, on
+    // the left x. Nothing is held and no layer lies beneath.
+    // Exact after every global step: L (cotangent Laplacian plus seam springs) has zero row sums and the ARAP right side
+    // adds +d and -d per edge, so summing all rows of (L + diag(k + kAnchor)) x = k t + kAnchor r + b leaves
+    // sum_i k_i (x_i - t_i) + kAnchor sum_i (x_i - r_i) = 0, with k_i = kTargetStiffness * w * a_i.
+    const auto flat = Shifted(GridMesh(41, 0.5f, [](float, float) { return kUp; }), Vector3(-10.0f, -10.0f, 0.0f));
+    const auto ref = BodyOf(flat);
+    std::vector<float> xs, ys;
+    for (int k = -12; k <= 0; ++k) xs.push_back(0.5f * static_cast<float>(k));
+    for (int k = 1; k <= 6; ++k) xs.push_back(static_cast<float>(k));
+    for (int k = -8; k <= 8; ++k) ys.push_back(0.5f * static_cast<float>(k));
+    const auto sheet = Lattice(xs, ys, kUp + 1.5f);
+    std::vector<Vector3> ube = flat.verts;
+    for (auto& v : ube)
+        if (v.x > 0.0f) v.x *= 1.3f;
+    const FitSkin skin{ube, flat.tris, {}};
+    FitInput in;
+    in.shapes = {{"sheet", sheet.verts, sheet.tris}};
+    in.ref = &ref;
+    in.refUbe = ube;
+    in.skin = &skin;
+    FitReport report;
+    const auto out = SolveFit(in, report)[0];
+    CHECK(report.held == 0 && report.activeRounds == 0);
+
+    // a_i as the solver takes it: a third of the point's triangles' area over the mean of all points, clamped to 0.1..10
+    // (FitSolver's kAreaLeast..kAreaMost; at twice the density no point reaches it).
+    std::vector<double> area(sheet.verts.size(), 0.0);
+    for (const auto& t : sheet.tris) {
+        const auto& p = sheet.verts;
+        const double third = (p[t.p2] - p[t.p1]).cross(p[t.p3] - p[t.p1]).length() / 6.0;
+        for (const auto v : {t.p1, t.p2, t.p3}) area[v] += third;
+    }
+    double mean = 0.0;
+    for (const auto a : area) mean += a / static_cast<double>(area.size());
+    for (auto& a : area) a = std::clamp(a / mean, 0.1, 10.0);
+    const float follow = HeadSurface(ref.base, ref.tris).Bind(sheet.verts[0], kBindFull, kBindReach).follow;
+    CHECK_NEAR(follow, 0.9f, 1e-4f);
+    const double w = follow * follow * (3.0 - 2.0 * follow);
+    double weighted = 0.0, weightedSize = 0.0, plain = 0.0, plainSize = 0.0, anchor = 0.0;
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        const double target = sheet.verts[i].x > 0.0f ? 1.3 * sheet.verts[i].x : sheet.verts[i].x;
+        const double miss = out[i].x - target;
+        weighted += area[i] * miss;
+        weightedSize += area[i] * std::fabs(miss);
+        plain += miss;
+        plainSize += std::fabs(miss);
+        anchor += out[i].x - sheet.verts[i].x;
+    }
+    // The anchor's share, divided by kTargetStiffness * w as the a_i sum is (measured 1.1e-5).
+    weighted += kAnchor / (kTargetStiffness * w) * anchor;
+    // Weighted by area the misses cancel (measured 1.7e-5 of 0.494). Weighted per point they would cancel in the plain
+    // sum instead, which here stays at 0.179 of its size (0.093 of 0.520): the check tells the two apart.
+    CHECK(std::fabs(weighted) <= 0.02 * weightedSize);
+    CHECK(std::fabs(plain) >= 0.1 * plainSize);
 }
 
 TEST(SolveFit_PinOnASteepSkinFallsBackToTheClosestPoint) {
