@@ -532,3 +532,12 @@ TEST(Integration_MaterialFromGameMesh) {
     std::error_code ec;
     for (const auto& p : {game, out, outTri}) std::filesystem::remove(p, ec);
 }
+
+TEST(AdoptPartitionSlots_ForeignSlotsTakeTheReplacedBodysMain) {
+    // UBE's pelvis partition 53: the armor's ARMA lists only 32, the engine would hide those triangles.
+    CHECK((AdoptPartitionSlots({32, 53}, {32}, 32) == std::vector<std::uint16_t>{32, 32}));
+    // Slots the replaced body had stay.
+    CHECK((AdoptPartitionSlots({32, 52}, {32, 52}, 32) == std::vector<std::uint16_t>{32, 52}));
+    // Another main slot (a body split into 32 and 49 by the armor author).
+    CHECK((AdoptPartitionSlots({32, 53}, {49}, 49) == std::vector<std::uint16_t>{49, 49}));
+}

@@ -669,6 +669,23 @@ bestätigt markiert ist.
   AutoConvert jede sichtbare umgewandelte Rüstung nacheinander neu (ca. 2–4 s je Rüstung im Hintergrund, je ein Neuaufbau
   des Trägers). Höchstens 64 je Sitzung erscheinen sofort, der Rest ab dem nächsten Start.
 
+### 34. Schwarze Dreiecke am Becken umgewandelter Rüstungen (v20 gebaut 2026-11-06, im Spiel ungetestet)
+
+- Lauf 10: Gotha Rensa F an Lydia zeigte neben der Hosen-V zwei schwarze Dreiecke, auch nach einem Neustart
+  (`up to date (ok), skipped`). Keine alte Generation: Ordner und Slot s021 enthielten nur die Umwandlung von 14:43.
+- Ursache: Der gebaute UBE-Körper hat zwei Partitionen: 32 und 53 (Becken, 10.864 Dreiecke, z 63–74). Nur die nackte
+  UBE-ARMA `00UBE_NakedTorso` führt Slot 53. Eine umgewandelte Rüstung (ARMA nur Slot 32, z. B.
+  `BDORGothaRensaFMainAA`) blendet die Partition 53 aus, wo die Rüstung das Becken nicht deckt, sieht man ins Dunkle.
+  Betraf jede umgewandelte Rüstung; Cavaro und Shudad decken das Becken ganz.
+- Fix (`core/Convert.cpp` `SpliceBody`, `AdoptPartitionSlots`): Partitionen des eingesetzten UBE-Körpers mit einem
+  Slot, den der ersetzte 3BA-Körper nicht hatte, bekommen dessen größte Partition (meist 32). Test
+  `AdoptPartitionSlots_ForeignSlotsTakeTheReplacedBodysMain`. `kConverterVersion` 20: jede Rüstung wird einmal neu
+  umgewandelt.
+- Offline geprüft: Gotha `_1` gegen die v19-Datei aus dem Spiel 0,0000 auf allen Formen, nur die Partition 53 ist jetzt
+  32. Mit weggeschnittenen Vertices (Crude Steel, `--cut 0.02`) bleiben die Partitionen gültig.
+- Prüfpunkte: Gotha an Lydia, Hüften ohne Dreiecke. Eine umgewandelte Rüstung mit offenem Becken (Bikini, Tanga):
+  keine Löcher. Cavaro und Shudad unverändert. Log `converted …` mit v20 beim ersten Anlegen.
+
 ## Nützliche Befehle
 
 ```
