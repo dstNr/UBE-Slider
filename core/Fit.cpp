@@ -122,8 +122,13 @@ struct FitSolver::Impl {
         // target keeps it (delta form), so a reference that does not change moves no point sideways.
         Vector3 offset;
         float weight = 0.0f;  // binding to the skin target, smoothstep of HeadBinding::follow; 0 over an open edge
+        // The point's share of its shape's area (a third of its triangles' area) over the mean share in the shape,
+        // clamped to kAreaLeast..kAreaMost; 1 without triangles. Scales the pull to its target and its hard pin, so a
+        // densely meshed region pulls no harder than a sparse one of the same size.
+        float area = 1.0f;
         std::uint32_t shape = 0;
     };
+    static constexpr float kAreaLeast = 0.1f, kAreaMost = 10.0f;  // slivers and huge triangles do not dominate
     struct ShapeInfo {
         std::size_t offset = 0, count = 0;  // into the concatenated points
         float meanH0 = 0.0f;
@@ -527,9 +532,12 @@ FitSolver::FitSolver(const FitInput& in) : impl_(std::make_unique<Impl>()) {
         }
         m.shapes.push_back(info);
 
+        std::vector<double> share(info.count, 0.0);  // per point: a third of its triangles' area
         for (const auto& t : shape.tris) {
             if (t.p1 >= info.count || t.p2 >= info.count || t.p3 >= info.count) throw std::invalid_argument("FitSolver: bad triangle in " + shape.name);
             const std::array<std::uint32_t, 3> c{base + t.p1, base + t.p2, base + t.p3};
+            const double third = (m.rest[c[1]] - m.rest[c[0]]).cross(m.rest[c[2]] - m.rest[c[0]]).length() / 6.0;
+            for (const auto v : c) share[v - base] += third;
             for (int k = 0; k < 3; ++k) {
                 // The angle at c[k] weighs the opposite edge.
                 const auto a = c[k], b = c[(k + 1) % 3], o = c[(k + 2) % 3];
@@ -538,6 +546,19 @@ FitSolver::FitSolver(const FitInput& in) : impl_(std::make_unique<Impl>()) {
                 auto& e = cot[std::minmax(b, o)];
                 if (area2 > 1e-12f) e += 0.5 * u.dot(v) / area2;
             }
+        }
+        // Point::area: the mean over the points with an area share; points without one keep 1.
+        double sumShare = 0.0;
+        std::size_t withShare = 0;
+        for (const auto a : share) {
+            if (!(a > 0.0)) continue;
+            sumShare += a;
+            ++withShare;
+        }
+        for (std::size_t k = 0; k < info.count; ++k) {
+            if (!(share[k] > 0.0)) continue;
+            const auto ratio = static_cast<float>(share[k] / (sumShare / static_cast<double>(withShare)));
+            m.points[info.offset + k].area = std::clamp(ratio, Impl::kAreaLeast, Impl::kAreaMost);
         }
     }
 
@@ -673,7 +694,7 @@ std::vector<std::vector<Vector3>> FitSolver::Solve(const std::vector<Vector3>& r
     for (Eigen::Index i = 0; i < n; ++i) {
         const auto& p = m.points[i];
         const float weight = aims.weights[i];
-        const double k = kTargetStiffness * weight;
+        const double k = kTargetStiffness * weight * p.area;
         soft[i] = k + kAnchor;
         const auto& t = targets[i];
         const auto& r = m.rest[i];
@@ -692,8 +713,9 @@ std::vector<std::vector<Vector3>> FitSolver::Solve(const std::vector<Vector3>& r
         for (Eigen::Index i = 0; i < n; ++i) {
             const auto& a = hard[i];
             if (!a.on) continue;
-            diag[i] += kHardStiffness;
-            pull.row(i) += kHardStiffness * Eigen::RowVector3d(a.at.x, a.at.y, a.at.z);
+            const double hold = kHardStiffness * m.points[i].area;
+            diag[i] += hold;
+            pull.row(i) += hold * Eigen::RowVector3d(a.at.x, a.at.y, a.at.z);
         }
         m.Factor(diag);
         iterations += m.Iterate(pull, x);

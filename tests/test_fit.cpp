@@ -882,6 +882,63 @@ TEST(SolveFit_HalfZoneMixesTargetAndWeakensBinding) {
 }
 
 namespace {
+    // A grid over the x and y coordinates given, at height z, normals up.
+    Mesh Lattice(const std::vector<float>& xs, const std::vector<float>& ys, float z) {
+        Mesh m;
+        for (const float y : ys)
+            for (const float x : xs) m.verts.emplace_back(x, y, z);
+        const auto n = xs.size();
+        const auto at = [&](std::size_t ix, std::size_t iy) { return static_cast<std::uint16_t>(iy * n + ix); };
+        for (std::size_t iy = 0; iy + 1 < ys.size(); ++iy)
+            for (std::size_t ix = 0; ix + 1 < n; ++ix) {
+                m.tris.emplace_back(at(ix, iy), at(ix + 1, iy), at(ix + 1, iy + 1));
+                m.tris.emplace_back(at(ix, iy), at(ix + 1, iy + 1), at(ix, iy + 1));
+            }
+        return m;
+    }
+}  // namespace
+
+TEST(SolveFit_DenseRegionDoesNotOutweighSparse) {
+    // A flat skin (x and y from -10 to 10, lifted by kUp, see SolveFit_BridgesAGrooveInAZone) and one outer sheet 5.8
+    // over it, x from -6 to 6 and y from -4 to 4: columns every 0.25 on the left half, every 1 on the right one (four
+    // times the points per area), rows every 0.5. So far up the binding is weak, so shape keeping and the targets
+    // weigh about alike (bound fully, the targets win: both halves follow by more than 0.98). The UBE reference
+    // stretches one half by 30 % in x, the right one or the left one: its targets move out, shape keeping holds the
+    // sheet back. The sparse half must follow about as far as the dense one does (a weight per point: 0.743 against
+    // 0.951; per area: 0.853 against 0.886).
+    const auto flat = Shifted(GridMesh(41, 0.5f, [](float, float) { return kUp; }), Vector3(-10.0f, -10.0f, 0.0f));
+    const auto ref = BodyOf(flat);
+    std::vector<float> xs, ys;
+    for (int k = -24; k <= 0; ++k) xs.push_back(0.25f * static_cast<float>(k));
+    for (int k = 1; k <= 6; ++k) xs.push_back(static_cast<float>(k));
+    for (int k = -8; k <= 8; ++k) ys.push_back(0.5f * static_cast<float>(k));
+    const auto sheet = Lattice(xs, ys, kUp + 5.8f);
+    // How far the stretched half follows its targets: its points' moves in x as a share of their targets' moves.
+    const auto follows = [&](float side) {
+        std::vector<Vector3> ube = flat.verts;
+        for (auto& v : ube)
+            if (side * v.x > 0.0f) v.x *= 1.3f;
+        const FitSkin skin{ube, flat.tris, {}};
+        FitInput in;
+        in.shapes = {{"sheet", sheet.verts, sheet.tris}};
+        in.ref = &ref;
+        in.refUbe = ube;
+        in.skin = &skin;
+        FitReport report;
+        const auto out = SolveFit(in, report)[0];
+        float moved = 0.0f, wanted = 0.0f;
+        for (std::size_t i = 0; i < out.size(); ++i) {
+            if (!(side * sheet.verts[i].x > 0.0f)) continue;
+            moved += out[i].x - sheet.verts[i].x;
+            wanted += 0.3f * sheet.verts[i].x;
+        }
+        return moved / wanted;
+    };
+    const float sparse = follows(1.0f), dense = follows(-1.0f);
+    CHECK(sparse >= 0.9f * dense);
+}
+
+namespace {
     std::filesystem::path ZoneDir(const char* name) {
         const auto dir = std::filesystem::temp_directory_path() / name;
         std::filesystem::remove_all(dir);
