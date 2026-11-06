@@ -209,47 +209,57 @@ struct FitSolver::Impl {
         return a;
     }
 
-    // The zones (spec section 3) on the aims. Per skin vertex the largest mask weight m counts, with its zone's rule;
-    // a point takes m and the rule of the skin vertex nearest to its place on `refUbe`. Where m > 0 the binding is
-    // times 1 - kZoneWeaken * m, and a point of an inner shape (not keeping its own height) aims, mixed over m, at the
-    // skin smoothed by the rule's steps (SmoothSkin) plus kSolveGap along the smoothed normal: at the smoothed place of
-    // its closest real skin point. The hard condition stays with the real skin.
+    // The zones (spec section 3) on the aims. Per skin vertex and rule the largest mask weight counts; a point takes
+    // both rules' weights (mb: Bridge, mc: Cover) interpolated over the skin triangle closest to its place on `refUbe`,
+    // so the mask stays soft between skin vertices. With m = max(mb, mc) > 0 the binding is times
+    // 1 - kZoneWeaken * m, and a point of an inner shape (not keeping its own height) aims, mixed over m, at the skin
+    // smoothed by each rule's steps (SmoothSkin) plus kSolveGap along the smoothed normal, the rules split in
+    // proportion to mb and mc: at the smoothed place of its closest real skin point. The hard condition stays with the
+    // real skin.
     void ApplyZones(const std::vector<Vector3>& refUbe, const std::vector<Vector3>& normals, const FitSkin& skin,
                     const HeadSurface& surface, const std::vector<char>& own, Aims& a) const {
-        std::vector<float> mask(skin.base.size());
-        std::vector<ZoneRule> rule(skin.base.size(), ZoneRule::Bridge);
+        constexpr std::array<ZoneRule, 2> kRules{ZoneRule::Bridge, ZoneRule::Cover};
+        std::array<std::vector<float>, 2> mask;  // per rule, per skin vertex
+        for (auto& m : mask) m.assign(skin.base.size(), 0.0f);
         bool any = false;
-        for (const auto& z : zones.zones)
+        for (const auto& z : zones.zones) {
+            auto& m = mask[static_cast<std::size_t>(z.rule)];
             for (const auto& [v, w] : z.mask) {
-                if (v >= mask.size() || !(w > mask[v])) continue;  // beyond the skin, or not the largest
-                mask[v] = std::min(w, 1.0f);  // a set made in code may hold more than LoadZones allows
-                rule[v] = z.rule;
+                if (v >= m.size() || !(w > m[v])) continue;  // beyond the skin, or not the largest
+                m[v] = std::min(w, 1.0f);                    // a set made in code may hold more than LoadZones allows
                 any = true;
             }
+        }
         if (!any) return;
 
-        const PointIndex index(skin.base);
         const float skinSign = OutwardSign(skin.base, skin.tris);  // as `surface` orients the real skin
         std::array<std::vector<Vector3>, 2> smooth, smoothNormals;  // per rule, made when first needed
         for (std::size_t i = 0; i < points.size(); ++i) {
             const auto& p = points[i];
             Vector3 at, n;
             Frame(refUbe, normals, refTris[p.tri], p.w, sign, at, n);
-            const auto nearest = index.Nearest(at, 1);
-            if (nearest.empty()) continue;
-            const float m = mask[nearest[0]];
+            const auto b = surface.Bind(at, 0.0f, 1.0f);
+            const auto& f = skin.tris[b.tri];
+            std::array<float, 2> share{};
+            for (std::size_t r = 0; r < 2; ++r)
+                share[r] = mask[r][f.p1] * b.w[0] + mask[r][f.p2] * b.w[1] + mask[r][f.p3] * b.w[2];
+            const float m = std::max(share[0], share[1]);
             if (!(m > 0.0f)) continue;
             a.weights[i] *= 1.0f - kZoneWeaken * m;
             if (!shapes[p.shape].inner || own[i]) continue;
-            const auto r = static_cast<std::size_t>(rule[nearest[0]]);
-            if (smooth[r].empty()) {
-                smooth[r] = SmoothSkin(skin, rule[nearest[0]] == ZoneRule::Bridge ? kSmoothBridge : kSmoothCover);
-                smoothNormals[r] = VertexNormals(smooth[r], skin.tris, skinSign);
+            Vector3 zone;  // the rules' targets, split in proportion to their weights
+            const float total = share[0] + share[1];
+            for (std::size_t r = 0; r < 2; ++r) {
+                if (!(share[r] > 0.0f)) continue;
+                if (smooth[r].empty()) {
+                    smooth[r] = SmoothSkin(skin, kRules[r] == ZoneRule::Bridge ? kSmoothBridge : kSmoothCover);
+                    smoothNormals[r] = VertexNormals(smooth[r], skin.tris, skinSign);
+                }
+                Vector3 s, sn;
+                Frame(smooth[r], smoothNormals[r], f, b.w, skinSign, s, sn);
+                zone += (s + sn * kSolveGap) * (share[r] / total);
             }
-            const auto b = surface.Bind(at, 0.0f, 1.0f);
-            Vector3 s, sn;
-            Frame(smooth[r], smoothNormals[r], skin.tris[b.tri], b.w, skinSign, s, sn);
-            a.targets[i] += (s + sn * kSolveGap - a.targets[i]) * m;
+            a.targets[i] += (zone - a.targets[i]) * m;
         }
     }
 
@@ -674,9 +684,16 @@ ZoneSet LoadZones(const std::filesystem::path& dir, std::vector<std::string>& wa
             warnings.push_back("zones: no rule bridge or cover in zones.ini line \"" + std::string(text) + "\"");
             continue;
         }
-        const auto file = dir / std::filesystem::path(Utf8Path(zone.name + ".txt"));
-        if (!ReadMask(file, zone.mask)) {
-            warnings.push_back("zones: zone " + zone.name + " left out, " + PathText(file) + " is missing or broken");
+        // A name that is no valid UTF-8 (an ANSI umlaut) makes the path throw: that zone is left out, not the set.
+        std::string problem;
+        try {
+            const auto file = dir / Utf8Path(zone.name + ".txt");
+            if (!ReadMask(file, zone.mask)) problem = PathText(file) + " is missing or broken";
+        } catch (const std::exception& e) {
+            problem = std::string("its file cannot be read: ") + e.what();
+        }
+        if (!problem.empty()) {
+            warnings.push_back("zones: zone " + zone.name + " left out, " + problem);
             continue;
         }
         set.zones.push_back(std::move(zone));
