@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <mutex>
 #include <span>
 #include <vector>
 
@@ -59,6 +60,12 @@ namespace UBEComp::BodySwap {
 
         std::chrono::steady_clock::time_point g_lastFaceCheck;  // main thread (PollFaceTexture)
 
+        // STATUS.md item 39: PollFaceTexture (main thread) reads the UBE state and corrects the face texture set; Apply
+        // (Papyrus VM) and ReapplyForRace switch state, head parts and set. Held from the state check or switch through
+        // SyncFaceTexture, never across RebuildPlayerLayers. Lock order: g_faceLock first, then Eyes' g_mutex
+        // (FilterRaceMenu) or TintSwap's locks (ReleaseMenuHold; RealFaceData takes g_lock); never the reverse.
+        std::mutex g_faceLock;
+
         // The RaceMenu slider callback: the full reset only on a real toggle (RaceMenu re-sends the value).
         bool SetUBE(RE::StaticFunctionTag*, bool on) { return on == State::IsUBE() || Apply(on); }
         bool IsUBE(RE::StaticFunctionTag*) { return State::IsUBE(); }
@@ -103,14 +110,21 @@ namespace UBEComp::BodySwap {
             const auto now = std::chrono::steady_clock::now();
             if (now - g_lastFaceCheck < std::chrono::seconds(1)) return false;
             g_lastFaceCheck = now;
-            if (!Records::Enabled() || !UbeHead()) return false;
-            auto* npc = RE::PlayerCharacter::GetSingleton()->GetActorBase();  // UbeHead: player and base exist
+            if (!Records::Enabled()) return false;
+            const std::scoped_lock lock(g_faceLock);
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            auto* npc = player ? player->GetActorBase() : nullptr;
+            if (!npc) return false;
+            // UBE on: the UBE head (female). UBE off, female: a preset's UBE set (Daedra form) on the vanilla head goes
+            // back to its vanilla counterpart, as a toggle would. Males are left alone either way.
+            const bool on = UbeHead();
+            if (!on && (State::IsUBE() || npc->GetSex() != RE::SEX::kFemale)) return false;
             const auto* before = npc->headRelatedData ? npc->headRelatedData->faceDetails : nullptr;
-            if (!SyncFaceTexture(npc, true)) return false;
+            if (!SyncFaceTexture(npc, on)) return false;  // also false for a race without a UBE race
             const auto* after = npc->headRelatedData ? npc->headRelatedData->faceDetails : nullptr;
-            npc->AddChange(RE::TESNPC::ChangeFlags::kFace);  // as Apply: the save keeps the UBE set
-            logger::info("BodySwap: face texture {} ({:08X}) on the UBE head replaced by {} ({:08X}) after an outside change",
-                         before ? before->GetFormEditorID() : "none", before ? before->GetFormID() : 0,
+            npc->AddChange(RE::TESNPC::ChangeFlags::kFace);  // as Apply: the save keeps the corrected set
+            logger::info("BodySwap: face texture {} ({:08X}) on the {} head replaced by {} ({:08X}) after an outside change",
+                         before ? before->GetFormEditorID() : "none", before ? before->GetFormID() : 0, on ? "UBE" : "vanilla",
                          after ? after->GetFormEditorID() : "none", after ? after->GetFormID() : 0);
             return true;
         } catch (const std::exception& e) {
@@ -146,6 +160,7 @@ namespace UBEComp::BodySwap {
                 logger::error("BodySwap: armor hooks missing, UBE refused");
                 return false;
             }
+            std::unique_lock faceLock(g_faceLock);  // through SyncFaceTexture, not across RebuildPlayerLayers
             State::SetUBE(on);
             Records::FilterRaceMenu(UbeHead());
             // Off: the open menu's swap points the vanilla slot at the UBE face data; drop it before the
@@ -164,11 +179,13 @@ namespace UBEComp::BodySwap {
                     npc->ChangeHeadPart(eyes);  // races without UBE default eyes would keep the vanilla eyes
                 }
                 SyncFaceTexture(npc, on);
+                faceLock.unlock();
                 TintSwap::RebuildPlayerLayers(on ? ube : npc->race);
                 TintSwap::RegenerateFace();
                 ResetFaceMorphs(npc);
                 npc->AddChange(RE::TESNPC::ChangeFlags::kFace);  // RaceMenu: MarkChanged(0x800), saves head parts
             }
+            if (faceLock.owns_lock()) faceLock.unlock();
             Eyes::Sync();
             Rebuild3D();
             on ? Figure::Refresh() : Figure::Clear();
@@ -189,8 +206,10 @@ namespace UBEComp::BodySwap {
             auto* race = player ? player->GetRace() : nullptr;
             auto* ube = Records::UbeFor(race);
             if (!Records::Enabled() || !npc || !ube) return;
+            std::unique_lock faceLock(g_faceLock);  // through SyncFaceTexture, not across RemapAfterLoad
             npc->skin = Records::UbeSkin();
             if (!UbeHead()) {  // male: body only
+                faceLock.unlock();
                 Rebuild3D();
                 logger::info("BodySwap: UBE body reapplied for {}", race->GetFormEditorID());
                 return;
@@ -231,6 +250,7 @@ namespace UBEComp::BodySwap {
             for (const auto pos : replace) npc->ChangeHeadPart(defaults[pos]);  // replaces the part of its type
             // A race change sets the new vanilla race's face texture.
             if (SyncFaceTexture(npc, true) || !replace.empty()) npc->AddChange(RE::TESNPC::ChangeFlags::kFace);
+            faceLock.unlock();
 
             // Tints keep their alpha; masks the engine put on vanilla assets move to the UBE race.
             TintSwap::RemapAfterLoad();
@@ -258,7 +278,11 @@ namespace UBEComp::BodySwap {
         Records::FilterRaceMenu(UbeHead());  // the loaded save or new game decides the lists
         // The loaded save decides which eye mesh compatible parts use; saves from before the face texture sync carry
         // a vanilla face texture in UBE mode. Both run (no short-circuit).
-        if (Eyes::Sync() | SyncFaceTexture(npc, UbeHead())) Rebuild3D();
+        const bool face = [npc] {
+            const std::scoped_lock lock(g_faceLock);
+            return SyncFaceTexture(npc, UbeHead());
+        }();
+        if (Eyes::Sync() | face) Rebuild3D();
         State::IsUBE() ? Figure::Refresh() : Figure::Clear();  // a save made in the other state carries the other morphs
         if (State::IsUBE() && !ArmorSelect::Installed()) {
             // Saved with UBE on, but the armor hooks are unavailable now (e.g. DDNG added): the slider
