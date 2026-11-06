@@ -738,6 +738,12 @@ bestätigt markiert ist.
   - a) Index ist nicht Inhalt. Derselbe TintLayer-Index trägt in der UBE-Rasse ein anderes Motiv. Nord 70/73/74
     (`BothiahTattoo_01`, `BlackBloodTattoo_01/02`, ohne Maskentyp) landeten auf `!COR\Warpaints\Warpaint_Female_16-18`
     (Typ Paint, mit Brauen-, Lid- und Nasenformen). `MoveMasks` verschob nur nach Index.
+    - Schlimmer bei anderen Rassen: Alle UBE-Rassen nummerieren wie Nord (Hautton 24, Lippen 31, Kinn 34, Hals 35).
+      Breton nutzt 16–27, Imperial und die Elfen sind verschoben, Redguard teilt keinen Index. Nach Index landeten
+      Schichten auf einem anderen Maskentyp, z. B. Imperial-Lippen (34) auf der COR-Kinnmaske.
+    - Die eingebaute DLL legte das Breton-Kinn (26) auf die COR-Maske für die obere Lidschattenzone (26). Das könnte den
+      lidförmigen Schlitz in Lauf 12, Bild 180703 (erstes Bild nach dem Wechsel zu Breton) erklären: zweiter Kandidat
+      neben der KL-Narbe.
   - b) Seit e158431 (Punkt 36) zeigt RaceMenu fast immer die Vanilla-Assets, weil die Tint-Liste eines Spielstands
     für die Vanilla-Rasse gebaut ist. Eine Tint-Änderung im Menü legte ein Vanilla-Asset (Vanilla-UV) auf den UBE-Kopf,
     und bis zum nächsten Laden oder Rassenwechsel ordnete nichts neu zu.
@@ -747,21 +753,40 @@ bestätigt markiert ist.
 - Änderungen (`plugin/TintSwap.cpp`, `Logic::PlanTintMoves`, `Logic::RewrittenAssets`):
   - Diagnose (ff8a644): `DumpMasks` schreibt je Maske Index, Typ, Alpha, Farbe, Textur und Besitzer (`vanilla[k]`,
     `ube[k]` oder `foreign`). Alpha > 0 auf Info-Ebene, der Rest auf Debug. Aufgerufen nach jedem Umhängen, beim
-    Öffnen und Schließen von RaceMenu und vor dem Umhängen nach dem Laden. Bei Datenladen merkt sich TintSwap die
+    Öffnen und Schließen von RaceMenu und vor dem Umhängen nach dem Laden. Beim Laden der Spieldaten (kDataLoaded)
+    merkt sich TintSwap die
     Pfade aller Tint-Assets der zugeordneten Rassen (Vanilla und UBE, beide Geschlechter). Weicht ein Pfad ab, steht
     im Log `TintSwap: asset path rewritten: <Rasse> idx <TINI> <alt> -> <neu>`, je neuem Pfad einmal.
   - b (0d41882): Beim Schließen von RaceMenu laufen im UBE-Modus `RemapAfterLoad` und `RegenerateFace` als Task auf
     dem Hauptthread (Log `remap after RaceMenu close`). Masken auf Vanilla-Assets gehen zurück auf die UBE-Rasse,
     Masken auf UBE-Assets bleiben.
-  - a (9462ee7): Eine Maske wandert nur, wenn ihr Index in der Zielrasse genau einmal vorkommt und der Maskentyp
-    (TINP) gleich ist. Eine sichtbare Paint-Schicht oder eine ohne Typ (Tattoos) wandert nie: Beim Laden behält sie
-    ihren Zeiger und steht im Log („visible design, not moved“), beim Umschalten von UBE wird sie geleert. Unsichtbare
-    Paint-Schichten (Alpha 0) wandern wie bisher.
-  - Folge für Spieler: Kriegsbemalung und Tattoos überleben das Umschalten nicht mehr als anderes Motiv, sie werden
-    geleert. Nach dem Laden bleibt eine sichtbare Bemalung auf dem Vanilla-Asset (Vanilla-UV, kann auf dem UBE-Kopf
-    verschoben wirken), statt das COR-Motiv mit demselben Index zu zeigen.
-- Tests: `RewrittenAssets_FlagsChangedPathsOnly`, `PlanTintMoves_SecondPassIsNoOp`,
-  `PlanTintMoves_TypeMismatchDoesNotMove`, `PlanTintMoves_VisiblePaintKeepsDesign`, `PlanTintMoves_InvisiblePaintMoves`.
+    - Grenze: Zurück auf ein UBE-Asset geht eine Maske nur, wenn es ein Gegenstück gleichen Typs gibt. Tattoos (ohne
+      Typ), Dirt (UBE nutzt dafür 1214–1219, kein Vanilla-Index passt) und sichtbare Bemalung bleiben auf dem
+      Vanilla-Asset.
+    - Ob dieser Task vor oder nach RaceMenus `SaveTints` (Papyrus `OnMenuClose`) läuft, ist ungeprüft. Läuft
+      `SaveTints` zuerst, speichert RaceMenu Vanilla-Pfade, und `LoadTints` schreibt sie später in die UBE-Assets zurück
+      (Fehler c, behebt erst T4). Der Dump im Testlauf klärt die Reihenfolge.
+  - a (9462ee7, 4040d63):
+    - Gewöhnliche Schichten (jeder Maskentyp außer Paint, Dirt und ohne Typ, je Rasse einmal) wandern zum einzigen
+      Asset gleichen Typs in der Zielrasse, gleichgültig welcher Index. Gibt es mehrere, entscheidet der Index.
+    - Paint, Dirt und Schichten ohne Typ wandern nur, wenn ihr Index in der Zielrasse genau einmal vorkommt und der
+      Maskentyp (TINP) gleich ist.
+    - Eine sichtbare Paint-Schicht oder eine ohne Typ (Tattoos) wandert nie: Beim Laden behält sie ihren Zeiger und
+      steht im Log („visible design, not moved“). Unsichtbare Paint-Schichten (Alpha 0) wandern wie bisher.
+    - `MoveMasks` läuft unter eigener Sperre (Aufrufer auf Hauptthread und Papyrus-VM). Die Zuordnung Maske → Asset
+      steht in `Logic::TintSlot`.
+  - Was sich für Spieler ändert:
+    - Nicht-Nord-Rassen: Lippen, Wangen, Kinn usw. landen jetzt auf der richtigen UBE-Maske statt auf der mit demselben
+      Index (oder, nach 9462ee7 allein, gar nicht).
+    - Nach dem Laden bleibt eine sichtbare Bemalung oder ein Tattoo auf dem Vanilla-Asset (Vanilla-UV, kann auf dem
+      UBE-Kopf verschoben wirken), statt das COR-Motiv mit demselben Index zu zeigen.
+    - Das Umschalten von UBE an sich ist unverändert: Es leerte schon vorher jede Schicht außer dem Hautton.
+- Tests: `RewrittenAssets_FlagsChangedPathsOnly`, `TintSlot_FindsOnlyAssetsOfTheGivenRace`,
+  `PlanTintMoves_SecondPassIsNoOp` (läuft über `TintSlot` auf Zeigern), `PlanTintMoves_TypeMismatchDoesNotMove`,
+  `PlanTintMoves_VisiblePaintKeepsDesign`, `PlanTintMoves_InvisiblePaintMoves`,
+  `PlanTintMoves_BretonLayoutMatchesByType`, `PlanTintMoves_ImperialLayoutMatchesByType`,
+  `PlanTintMoves_NordLayoutUnchanged`, `PlanTintMoves_SingleTypeTiebreakByIndex`. Die Breton-, Imperial- und
+  Nord-Listen stammen aus den Rassen-Records (Realistic Natural Skin Tones.esp, UBE_AllRace.esp).
   `PlanTintMoves_ByIndexSkinToneKeepsAlpha` auf die neuen Felder umgestellt, Erwartungen gleich.
 - Offen:
   - T4: Spieler-Masken auf eigene `TESTexture`-Kopien statt auf `&TintAsset::file` zeigen lassen, damit RaceMenus
@@ -771,7 +796,8 @@ bestätigt markiert ist.
     aus UBEComp.
   - Der Rand an der Nase (Befund 2) kommt vermutlich aus HeadFit, nicht aus TintSwap: die KL-Narbe
     `000CoDB_MarksFemaleHumanoid01LeftGash` (`FemaleMaskLeftSide.nif`) passt nicht sauber auf den UBE-Kopf (scharfe
-    Kante, man sieht hindurch). Bestätigt sich das, gehört es zu den offenen Head-Fit-Punkten.
+    Kante, man sieht hindurch). Bestätigt sich das, gehört es zu den offenen Head-Fit-Punkten. Zweiter Kandidat für
+    den Schlitz über der Braue: das Breton-Kinn auf der COR-Lidmaske (siehe a).
 - Prüfpunkte (ein Start):
   - `SotNTest_lauf12` laden, Dump lesen: welche sichtbaren Masken haben welchen Besitzer.
   - RaceMenu öffnen, Lippenfarbe ändern, schließen. Erwartet: `remap after RaceMenu close`, keine sichtbare Maske mit
@@ -779,6 +805,8 @@ bestätigt markiert ist.
   - Zellwechsel (`On3DLoaded`), danach Menü öffnen: kein `asset path rewritten`.
   - Mit sichtbarem Rand die Narbe auf „keine“ stellen (HeadFit-Gegenprobe), mit `tfc` um die Fläche kreisen.
   - Rassenwechsel Nord → Breton → Nord: der Dump zeigt die Paint- und Tattoo-Schichten und was mit ihnen geschah.
+    Bei Breton zeigt jede sichtbare gewöhnliche Schicht einen Besitzer `ube[…]` gleichen Typs (Kinn auf `tini 34 chin`),
+    und im Gesicht ist kein Schlitz über der Braue.
 
 ## Nützliche Befehle
 
