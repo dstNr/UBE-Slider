@@ -620,6 +620,87 @@ TEST(SaveWindow_OriginsDuringTheSaveThenTheSamePrivateTextures) {
     CHECK(PrivateAfterSave(w.pool, shorter, saved) == 1 && shorter[0] == privates[0]);
 }
 
+TEST(SaveWindow_SecondSaveKeepsTheOpenWindow) {
+    TintWorld w;
+    std::array<const void*, 2> base{&w.ube[0], &w.ube[1]};
+    std::array<const void*, 1> overlay{&w.ube[2]};
+    w.Run(0, base);
+    w.Run(1, overlay);
+    const std::array<const void*, 3> privates{base[0], base[1], overlay[0]};
+    std::vector<std::vector<const void*>> lists{{base.begin(), base.end()}, {overlay.begin(), overlay.end()}};
+    SaveWindow window;
+    CHECK(!window.IsOpen());
+    const auto first = window.Begin(w.pool, lists);
+    CHECK(first.state == SaveWindow::Begun::kOpened && first.onOrigin == 3 && window.IsOpen());
+    CHECK(lists[0][0] == &w.ube[0] && lists[0][1] == &w.ube[1] && lists[1][0] == &w.ube[2]);
+    // A second save before the after-save task: the saved private textures must not be forgotten.
+    const auto second = window.Begin(w.pool, lists);
+    CHECK(second.state == SaveWindow::Begun::kAlreadyOpen && second.onOrigin == 0 && window.IsOpen());
+    CHECK(lists[0][0] == &w.ube[0] && lists[1][0] == &w.ube[2]);
+    CHECK(window.Close(w.pool, lists) == 3 && !window.IsOpen());
+    CHECK(lists[0][0] == privates[0] && lists[0][1] == privates[1] && lists[1][0] == privates[2]);
+    // The task of the second save finds the window closed.
+    CHECK(window.Close(w.pool, lists) == 0 && lists[0][0] == privates[0]);
+}
+
+TEST(SaveWindow_NothingPrivateOpensNoWindow) {
+    TintWorld w;
+    std::vector<std::vector<const void*>> lists{{&w.ube[0], nullptr}};
+    SaveWindow window;
+    const auto begun = window.Begin(w.pool, lists);
+    CHECK(begun.state == SaveWindow::Begun::kNothingPrivate && begun.onOrigin == 0 && !window.IsOpen());
+    CHECK(lists[0][0] == &w.ube[0]);
+    CHECK(window.Close(w.pool, lists) == 0);
+}
+
+TEST(SaveWindow_PrivatizeInsideTheWindowKeepsTheMakeup) {
+    TintWorld w;
+    std::array<const void*, 1> textures{&w.ube[1]};
+    w.Run(0, textures);
+    const auto* slot = textures[0];
+    w.paths[slot] = "makeup\\lips_03.dds";
+    std::vector<std::vector<const void*>> lists{{textures[0]}};
+    SaveWindow window;
+    CHECK(window.Begin(w.pool, lists).state == SaveWindow::Begun::kOpened);
+    // A toggle or race change runs before the after-save task: the window is closed first, then privatized.
+    CHECK(window.Close(w.pool, lists) == 1);
+    const auto pass = w.Run(0, lists[0]);
+    CHECK(pass.kept == 1 && pass.adopted == 0);
+    CHECK(lists[0][0] == slot && w.paths[slot] == "makeup\\lips_03.dds");
+    // Without closing, the pass would adopt the origin's data-load path.
+    TintWorld v;
+    std::array<const void*, 1> t2{&v.ube[1]};
+    v.Run(0, t2);
+    v.paths[t2[0]] = "makeup\\lips_03.dds";
+    std::vector<std::vector<const void*>> l2{{t2[0]}};
+    SaveWindow open;
+    open.Begin(v.pool, l2);
+    v.Run(0, l2[0]);
+    CHECK(v.paths[l2[0][0]] == "ube1.dds");
+    // Drop: a load in between, the task leaves the new masks alone.
+    SaveWindow dropped;
+    std::vector<std::vector<const void*>> l3{{lists[0][0]}};
+    CHECK(dropped.Begin(w.pool, l3).state == SaveWindow::Begun::kOpened);
+    dropped.Drop();
+    CHECK(!dropped.IsOpen() && dropped.Close(w.pool, l3) == 0 && l3[0][0] == &w.ube[1]);
+}
+
+TEST(Privatize_MaskOnAnotherSlotsTextureIsKept) {
+    // Deviation 3: the overlay list shares masks with the base list or holds copies of them.
+    TintWorld w;
+    std::array<const void*, 1> base{&w.vanilla[0]};
+    w.Run(0, base);
+    std::array<const void*, 1> overlay{base[0]};
+    const auto pass = w.Run(1, overlay);
+    CHECK(pass.kept == 1 && pass.adopted == 0 && pass.created == 0);
+    CHECK(overlay[0] == w.pool.Slot(0, 0) && !w.pool.Slot(1, 0));
+    // Within one list too: the pointer stays, no slot of its own.
+    std::array<const void*, 2> same{&w.ube[0], nullptr};
+    w.Run(2, same);
+    same[1] = same[0];
+    CHECK(w.Run(2, same).kept == 2 && same[1] == w.pool.Slot(2, 0) && !w.pool.Slot(2, 1));
+}
+
 TEST(AssetsToRestore_ExactlyTheRewrittenAssets) {
     using R = std::vector<AssetRestore>;
     const std::array<std::string_view, 5> recorded{"tintmasks\\lips.dds", "!COR\\Warpaints\\Warpaint_Female_04.dds",

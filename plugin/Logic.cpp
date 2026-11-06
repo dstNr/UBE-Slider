@@ -434,6 +434,26 @@ namespace UBEComp::Logic {
         return back;
     }
 
+    SaveWindow::BeginResult SaveWindow::Begin(const PrivateTextures& pool, std::span<std::vector<const void*>> lists) {
+        if (IsOpen()) return {Begun::kAlreadyOpen, 0};
+        std::vector<std::vector<const void*>> saved;
+        std::size_t onOrigin = 0;
+        for (auto& list : lists) {
+            saved.push_back(OriginsForSave(pool, list));
+            onOrigin += static_cast<std::size_t>(std::ranges::count_if(saved.back(), [](const void* t) { return t != nullptr; }));
+        }
+        if (!onOrigin) return {Begun::kNothingPrivate, 0};
+        saved_ = std::move(saved);
+        return {Begun::kOpened, onOrigin};
+    }
+
+    std::size_t SaveWindow::Close(const PrivateTextures& pool, std::span<std::vector<const void*>> lists) {
+        std::size_t back = 0;
+        for (std::size_t l = 0; l < std::min(lists.size(), saved_.size()); ++l) back += PrivateAfterSave(pool, lists[l], saved_[l]);
+        saved_.clear();
+        return back;
+    }
+
     std::vector<AssetRestore> AssetsToRestore(std::span<const std::string_view> recorded, std::span<const std::string_view> live) {
         std::vector<AssetRestore> out;
         for (const auto pos : RewrittenAssets(recorded, live)) out.push_back({pos, recorded[pos]});

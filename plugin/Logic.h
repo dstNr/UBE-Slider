@@ -235,6 +235,30 @@ namespace UBEComp::Logic {
     // After the save: each position still on the origin of the private texture it had (`saved`) gets that texture
     // back, path untouched. Returns how many.
     std::size_t PrivateAfterSave(const PrivateTextures& pool, std::span<const void*> textures, std::span<const void* const> saved);
+    // The save window over all tint lists (`lists`: per list each mask's texture pointer, updated in place). Open from
+    // kSaveGame until its after-save task, or a privatize pass before it, closes it.
+    class SaveWindow {
+    public:
+        enum class Begun : std::uint8_t {
+            kOpened,          // private masks now on their origins; the caller queues the after-save task
+            kNothingPrivate,  // no mask is private: no window, no task
+            kAlreadyOpen,     // a second save before the task ran: `lists` untouched, the queued task closes it
+        };
+        struct BeginResult {
+            Begun state = Begun::kNothingPrivate;
+            std::size_t onOrigin = 0;
+        };
+        BeginResult Begin(const PrivateTextures& pool, std::span<std::vector<const void*>> lists);
+        // Closes an open window (PrivateAfterSave per list, makeup paths untouched); returns how many masks are back.
+        // A closed window leaves `lists` alone and returns 0.
+        std::size_t Close(const PrivateTextures& pool, std::span<std::vector<const void*>> lists);
+        // A load: the new game's masks are not the saved ones.
+        void Drop() { saved_.clear(); }
+        bool IsOpen() const { return !saved_.empty(); }
+
+    private:
+        std::vector<std::vector<const void*>> saved_;
+    };
     // After a privatize pass the race assets get their data-load paths back: exactly the RewrittenAssets positions,
     // each with its `recorded` path.
     struct AssetRestore {
