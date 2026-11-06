@@ -4,11 +4,15 @@
 #include <Eigen/Sparse>
 
 #include <algorithm>
+#include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cmath>
+#include <fstream>
 #include <map>
 #include <span>
 #include <stdexcept>
+#include <string_view>
 
 namespace ubeconv {
 
@@ -67,6 +71,44 @@ namespace {
         }
         normal = len > 1e-12f ? normal / len : Vector3();
     }
+
+    std::filesystem::path Utf8Path(const std::string& s) { return std::filesystem::path(std::u8string(s.begin(), s.end())); }
+
+    std::string_view Trim(std::string_view s) {
+        constexpr std::string_view space = " \t\r\n";
+        const auto first = s.find_first_not_of(space);
+        if (first == std::string_view::npos) return {};
+        return s.substr(first, s.find_last_not_of(space) - first + 1);
+    }
+
+    bool EqualNoCase(std::string_view a, std::string_view b) {
+        return std::ranges::equal(a, b, [](char x, char y) {
+            return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
+        });
+    }
+
+    // The mask in `file`: one "index<TAB>weight" line per vertex, blank lines skipped, weights clamped to 0..1. False if
+    // the file is missing or any line is not of that form.
+    bool ReadMask(const std::filesystem::path& file, std::vector<std::pair<std::uint32_t, float>>& mask) {
+        std::ifstream in(file, std::ios::binary);
+        if (!in) return false;
+        std::string line;
+        while (std::getline(in, line)) {
+            const auto text = Trim(line);
+            if (text.empty()) continue;
+            const auto tab = text.find('\t');
+            if (tab == std::string_view::npos) return false;
+            const auto a = Trim(text.substr(0, tab)), b = Trim(text.substr(tab + 1));
+            std::uint32_t index = 0;
+            float weight = 0.0f;
+            const auto ra = std::from_chars(a.data(), a.data() + a.size(), index);
+            const auto rb = std::from_chars(b.data(), b.data() + b.size(), weight);
+            if (a.empty() || ra.ec != std::errc() || ra.ptr != a.data() + a.size()) return false;
+            if (b.empty() || rb.ec != std::errc() || rb.ptr != b.data() + b.size() || !std::isfinite(weight)) return false;
+            mask.emplace_back(index, std::clamp(weight, 0.0f, 1.0f));
+        }
+        return true;
+    }
 }  // namespace
 
 struct FitSolver::Impl {
@@ -106,6 +148,7 @@ struct FitSolver::Impl {
     // Per point: one of its seam partners lies in a lower rank. Such a point is no subject of the layer rule: it would
     // lift the point kLayerGap over its own partner while the seam spring holds both together.
     std::vector<char> seamBelow;
+    ZoneSet zones;                        // FitInput::zones; empty: none
     Eigen::SparseMatrix<double> laplace;  // cotangent Laplacian plus the seam springs
     Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> ldlt;
     Eigen::VectorXd factored;  // the diagonal of the current factorization; empty: none yet
@@ -148,6 +191,66 @@ struct FitSolver::Impl {
     float TargetHeight(std::size_t i, bool own) const {
         const auto& p = points[i];
         return shapes[p.shape].inner && !own ? kSolveGap : p.h0;
+    }
+
+    // What the points aim at over `refUbe`: per point its soft target, the reference normal under it and its binding.
+    struct Aims {
+        std::vector<Vector3> targets, dirs;
+        std::vector<float> weights;
+    };
+    Aims Aim(const std::vector<Vector3>& refUbe, const std::vector<Vector3>& normals, const FitSkin& skin,
+             const HeadSurface& surface) const {
+        Aims a;
+        const auto own = OwnHeight(refUbe, normals, skin, surface);
+        a.targets = Targets(refUbe, normals, own, a.dirs);
+        a.weights.reserve(points.size());
+        for (const auto& p : points) a.weights.push_back(p.weight);
+        ApplyZones(refUbe, normals, skin, surface, own, a);
+        return a;
+    }
+
+    // The zones (spec section 3) on the aims. Per skin vertex the largest mask weight m counts, with its zone's rule;
+    // a point takes m and the rule of the skin vertex nearest to its place on `refUbe`. Where m > 0 the binding is
+    // times 1 - kZoneWeaken * m, and a point of an inner shape (not keeping its own height) aims, mixed over m, at the
+    // skin smoothed by the rule's steps (SmoothSkin) plus kSolveGap along the smoothed normal: at the smoothed place of
+    // its closest real skin point. The hard condition stays with the real skin.
+    void ApplyZones(const std::vector<Vector3>& refUbe, const std::vector<Vector3>& normals, const FitSkin& skin,
+                    const HeadSurface& surface, const std::vector<char>& own, Aims& a) const {
+        std::vector<float> mask(skin.base.size());
+        std::vector<ZoneRule> rule(skin.base.size(), ZoneRule::Bridge);
+        bool any = false;
+        for (const auto& z : zones.zones)
+            for (const auto& [v, w] : z.mask) {
+                if (v >= mask.size() || !(w > mask[v])) continue;  // beyond the skin, or not the largest
+                mask[v] = std::min(w, 1.0f);  // a set made in code may hold more than LoadZones allows
+                rule[v] = z.rule;
+                any = true;
+            }
+        if (!any) return;
+
+        const PointIndex index(skin.base);
+        const float skinSign = OutwardSign(skin.base, skin.tris);  // as `surface` orients the real skin
+        std::array<std::vector<Vector3>, 2> smooth, smoothNormals;  // per rule, made when first needed
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            const auto& p = points[i];
+            Vector3 at, n;
+            Frame(refUbe, normals, refTris[p.tri], p.w, sign, at, n);
+            const auto nearest = index.Nearest(at, 1);
+            if (nearest.empty()) continue;
+            const float m = mask[nearest[0]];
+            if (!(m > 0.0f)) continue;
+            a.weights[i] *= 1.0f - kZoneWeaken * m;
+            if (!shapes[p.shape].inner || own[i]) continue;
+            const auto r = static_cast<std::size_t>(rule[nearest[0]]);
+            if (smooth[r].empty()) {
+                smooth[r] = SmoothSkin(skin, rule[nearest[0]] == ZoneRule::Bridge ? kSmoothBridge : kSmoothCover);
+                smoothNormals[r] = VertexNormals(smooth[r], skin.tris, skinSign);
+            }
+            const auto b = surface.Bind(at, 0.0f, 1.0f);
+            Vector3 s, sn;
+            Frame(smooth[r], smoothNormals[r], skin.tris[b.tri], b.w, skinSign, s, sn);
+            a.targets[i] += (s + sn * kSolveGap - a.targets[i]) * m;
+        }
     }
 
     // Local/global steps from `x` until no point moves farther than kStepTolerance, at most kMaxSteps; returns the
@@ -304,6 +407,7 @@ FitSolver::FitSolver(const FitInput& in) : impl_(std::make_unique<Impl>()) {
     if (!in.ref || in.ref->base.empty() || in.ref->tris.empty()) throw std::invalid_argument("FitSolver: reference without triangles");
     m.refBase = in.ref->base;
     m.refTris = in.ref->tris;
+    if (in.zones) m.zones = *in.zones;
     const HeadSurface surface(m.refBase, m.refTris);  // checks the triangle indices
     m.sign = OutwardSign(m.refBase, m.refTris);
     const auto normals = VertexNormals(m.refBase, m.refTris, m.sign);
@@ -437,8 +541,9 @@ std::vector<std::vector<Vector3>> FitSolver::Solve(const std::vector<Vector3>& r
     }
     const HeadSurface surface(skin.base, skin.tris);
     const auto normals = VertexNormals(refUbe, m.refTris, m.sign);
-    std::vector<Vector3> dirs;
-    const auto targets = m.Targets(refUbe, normals, m.OwnHeight(refUbe, normals, skin, surface), dirs);
+    const auto aims = m.Aim(refUbe, normals, skin, surface);
+    const auto& targets = aims.targets;
+    const auto& dirs = aims.dirs;
 
     // Constant part of the right side and the diagonal: targets and the anchor at the 3BA position.
     Eigen::VectorXd soft(n);
@@ -446,12 +551,13 @@ std::vector<std::vector<Vector3>> FitSolver::Solve(const std::vector<Vector3>& r
     Eigen::MatrixX3d x(n, 3);
     for (Eigen::Index i = 0; i < n; ++i) {
         const auto& p = m.points[i];
-        const double k = kTargetStiffness * p.weight;
+        const float weight = aims.weights[i];
+        const double k = kTargetStiffness * weight;
         soft[i] = k + kAnchor;
         const auto& t = targets[i];
         const auto& r = m.rest[i];
         softPull.row(i) << k * t.x + kAnchor * r.x, k * t.y + kAnchor * r.y, k * t.z + kAnchor * r.z;
-        const auto s = start ? (*start)[p.shape][i - m.shapes[p.shape].offset] : r + (t - r) * p.weight;
+        const auto s = start ? (*start)[p.shape][i - m.shapes[p.shape].offset] : r + (t - r) * weight;
         x.row(i) << s.x, s.y, s.z;
     }
 
@@ -508,16 +614,13 @@ FitReport FitSolver::Measure(const std::vector<Vector3>& refUbe, const FitSkin& 
         if (!OverGone(skin, surface.Bind(x[i], 0.0f, 1.0f).tri)) ++report.inside;
     }
 
-    const auto normals = VertexNormals(refUbe, m.refTris, m.sign);
-    const auto own = m.OwnHeight(refUbe, normals, skin, surface);
+    // Along the reference normal from the target: outside zones |h - target h|.
+    const auto aims = m.Aim(refUbe, VertexNormals(refUbe, m.refTris, m.sign), skin, surface);
     double heightError = 0.0;
     std::size_t bound = 0;
     for (std::size_t i = 0; i < x.size(); ++i) {
-        const auto& p = m.points[i];
-        if (p.weight <= 0.0f) continue;
-        Vector3 at, n;
-        Frame(refUbe, normals, m.refTris[p.tri], p.w, m.sign, at, n);
-        heightError += std::fabs((x[i] - at).dot(n) - m.TargetHeight(i, own[i]));
+        if (m.points[i].weight <= 0.0f) continue;
+        heightError += std::fabs((x[i] - aims.targets[i]).dot(aims.dirs[i]));
         ++bound;
     }
     if (bound > 0) report.meanHeightError = static_cast<float>(heightError / static_cast<double>(bound));
@@ -544,6 +647,71 @@ std::vector<std::vector<Vector3>> SolveFit(const FitInput& in, FitReport& report
 FitReport MeasureFit(const FitInput& in, const std::vector<std::vector<Vector3>>& result) {
     if (!in.skin) throw std::invalid_argument("MeasureFit: no skin");
     return FitSolver(in).Measure(in.refUbe, *in.skin, result);
+}
+
+ZoneSet LoadZones(const std::filesystem::path& dir, std::vector<std::string>& warnings) {
+    ZoneSet set;
+    std::ifstream ini(dir / "zones.ini");
+    if (!ini) {
+        warnings.push_back("zones: no zones.ini in " + PathText(dir));
+        return set;
+    }
+    std::string line;
+    while (std::getline(ini, line)) {
+        const auto text = Trim(line);
+        if (text.empty() || text.front() == ';' || text.front() == '#') continue;
+        const auto eq = text.find('=');
+        const auto name = eq == std::string_view::npos ? std::string_view() : Trim(text.substr(0, eq));
+        const auto rule = eq == std::string_view::npos ? std::string_view() : Trim(text.substr(eq + 1));
+        if (name.empty() || name.find_first_of("/\\:") != std::string_view::npos) {
+            warnings.push_back("zones: no zone name in zones.ini line \"" + std::string(text) + "\"");
+            continue;
+        }
+        Zone zone{std::string(name), ZoneRule::Bridge, {}};
+        if (EqualNoCase(rule, "bridge")) zone.rule = ZoneRule::Bridge;
+        else if (EqualNoCase(rule, "cover")) zone.rule = ZoneRule::Cover;
+        else {
+            warnings.push_back("zones: no rule bridge or cover in zones.ini line \"" + std::string(text) + "\"");
+            continue;
+        }
+        const auto file = dir / std::filesystem::path(Utf8Path(zone.name + ".txt"));
+        if (!ReadMask(file, zone.mask)) {
+            warnings.push_back("zones: zone " + zone.name + " left out, " + PathText(file) + " is missing or broken");
+            continue;
+        }
+        set.zones.push_back(std::move(zone));
+    }
+    return set;
+}
+
+std::vector<Vector3> SmoothSkin(const FitSkin& skin, int steps) {
+    std::vector<Vector3> v = skin.base;
+    std::map<std::pair<std::uint32_t, std::uint32_t>, int> uses;  // edge -> triangles on it
+    for (const auto& t : skin.tris) {
+        if (t.p1 >= v.size() || t.p2 >= v.size() || t.p3 >= v.size()) throw std::invalid_argument("SmoothSkin: bad triangle");
+        for (const auto [a, b] : {std::pair{t.p1, t.p2}, std::pair{t.p2, t.p3}, std::pair{t.p3, t.p1}})
+            ++uses[std::minmax<std::uint32_t>(a, b)];
+    }
+    std::vector<std::vector<std::uint32_t>> ring(v.size());
+    std::vector<char> fixed(v.size());
+    for (const auto& [e, n] : uses) {
+        ring[e.first].push_back(e.second);
+        ring[e.second].push_back(e.first);
+        if (n == 1) fixed[e.first] = fixed[e.second] = 1;  // an open edge
+    }
+    std::vector<Vector3> next(v.size());
+    for (int step = 0; step < steps; ++step) {
+        for (std::size_t i = 0; i < v.size(); ++i) {
+            next[i] = v[i];
+            if (fixed[i] || ring[i].empty()) continue;
+            Vector3 mean;
+            for (const auto j : ring[i]) mean += v[j];
+            mean /= static_cast<float>(ring[i].size());
+            next[i] += (mean - v[i]) * 0.5f;
+        }
+        v.swap(next);
+    }
+    return v;
 }
 
 }  // namespace ubeconv

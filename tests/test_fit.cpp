@@ -5,7 +5,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <string>
 
 using namespace ubeconv;
 
@@ -358,4 +361,104 @@ TEST(SolveFit_PointBeyondAnOpenEdgeIsFinite) {
     const auto out = SolveFit(in, report);
     CHECK(out.size() == 1 && out[0].size() == 1);
     CHECK(Finite(out[0][0]));
+}
+
+TEST(SmoothSkin_KeepsOpenEdgesAndFlattensASpike) {
+    auto grid = GridMesh(5, 1.0f, [](float, float) { return 0.0f; });
+    grid.verts[2 * 5 + 2].z = 1.0f;  // the middle vertex, all its neighbours flat
+    const FitSkin skin{grid.verts, grid.tris, {}};
+    const auto once = SmoothSkin(skin, 1);
+    CHECK(once.size() == grid.verts.size());
+    CHECK_NEAR(once[2 * 5 + 2].z, 0.5f, 1e-6f);  // half way to the mean of its neighbours
+    const auto smooth = SmoothSkin(skin, 10);
+    CHECK(smooth[2 * 5 + 2].z < 0.1f);
+    for (int i = 0; i < 5; ++i)  // the border: on open edges
+        for (const int v : {i, 4 * 5 + i, i * 5, i * 5 + 4}) CHECK(smooth[v].DistanceTo(grid.verts[v]) == 0.0f);
+    CHECK(SmoothSkin(skin, 0) == grid.verts);
+}
+
+TEST(SolveFit_BridgesAGrooveInAZone) {
+    // A wide shallow groove, depth 1 for |x - 10| < 3, across a 20 x 20 grid; the same surface as 3BA and UBE
+    // reference and as skin. A flat inner layer 0.25 over the grid. All lifted by `up`: the solver and HeadSurface
+    // orient normals by the sign of the volume to the origin, and at z = 0 the groove makes this open grid's volume
+    // negative (normals down, the cloth inside).
+    constexpr float up = 10.0f;
+    const auto grooved = GridMesh(41, 0.5f, [](float x, float) { return up + (std::fabs(x - 10.0f) < 3.0f ? -1.0f : 0.0f); });
+    const auto ref = BodyOf(grooved);
+    const FitSkin skin{grooved.verts, grooved.tris, {}};
+    CHECK(HeadSurface(skin.base, skin.tris).Height(Vector3(2, 10, up + 1)) > 0.0f);  // normals up
+    const auto cloth = GridMesh(41, 0.5f, [](float, float) { return up + 0.25f; });
+    FitInput in;
+    in.shapes = {{"cloth", cloth.verts, cloth.tris}};
+    in.ref = &ref;
+    in.refUbe = grooved.verts;
+    in.skin = &skin;
+    constexpr std::size_t center = 20 * 41 + 20;  // (10, 10)
+    FitReport plain;
+    const float sunk = SolveFit(in, plain)[0][center].z - up;
+    CHECK(sunk < -0.5f);
+
+    ZoneSet zones;
+    zones.zones.push_back({"groove", ZoneRule::Bridge, {}});
+    for (std::uint32_t i = 0; i < grooved.verts.size(); ++i)
+        if (grooved.verts[i].z < up) zones.zones[0].mask.emplace_back(i, 1.0f);
+    in.zones = &zones;
+    FitReport zoned;
+    const float bridged = SolveFit(in, zoned)[0][center].z - up;
+    CHECK(zoned.inside == 0);
+    // In the zone the center aims at the skin smoothed by kSmoothBridge steps plus kSolveGap. 40 steps leave this
+    // groove (12 vertex steps wide) 0.87 deep, so the center rises 0.13 (measured: -0.75 to -0.62).
+    const float smoothed = SmoothSkin(skin, kSmoothBridge)[center].z - up;
+    CHECK_NEAR(bridged, smoothed + kSolveGap, 0.02f);
+    CHECK(bridged > sunk + 0.1f);
+}
+
+namespace {
+    std::filesystem::path ZoneDir(const char* name) {
+        const auto dir = std::filesystem::temp_directory_path() / name;
+        std::filesystem::remove_all(dir);
+        std::filesystem::create_directories(dir);
+        return dir;
+    }
+
+    void WriteText(const std::filesystem::path& file, const std::string& text) {
+        std::ofstream(file, std::ios::binary) << text;
+    }
+}  // namespace
+
+TEST(LoadZones_ReadsRulesAndSkipsBrokenFiles) {
+    const auto dir = ZoneDir("ubeconv_zones");
+    WriteText(dir / "zones.ini", "a=bridge\nb=cover\nc=cover\n");
+    WriteText(dir / "a.txt", "3\t0.5\n");
+    WriteText(dir / "b.txt", "x\ty\n");
+    std::vector<std::string> warnings;
+    const auto set = LoadZones(dir, warnings);
+    CHECK(set.zones.size() == 1);
+    if (set.zones.size() == 1) {
+        const auto& a = set.zones[0];
+        CHECK(a.name == "a");
+        CHECK(a.rule == ZoneRule::Bridge);
+        CHECK((a.mask == std::vector<std::pair<std::uint32_t, float>>{{3, 0.5f}}));
+    }
+    CHECK(warnings.size() == 2);
+    std::filesystem::remove_all(dir);
+}
+
+TEST(LoadZones_ClampsWeightsAndWarnsWithoutIni) {
+    const auto dir = ZoneDir("ubeconv_zones_clamp");
+    std::vector<std::string> warnings;
+    CHECK(LoadZones(dir, warnings).zones.empty());
+    CHECK(warnings.size() == 1);
+    WriteText(dir / "zones.ini", "; comment\r\n\r\n d = Cover \r\n");
+    WriteText(dir / "d.txt", "1\t1.5\r\n2\t-0.5\r\n\r\n");
+    warnings.clear();
+    const auto set = LoadZones(dir, warnings);
+    CHECK(warnings.empty());
+    CHECK(set.zones.size() == 1);
+    if (set.zones.size() == 1) {
+        CHECK(set.zones[0].name == "d");
+        CHECK(set.zones[0].rule == ZoneRule::Cover);
+        CHECK((set.zones[0].mask == std::vector<std::pair<std::uint32_t, float>>{{1, 1.0f}, {2, 0.0f}}));
+    }
+    std::filesystem::remove_all(dir);
 }

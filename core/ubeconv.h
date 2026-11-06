@@ -500,6 +500,9 @@ inline constexpr float kLayerGap = 0.05f;         // least height of a layer ove
 inline constexpr float kActiveTolerance = 0.01f;  // an inner point is held once it lies this much under kSolveGap
 inline constexpr float kSeamDistance = 0.001f;    // points closer than this in the 3BA original are one seam point
 inline constexpr double kSeamStiffness = 1e4;     // spring between the points of a seam (rest length zero)
+inline constexpr int kSmoothBridge = 40;          // Laplace steps of the skin under a bridge zone: spans folds
+inline constexpr int kSmoothCover = 10;           // Laplace steps of the skin under a cover zone: smooths bulges
+inline constexpr float kZoneWeaken = 0.8f;        // in a zone the binding is times 1 - kZoneWeaken * mask
 
 struct FitShape {
     std::string name;
@@ -511,6 +514,9 @@ struct FitSkin {
     std::vector<nifly::Triangle> tris;
     std::vector<bool> gone;  // per base vertex: cut away by the outfit; empty: nothing cut
 };
+// A fixed body zone: a soft mask (0 to 1) on the skin's vertices. In a zone an inner layer aims at the smoothed skin
+// (Bridge: kSmoothBridge steps, spans folds; Cover: kSmoothCover steps, smooths over bulges) plus kSolveGap, and every
+// point binds weaker (kZoneWeaken).
 enum class ZoneRule : std::uint8_t { Bridge, Cover };
 struct Zone {
     std::string name;
@@ -520,6 +526,14 @@ struct Zone {
 struct ZoneSet {
     std::vector<Zone> zones;
 };
+// The zones in `dir`: zones.ini maps each zone to its rule ("name=bridge" or "name=cover"; blank lines and lines
+// starting with ';' or '#' are skipped), <name>.txt holds its mask, one "index<TAB>weight" line per vertex. Weights are
+// clamped to 0..1; indices are kept as they are (the solver drops those beyond its skin). Without zones.ini: no zones
+// and one warning. A zone with an unknown rule or a missing or broken mask file is left out with one warning.
+ZoneSet LoadZones(const std::filesystem::path& dir, std::vector<std::string>& warnings);
+// The skin's vertices after `steps` uniform Laplace steps: each vertex moves half way to the mean of its edge
+// neighbours. Vertices on open edges stay fixed. Throws std::invalid_argument for a triangle index out of range.
+std::vector<Vector3> SmoothSkin(const FitSkin& skin, int steps);
 struct FitInput {
     std::vector<FitShape> shapes;     // global, as in the 3BA original
     const SliderBody* ref = nullptr;  // Assets::ref, base = 3BA, needs tris
@@ -532,14 +546,16 @@ struct FitReport {
     // original, over an open skin edge, or whose closest skin triangle is cut (FitSkin::gone) do not count.
     std::size_t inside = 0;
     int iterations = 0, activeRounds = 0;  // local/global steps in all; re-solves for new points in the active set
-    float meanHeightError = 0, meanStretch = 0, maxStretch = 0;  // |h - target h|; |len/len0 - 1|
+    // Distance from the target along the reference normal (outside zones |h - target h|); |len/len0 - 1|.
+    float meanHeightError = 0, meanStretch = 0, maxStretch = 0;
     double ms = 0;
 };
 // Binds every point to the 3BA reference once; Solve then fits to any UBE reference of the same topology. The matrix
 // factorization is kept across solves while its diagonal stays the same.
 class FitSolver {
 public:
-    // Points closer than kSeamDistance (across shapes, or doubled inside one) are joined by a seam spring. Throws
+    // Points closer than kSeamDistance (across shapes, or doubled inside one) are joined by a seam spring. Keeps a
+    // copy of the zones (indices into the skin given to Solve; those beyond it are dropped). Throws
     // std::invalid_argument without a reference, reference triangles, or with a triangle index out of range.
     explicit FitSolver(const FitInput& in);
     ~FitSolver();
@@ -549,7 +565,8 @@ public:
     // Points that end up in the skin, inner layers more than kActiveTolerance under kSolveGap, and points lower than
     // the layer beneath them plus kLayerGap are held hard at that height over the skin and solved again (active set,
     // at most kMaxActive times). Shapes less than kLayerGap apart in mean height are one layer. Points over cut skin
-    // keep their own height. Returns the solved points per shape. Throws
+    // keep their own height. In zones the targets and bindings change (ZoneRule); the hard condition stays with the
+    // real skin. Returns the solved points per shape. Throws
     // std::invalid_argument on a size mismatch, or (with points to solve) for a skin without vertices or triangles.
     std::vector<std::vector<Vector3>> Solve(const std::vector<Vector3>& refUbe, const FitSkin& skin,
                                             const std::vector<std::vector<Vector3>>* start, FitReport& report);
