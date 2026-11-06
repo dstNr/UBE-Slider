@@ -297,6 +297,12 @@ namespace UBEComp::Logic {
         return !listSizes.empty() && std::ranges::all_of(listSizes, [&](std::size_t n) { return n >= ubeAssets; });
     }
 
+    std::optional<std::size_t> TintSlot(const void* texture, std::span<const void* const> assetTextures) {
+        if (!texture) return std::nullopt;
+        const auto it = std::ranges::find(assetTextures, texture);
+        return it != assetTextures.end() ? std::optional(static_cast<std::size_t>(it - assetTextures.begin())) : std::nullopt;
+    }
+
     std::vector<TintMove> PlanTintMoves(std::span<const TintMaskRef> masks, std::span<const TintAssetRef> from,
                                         std::span<const TintAssetRef> to, bool clearNonSkin) {
         std::vector<TintMove> plan(masks.size());
@@ -306,7 +312,22 @@ namespace UBEComp::Logic {
             const auto& source = from[*mask.slot];
             const auto same = [&](const TintAssetRef& a) { return a.index == source.index; };
             const bool design = source.type == TintType::kPaint || source.type == TintType::kNone;
-            if (design && mask.alpha > 0.0f) {
+            if (!design && source.type != TintType::kDirt) {
+                // One layer of this type per race: the races number them differently (Breton lips 23, Nord
+                // and UBE 31), so the type decides; the index only breaks a tie.
+                std::vector<std::size_t> candidates;
+                for (std::size_t k = 0; k < to.size(); ++k) {
+                    if (to[k].type == source.type) candidates.push_back(k);
+                }
+                if (candidates.size() > 1) {
+                    std::erase_if(candidates, [&](std::size_t k) { return to[k].index != source.index; });
+                }
+                if (candidates.size() == 1) {
+                    plan[i].to = candidates.front();
+                } else {
+                    plan[i].kept = TintKeep::kNoCounterpart;
+                }
+            } else if (design && mask.alpha > 0.0f) {
                 plan[i].kept = TintKeep::kVisibleDesign;
             } else if (std::ranges::count_if(to, same) != 1) {
                 plan[i].kept = TintKeep::kNoCounterpart;

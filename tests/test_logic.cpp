@@ -217,22 +217,175 @@ TEST(PlanTintMoves_ByIndexSkinToneKeepsAlpha) {
     CHECK(!load[2].to && !load[2].clear);
 }
 
+TEST(TintSlot_FindsOnlyAssetsOfTheGivenRace) {
+    // Stand-ins for the TintAsset::file addresses of a vanilla and a UBE race.
+    const std::array<int, 3> vanillaFiles{};
+    const std::array<int, 2> ubeFiles{};
+    const std::array<const void*, 3> vanilla{&vanillaFiles[0], &vanillaFiles[1], &vanillaFiles[2]};
+    CHECK(TintSlot(&vanillaFiles[2], vanilla) == std::optional<std::size_t>(2));
+    CHECK(TintSlot(&vanillaFiles[0], vanilla) == std::optional<std::size_t>(0));
+    CHECK(!TintSlot(&ubeFiles[0], vanilla));  // a mask on a UBE asset is never a vanilla slot
+    CHECK(!TintSlot(&ubeFiles[1], vanilla));
+    CHECK(!TintSlot(nullptr, vanilla));
+    CHECK(!TintSlot(&vanillaFiles[0], std::span<const void* const>{}));
+}
+
 TEST(PlanTintMoves_SecondPassIsNoOp) {
     // The remap after RaceMenu closes runs on top of the load remap: masks already on UBE assets stay.
     using enum TintType;
     const std::array<TintAssetRef, 4> from{{{24, kLips}, {26, kSkinTone}, {54, kDirt}, {70, kNone}}};
     const std::array<TintAssetRef, 3> to{{{26, kSkinTone}, {24, kLips}, {70, kNone}}};
-    std::array<TintMaskRef, 5> masks{
-        {{0, kLips, 1.0f}, {1, kSkinTone, 1.0f}, {2, kDirt, 0.0f}, {3, kNone, 0.0f}, {std::nullopt, kNone, 0.0f}}};
+    const std::array<int, 4> fromFiles{};
+    const std::array<int, 3> toFiles{};
+    const std::array<const void*, 4> fromTextures{&fromFiles[0], &fromFiles[1], &fromFiles[2], &fromFiles[3]};
+    const std::array<const void*, 3> toTextures{&toFiles[0], &toFiles[1], &toFiles[2]};
+    const int foreignFile = 0;
+    // Each mask's texture pointer, as MoveMasks reads and writes it.
+    std::array<const void*, 5> pointers{fromTextures[0], fromTextures[1], fromTextures[2], fromTextures[3], &foreignFile};
+    const std::array<float, 5> alphas{1.0f, 1.0f, 0.0f, 0.0f, 0.0f};
+    const std::array<TintType, 5> types{kLips, kSkinTone, kDirt, kNone, kNone};
+    const auto refs = [&] {
+        std::array<TintMaskRef, 5> out;
+        for (std::size_t i = 0; i < out.size(); ++i) out[i] = {TintSlot(pointers[i], fromTextures), types[i], alphas[i]};
+        return out;
+    };
+    const auto masks = refs();
     const auto first = PlanTintMoves(masks, from, to, false);
-    CHECK(first[0].to && first[1].to && !first[2].to && first[3].to);
-    // A moved mask points at a UBE asset now, which the vanilla pass sees as foreign.
-    for (std::size_t i = 0; i < masks.size(); ++i) {
-        if (first[i].to) masks[i].slot.reset();
+    CHECK(first[0].to && first[1].to && !first[2].to && first[3].to && !first[4].to);
+    for (std::size_t i = 0; i < pointers.size(); ++i) {
+        if (first[i].to) pointers[i] = toTextures[*first[i].to];
     }
-    const auto second = PlanTintMoves(masks, from, to, false);
+    const auto again = refs();  // moved masks point at UBE assets, which are no vanilla slot
+    CHECK(!again[0].slot && !again[1].slot && again[2].slot == std::optional<std::size_t>(2) && !again[3].slot);
+    const auto second = PlanTintMoves(again, from, to, false);
     CHECK(second.size() == masks.size());
     CHECK(std::ranges::all_of(second, [](const TintMove& m) { return !m.to && !m.clear; }));
+}
+
+namespace {
+    // 00UBE_*Race female tint assets in UBE_AllRace.esp (all UBE races share this Nord layout), in record order.
+    std::vector<TintAssetRef> UbeTintLayout() {
+        using enum TintType;
+        std::vector<TintAssetRef> v{{24, kSkinTone}, {26, kUpperEyeSocket}, {27, kLowerEyeSocket}, {28, kCheeks},
+                                    {29, kLowerCheeks}, {30, kLaughLines}, {31, kLips}, {32, kNose},
+                                    {33, kForehead}, {34, kChin}, {35, kNeck}};
+        for (const std::uint16_t i : {44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 56, 57, 58, 59, 70, 73, 74}) v.push_back({i, kPaint});
+        v.push_back({36, kEyeliner});
+        for (std::uint16_t i = 1140; i <= 1142; ++i) v.push_back({i, kPaint});
+        for (std::uint16_t i = 1214; i <= 1219; ++i) v.push_back({i, kDirt});
+        for (std::uint16_t i = 1220; i <= 1238; ++i) v.push_back({i, kPaint});
+        for (std::uint16_t i = 1196; i <= 1245; ++i) v.push_back({i, kPaint});
+        return v;
+    }
+
+    // One mask per asset of `from`, ordinary layers visible, the rest at alpha 0.
+    std::vector<TintMaskRef> MasksOn(const std::vector<TintAssetRef>& from) {
+        std::vector<TintMaskRef> out;
+        for (std::size_t k = 0; k < from.size(); ++k) {
+            const auto t = from[k].type;
+            const bool layer = t != TintType::kPaint && t != TintType::kDirt && t != TintType::kNone;
+            out.push_back({k, t, layer ? 0.5f : 0.0f});
+        }
+        return out;
+    }
+
+    // TINI of the target asset the mask at `index` in `from` moves to; nullopt: it stays.
+    std::optional<std::uint16_t> MovesTo(const std::vector<TintAssetRef>& from, const std::vector<TintAssetRef>& to,
+                                         const std::vector<TintMove>& plan, std::uint16_t index) {
+        for (std::size_t k = 0; k < from.size(); ++k) {
+            if (from[k].index == index) return plan[k].to ? std::optional(to[*plan[k].to].index) : std::nullopt;
+        }
+        return std::nullopt;
+    }
+}
+
+TEST(PlanTintMoves_BretonLayoutMatchesByType) {
+    // BretonRace female tint assets (Realistic Natural Skin Tones.esp): ordinary layers 16-27 against UBE 24-36.
+    using enum TintType;
+    std::vector<TintAssetRef> breton{{16, kSkinTone}, {17, kUpperEyeSocket}, {18, kLowerEyeSocket}, {19, kCheeks},
+                                     {20, kLowerCheeks}, {22, kLaughLines}, {23, kLips}, {24, kNose},
+                                     {25, kForehead}, {26, kChin}, {27, kNeck}};
+    for (const std::uint16_t i : {40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 51, 52, 53, 54, 55}) breton.push_back({i, kPaint});
+    for (const std::uint16_t i : {69, 70, 71, 72, 74}) breton.push_back({i, kNone});
+    breton.push_back({21, kEyeliner});
+    for (const std::uint16_t i : {50, 56, 57}) breton.push_back({i, kDirt});
+    const auto ube = UbeTintLayout();
+    const auto masks = MasksOn(breton);
+    const auto plan = PlanTintMoves(masks, breton, ube, false);
+    const auto to = [&](std::uint16_t index) { return MovesTo(breton, ube, plan, index); };
+    CHECK(to(23) == std::optional<std::uint16_t>(31));  // lips
+    CHECK(to(24) == std::optional<std::uint16_t>(32));  // nose
+    CHECK(to(26) == std::optional<std::uint16_t>(34));  // chin, by index the COR upper eye socket (26)
+    CHECK(to(27) == std::optional<std::uint16_t>(35));  // neck
+    CHECK(to(16) == std::optional<std::uint16_t>(24));  // skin tone
+    CHECK(to(17) == std::optional<std::uint16_t>(26) && to(18) == std::optional<std::uint16_t>(27));
+    CHECK(to(19) == std::optional<std::uint16_t>(28) && to(20) == std::optional<std::uint16_t>(29));
+    CHECK(to(22) == std::optional<std::uint16_t>(30) && to(25) == std::optional<std::uint16_t>(33));
+    CHECK(to(21) == std::optional<std::uint16_t>(36));  // eyeliner
+    // Paint, Dirt and none keep index plus type.
+    CHECK(to(44) == std::optional<std::uint16_t>(44) && !to(40) && !to(54));
+    CHECK(!to(70) && plan[std::ranges::find(breton, std::uint16_t{70}, &TintAssetRef::index) - breton.begin()].kept ==
+                         TintKeep::kOtherType);
+    CHECK(!to(50) && !to(56) && !to(57));  // Breton dirt sits on UBE paint indices
+    CHECK(std::ranges::none_of(plan, [](const TintMove& m) { return m.clear; }));
+}
+
+TEST(PlanTintMoves_ImperialLayoutMatchesByType) {
+    // ImperialRace female tint assets (Realistic Natural Skin Tones.esp). By index alone the lips (34) went onto
+    // the COR chin.
+    using enum TintType;
+    std::vector<TintAssetRef> imperial{{13, kSkinTone}, {26, kUpperEyeSocket}, {27, kLowerEyeSocket}, {35, kCheeks},
+                                       {36, kLowerCheeks}, {28, kLaughLines}, {34, kLips}, {29, kNose},
+                                       {30, kForehead}, {31, kChin}, {32, kNeck}};
+    for (const std::uint16_t i : {37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 48, 49, 50, 51, 52}) imperial.push_back({i, kPaint});
+    imperial.push_back({33, kEyeliner});
+    for (const std::uint16_t i : {47, 59, 60}) imperial.push_back({i, kDirt});
+    const auto ube = UbeTintLayout();
+    const auto plan = PlanTintMoves(MasksOn(imperial), imperial, ube, true);
+    const auto to = [&](std::uint16_t index) { return MovesTo(imperial, ube, plan, index); };
+    CHECK(to(34) == std::optional<std::uint16_t>(31));  // lips
+    CHECK(to(13) == std::optional<std::uint16_t>(24));  // skin tone
+    CHECK(to(26) == std::optional<std::uint16_t>(26) && to(27) == std::optional<std::uint16_t>(27));
+    CHECK(to(35) == std::optional<std::uint16_t>(28) && to(36) == std::optional<std::uint16_t>(29));
+    CHECK(to(28) == std::optional<std::uint16_t>(30) && to(29) == std::optional<std::uint16_t>(32));
+    CHECK(to(30) == std::optional<std::uint16_t>(33) && to(31) == std::optional<std::uint16_t>(34));
+    CHECK(to(32) == std::optional<std::uint16_t>(35) && to(33) == std::optional<std::uint16_t>(36));
+    CHECK(to(44) == std::optional<std::uint16_t>(44) && !to(37) && !to(47) && !to(59) && !to(60));
+    // Toggle: only the skin tone keeps its alpha.
+    for (std::size_t k = 0; k < imperial.size(); ++k) CHECK(plan[k].clear == (imperial[k].type != kSkinTone));
+}
+
+TEST(PlanTintMoves_NordLayoutUnchanged) {
+    // NordRace female tint assets: every ordinary layer keeps its index, as before.
+    using enum TintType;
+    const auto ube = UbeTintLayout();
+    std::vector<TintAssetRef> nord(ube.begin(), ube.begin() + 30);
+    for (auto& a : nord) {
+        if (a.index == 70 || a.index == 73 || a.index == 74) a.type = kNone;  // tattoos without a mask type
+    }
+    for (const std::uint16_t i : {54, 65, 66}) nord.push_back({i, kDirt});
+    const auto plan = PlanTintMoves(MasksOn(nord), nord, ube, false);
+    for (std::size_t k = 0; k < nord.size(); ++k) {
+        const auto t = nord[k].type;
+        if (t == kNone || t == kDirt) {
+            CHECK(!plan[k].to);
+        } else {
+            CHECK(plan[k].to && ube[*plan[k].to].index == nord[k].index && ube[*plan[k].to].type == t);
+        }
+    }
+}
+
+TEST(PlanTintMoves_SingleTypeTiebreakByIndex) {
+    using enum TintType;
+    const std::array<TintAssetRef, 1> from{{{30, kLips}}};
+    const std::array<TintMaskRef, 1> masks{{{0, kLips, 1.0f}}};
+    const std::array<TintAssetRef, 3> twoLips{{{31, kLips}, {30, kLips}, {30, kChin}}};
+    CHECK(PlanTintMoves(masks, from, twoLips, false)[0].to == std::optional<std::size_t>(1));
+    const std::array<TintAssetRef, 2> noIndex{{{31, kLips}, {32, kLips}}};
+    const auto p = PlanTintMoves(masks, from, noIndex, false);
+    CHECK(!p[0].to && p[0].kept == TintKeep::kNoCounterpart);
+    const std::array<TintAssetRef, 1> none{{{30, kChin}}};
+    CHECK(!PlanTintMoves(masks, from, none, false)[0].to);
 }
 
 TEST(PlanTintMoves_TypeMismatchDoesNotMove) {

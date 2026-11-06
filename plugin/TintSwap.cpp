@@ -96,7 +96,7 @@ namespace UBEComp::TintSwap {
         // Diagnostics (engine notes §4, RaceMenu aliasing): the tint asset paths of every race TintSwap maps (vanilla
         // and UBE, both sexes) as loaded. SetNthTintMaskTexturePath writes through a player mask into whichever asset
         // it points at. Written at kDataLoaded; the dumps run on the UI, main and VM threads, so one lock. Lock order:
-        // g_diagLock before g_lock (RealFace), never the reverse.
+        // MoveMasks' own lock, then g_diagLock, then g_lock (RealFace), never the reverse.
         struct RecordedAssets {
             RE::TESRace* race = nullptr;
             RE::SEX sex = RE::SEX::kMale;
@@ -115,11 +115,16 @@ namespace UBEComp::TintSwap {
 
         const char* SexName(RE::SEX sex) { return sex == RE::SEX::kFemale ? "female" : "male"; }
 
-        std::vector<std::string_view> AssetPaths(const FaceData* face) {
-            std::vector<std::string_view> out;
+        // Copies: the engine's strings change under us when a path is rewritten.
+        std::vector<std::string> AssetPaths(const FaceData* face) {
+            std::vector<std::string> out;
             if (!face || !face->tintMasks) return out;
             for (auto* asset : *face->tintMasks) out.emplace_back(asset ? asset->texture.file.textureName.c_str() : "");
             return out;
+        }
+
+        std::vector<std::string_view> Views(const std::vector<std::string>& strings) {
+            return {strings.begin(), strings.end()};
         }
 
         void RecordAssets() {
@@ -135,8 +140,7 @@ namespace UBEComp::TintSwap {
                 for (const auto sex : {RE::SEX::kMale, RE::SEX::kFemale}) {
                     const auto paths = AssetPaths(RealFace(race, sex));
                     if (paths.empty()) continue;
-                    g_recorded.push_back({race, sex, std::vector<std::string>(paths.begin(), paths.end()),
-                                          std::vector<std::string>(paths.size())});
+                    g_recorded.push_back({race, sex, paths, std::vector<std::string>(paths.size())});
                 }
             }
             logger::info("TintSwap: tint asset paths recorded for {} races ({} lists)", races.size(), g_recorded.size());
@@ -148,8 +152,7 @@ namespace UBEComp::TintSwap {
             for (auto& rec : g_recorded) {
                 auto* face = RealFace(rec.race, rec.sex);
                 const auto live = AssetPaths(face);
-                const std::vector<std::string_view> recorded(rec.paths.begin(), rec.paths.end());
-                const auto rewritten = Logic::RewrittenAssets(recorded, live);
+                const auto rewritten = Logic::RewrittenAssets(Views(rec.paths), Views(live));
                 for (std::size_t k = 0; k < rec.reported.size(); ++k) {
                     if (std::ranges::find(rewritten, k) == rewritten.end()) {
                         rec.reported[k].clear();  // back to the recorded path: a later rewrite is logged again
@@ -418,10 +421,14 @@ namespace UBEComp::TintSwap {
             }
         };
 
-        // Rules 3/4: each player tint mask on an asset of `from` moves to the asset of `to` with the same
-        // TintLayer index and mask type; visible Paint and none-type layers stay (Logic::PlanTintMoves).
-        // Unexpected data leaves every mask untouched.
+        // Rules 3/4: each player tint mask on an asset of `from` moves to the asset of `to` of the same mask type
+        // (ordinary layers) or the same TintLayer index and type (Paint, Dirt, none); visible Paint and none-type
+        // layers stay (Logic::PlanTintMoves). Unexpected data leaves every mask untouched.
         void MoveMasks(RE::TESRace* from, RE::TESRace* to, RE::SEX sex, bool clearNonSkin) {
+            // Callers run on the main thread (load, menu close) and the VM (race switch, toggle): one move at a
+            // time. Lock order: this, then g_diagLock (DumpMasks), then g_lock (RealFace).
+            static std::mutex moveLock;
+            std::scoped_lock moving(moveLock);
             auto* player = RE::PlayerCharacter::GetSingleton();
             const auto lists = player ? TintLists(player) : std::vector<RE::BSTArray<RE::TintMask*>*>{};
             auto* fromFace = RealFace(from, sex);
@@ -448,20 +455,17 @@ namespace UBEComp::TintSwap {
                 return;
             }
 
+            std::vector<const void*> fromTextures;
+            for (auto* asset : fromAssets) fromTextures.push_back(&asset->texture.file);
+
             int moved = 0, kept = 0, otherType = 0, designs = 0, foreign = 0;
             for (auto* list : lists) {
                 std::vector<Logic::TintMaskRef> refs(list->size());
                 for (std::uint32_t i = 0; i < list->size(); ++i) {
                     auto* mask = (*list)[i];
                     if (!mask) continue;
-                    refs[i].type = static_cast<Logic::TintType>(mask->type.underlying());
-                    refs[i].alpha = mask->alpha;
-                    for (std::uint32_t k = 0; k < fromAssets.size(); ++k) {
-                        if (mask->texture == &fromAssets[k]->texture.file) {
-                            refs[i].slot = k;
-                            break;
-                        }
-                    }
+                    refs[i] = {Logic::TintSlot(mask->texture, fromTextures),
+                               static_cast<Logic::TintType>(mask->type.underlying()), mask->alpha};
                 }
 
                 const auto plan = Logic::PlanTintMoves(refs, *fromKeys, *toKeys, clearNonSkin);
@@ -488,7 +492,8 @@ namespace UBEComp::TintSwap {
                                       Name(to));
                     } else {
                         ++kept;
-                        logger::debug("TintSwap: tint index {} has no counterpart in {}", source.index, Name(to));
+                        logger::debug("TintSwap: tint index {} ({}) has no counterpart in {}", source.index, type,
+                                      Name(to));
                     }
                     if (plan[i].clear) mask->alpha = 0.0f;
                 }

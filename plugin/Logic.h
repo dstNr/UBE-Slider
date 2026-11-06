@@ -151,11 +151,14 @@ namespace UBEComp::Logic {
         TintType type = TintType::kNone;
         float alpha = 0.0f;
     };
+    // The slot of a mask: the position of `texture` (the mask's TESTexture pointer) among `assetTextures` (the
+    // addresses of a race's TintAsset::file, in list order); nullopt if it points at no asset of that race.
+    std::optional<std::size_t> TintSlot(const void* texture, std::span<const void* const> assetTextures);
     // Why a mask with a valid slot keeps its pointer.
     enum class TintKeep : std::uint8_t {
         kNone,           // moved, or not from the old race
-        kNoCounterpart,  // index missing or repeated in the target
-        kOtherType,      // the target asset at that index has another mask type
+        kNoCounterpart,  // no unique target (type for ordinary layers, index for Paint, Dirt and none)
+        kOtherType,      // Paint, Dirt or none: the target asset at that index has another mask type
         kVisibleDesign,  // Paint or none-type layer with alpha > 0: the same index holds another design
     };
     struct TintMove {
@@ -163,11 +166,13 @@ namespace UBEComp::Logic {
         bool clear = false;             // set alpha to 0
         TintKeep kept = TintKeep::kNone;
     };
-    // Task 7 rules 3/4: match by TintLayer index; an index missing or repeated in the target has no
-    // counterpart, and a counterpart of another mask type is none either. A visible Paint or none-type layer
-    // (tattoos have no type) never moves: index is not content, the UBE race holds other designs there. With
-    // `clearNonSkin` every layer with a valid slot but the skin tone is emptied, moved or not. Masks without a
-    // valid slot stay untouched.
+    // Task 7 rules 3/4. An ordinary layer (every mask type but Paint, Dirt and none, one per race) moves to the
+    // target's only asset of its type; with several, to the one with its TintLayer index, else nowhere. The races
+    // number these layers differently (Breton 16-27, UBE 24-36). Paint, Dirt and none-type layers match by index:
+    // an index missing or repeated in the target has no counterpart, and one of another mask type is none either.
+    // A visible Paint or none-type layer (tattoos have no type) never moves: index is not content, the UBE race
+    // holds other designs there. With `clearNonSkin` every layer with a valid slot but the skin tone is emptied,
+    // moved or not. Masks without a valid slot stay untouched.
     std::vector<TintMove> PlanTintMoves(std::span<const TintMaskRef> masks, std::span<const TintAssetRef> from,
                                         std::span<const TintAssetRef> to, bool clearNonSkin);
 
