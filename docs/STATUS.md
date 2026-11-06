@@ -646,6 +646,8 @@ bestätigt markiert ist.
   Vertexzahl, und `live` steigt im Dialog über 0. Bei der Spielerin zeigt die Brauen-Zeile die Kopie (andere FormID,
   UBE-Mesh) und ebenfalls `live` > 0.
 - Einbau vor Start 5 freigegeben (Vorgabe des Nutzers: erst alles bauen, Tests danach), nur mit dem Ja des Nutzers.
+- Die Kopien sind durch Punkt 39 ersetzt (Branch `fix/ds-presets`): Ein CharGen-Preset kann keine FF-FormID speichern.
+  Der getragene Record trägt jetzt selbst die UBE-Pfade, solange die Spielerin ihn trägt.
 
 ### 33. Loch im Schritt bei Rüstungen mit vollem 3BA-Körper (eingebaut 2026-11-06, im Spiel ungetestet)
 
@@ -854,6 +856,8 @@ bestätigt markiert ist.
   - Threads: Jeder Schreiber von `mask->texture` hält `g_moveLock` (`MoveMasks` mit dem Privatisieren danach, das
     Speicherfenster). Pool, Speicherfenster, Behalte-Liste und Privatisieren laufen unter `g_privLock`. Reihenfolge:
     `g_moveLock`, dann `g_privLock`, dann `g_diagLock`, dann `g_lock`.
+  - Außerhalb dieser Reihenfolge (Punkt 39): `Eyes`' `g_mutex` wird allein genommen, unter ihr keine andere
+    UBEComp-Sperre und keine von TintSwap aus. `BodySwap::PollFaceTexture` nimmt keine Sperre (nur Hauptthread).
 - Tests: `PrivateTextures_SameListAndIndexReuseTheSlot`, `PrivateTextures_ResolveLeavesUnknownPointersUnchanged`,
   `Privatize_AdoptsRaceAssetsLeavesNullAndForeign`, `Privatize_UnmovedMaskKeepsRaceMenuMakeup`,
   `Privatize_MovedMaskTakesTheNewOriginsPath`, `Privatize_PlanOnResolvedSlotsMovesPrivateMasksOnToggle`,
@@ -880,6 +884,66 @@ bestätigt markiert ist.
   - Speichern, laden: Makeup unverändert. Log zeigt die beiden Zeilen zum Speicherfenster.
   - Ein NPC der `00UBE_NordRace` mit Kriegsbemalung zeigt seine eigene Bemalung, nicht das Makeup des Spielers.
   - UBE aus und wieder an: Die Masken wandern (Besitzer im Dump wechselt), kein Absturz.
+
+### 39. Daedra-Seducers-Presets zerstören Kopftextur und Augen des UBE-Kopfs (gebaut, nicht eingebaut, im Spiel ungetestet)
+
+- Befund (2026-11-06): DaedraSeducersStateController speichert bei jedem Formwechsel ein CharGen-Preset der alten
+  Form (`CharGen.SavePreset`) und lädt das der neuen (`CharGen.LoadPreset`), Dateien
+  `SKSE\Plugins\CharGen\Presets\deadra-seducer\DS-DONOTDELETE-{HumanForm,DaedraForm}-<id>.jslot`.
+- Fehler 1, Kopftextur: Das HumanForm-Preset hat `actor.headTexture = DaedraSeducerRace.esp|798D6B`
+  (DaedraSeducer_SkinHead_Female, Vanilla-UV). Auf dem UBE-Kopf: Flecken und falscher Glanz (Augenhöhle, Nasenspitze).
+  `SyncFaceTexture` lief nur beim Umschalten und beim Rassenwechsel.
+  - RaceMenu-Quelle (skee64 `PresetInterface.cpp`, `ApplyPresetData`; `CharGen.LoadPreset` ruft
+    `LoadCharacterPresetEx` mit allen Flags): `npc->headData->headTexture = presetData->headTexture`, ein reines
+    Feld-Schreiben wie `TESNPC::SetFaceTexture`. `faceTextures` wird nur gelesen und nie angewandt (beim Speichern aus
+    dem Texturset abgeleitet). Kein Override auf der Kopf-Geometrie; die Overrides der DS-Presets gelten nur dem
+    Overlay-Knoten `Face [Ovl0]`. Das Korrigieren von `faceDetails` reicht also.
+- Fehler 2, Augen: Die Spielerin trug eine Laufzeit-Kopie (FF-FormID, Punkt 32), die ein Preset nicht speichern kann.
+  Beide Presets hatten `Skyrim.esm|0401A7` FemaleEyesHumanDemon (nicht spielbar, Basisspiel), das `ForeignParts`
+  ausschließt; es blieb auf dem Vanilla-Mesh.
+- Änderungen:
+  - Kopftextur (`BodySwap::PollFaceTexture`, `Logic::UbeFaceTexture`, `Logic::IsUbeFaceTexture`): Im HeadFit-Tick,
+    höchstens einmal je Sekunde, mit UBE-Kopf: Ein Nicht-UBE-Set (aus der Vanilla-Liste, einer anderen Rasse, keins)
+    bekommt sein UBE-Gegenstück nach Index in der Liste der eigenen Rasse (`TintSwap::RealFaceData`), sonst den
+    UBE-Standard. Das DS-Set liegt in keiner Liste der zugeordneten Rasse oder an einem eigenen Index: Gegenstück
+    oder Standard von `00UBE_NordRace`. Ein Set aus `UBE_AllRace.esp` gilt als UBE (auch im Aus-Pfad von
+    `SyncFaceTexture`), z. B. `UBE_AllRace.esp|011D49` des DaedraForm-Presets. Danach `kFace` und ein Neuaufbau,
+    gemeinsam mit `Eyes::Poll`. Log: `BodySwap: face texture … replaced by … after an outside change`.
+  - Augen und Brauen (`plugin/Eyes.cpp`, `Logic::PlayerPartChanges` neu): Statt Kopien trägt der Record, den die
+    Spielerin mit UBE-Kopf trägt, selbst Modell und TRI-Pfade des UBE-Standardteils. Seine eigenen Pfade kommen
+    zurück, sobald sie ihn nicht mehr trägt, bei UBE aus und vor dem Laden eines Spielstands (`Eyes::Reset`). Der
+    getragene Teil hat seine Plugin-FormID; ein Preset speichert also den gewählten Teil. Log: `Eyes: <EDID> (…) worn
+    on the UBE mesh of …` und `… has its own mesh again`.
+  - Speichern: nichts mehr nötig. Der Spielstand speichert die FormIDs der Kopfteile, nie ihre Pfade.
+    `Eyes::BeforeSave`, `MakeCopy` und der Kopien-Weg sind entfernt. `OnUbeMesh` heißt weiter „dieser getragene Teil
+    sitzt auf dem UBE-Mesh“ (HeadFit lässt solche Brauen aus).
+  - Basisspiel-Augen (`Records::BaseGameParts`, spielbar oder nicht): gleiche IoU-Regel, eigene Log-Zeile
+    `… base-game eye head parts usable in UBE mode`, nur für die Spielerin. Die RaceMenu-Listen bleiben wie bisher
+    (`FilterRaceMenu` lässt Basisspiel-Teile aus; `ForeignParts` unverändert).
+  - Brauen: Umfang unverändert. Das HumanForm-Preset trägt `FemaleBrowsHuman01` (Skyrim.esm); die bleibt wie
+    bisher bei HeadFit (Ruheform angepasst, Mimik aus der Vanilla-TRI, Punkt 26).
+- Tests: `UbeFaceTexture_VanillaOrForeignSetTakesItsUbeCounterpart`, `UbeFaceTexture_UbeSetsStay`,
+  `PlayerPartChanges_WornCompatibleRecordsTakeTheUbePaths`, `PlayerPartChanges_OwnPathsBackWhenNoLongerWornOrUbeOff`
+  (ersetzt `PlayerPartChanges_CopiesOnlyWithTheUbeHead`).
+- Threads: keine neue Sperre (siehe Punkt 38). `Eyes::Sync` läuft wie bisher auch aus der Papyrus-VM (`Apply`).
+- Offen:
+  - In Kauf genommen (dem Nutzer gesagt): NPCs ohne FaceGen mit demselben Record sehen ihn auf dem UBE-Mesh, solange
+    die Spielerin ihn trägt. Bei Basisspiel-Augen trifft das mehr NPCs als bei Mod-Augen. Ob NPCs mit FaceGen dabei
+    die UBE-TRI laden (Punkt 32, Augen starr), ist weiter offen.
+  - Der Tick läuft nur, wenn HeadFit eingebaut ist (`[HeadFit] bEnabled=1` und ein lesbares Kopf-Paar); sonst greifen
+    weder `Eyes::Poll` noch die Kopftextur-Korrektur.
+  - Zwischen `LoadPreset` und der Korrektur (bis 1 s) zeigt der Kopf das Preset-Set bzw. das Vanilla-Augen-Mesh, dann
+    ein zweiter Neuaufbau.
+  - Spielstände und Presets von vor diesem Stand halten FemaleEyesHumanDemon statt der gewählten Augen: erst nach dem
+    ersten Speichern beider Formen tragen die Presets die richtigen Augen.
+- Prüfpunkte (ein Start):
+  1. UBE an, Human-Form: Kopf ohne Flecken und ohne falschen Glanz; Log zeigt `face texture … replaced by …`.
+  2. DS-Form in RaceMenu 3× hin und her wechseln: Die Augen bleiben auf dem UBE-Mesh und behalten nach dem ersten
+     Speichern beider Formen die gewählte Farbe.
+  3. Ein Basisspiel-Auge (z. B. FemaleEyesHumanDemon, kommt über das Preset) bei UBE an: sitzt auf dem UBE-Mesh
+     (DIAG face: Modell `!UBE\Eyes\eyesfemale.nif`, FormID 000401A7).
+  4. UBE aus: Augen und Kopftextur wieder Vanilla; kein Absturz.
+  5. Speichern und laden: Augen unverändert.
 
 ## Nützliche Befehle
 
