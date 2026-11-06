@@ -297,17 +297,28 @@ namespace UBEComp::Logic {
         return !listSizes.empty() && std::ranges::all_of(listSizes, [&](std::size_t n) { return n >= ubeAssets; });
     }
 
-    std::vector<TintMove> PlanTintMoves(std::span<const TintMaskRef> masks, std::span<const std::uint16_t> fromIndices,
-                                        std::span<const std::uint16_t> toIndices, bool clearNonSkin) {
+    std::vector<TintMove> PlanTintMoves(std::span<const TintMaskRef> masks, std::span<const TintAssetRef> from,
+                                        std::span<const TintAssetRef> to, bool clearNonSkin) {
         std::vector<TintMove> plan(masks.size());
         for (std::size_t i = 0; i < masks.size(); ++i) {
             const auto& mask = masks[i];
-            if (!mask.slot || *mask.slot >= fromIndices.size()) continue;
-            const auto index = fromIndices[*mask.slot];
-            if (std::ranges::count(toIndices, index) == 1) {
-                plan[i].to = static_cast<std::size_t>(std::ranges::find(toIndices, index) - toIndices.begin());
+            if (!mask.slot || *mask.slot >= from.size()) continue;
+            const auto& source = from[*mask.slot];
+            const auto same = [&](const TintAssetRef& a) { return a.index == source.index; };
+            const bool design = source.type == TintType::kPaint || source.type == TintType::kNone;
+            if (design && mask.alpha > 0.0f) {
+                plan[i].kept = TintKeep::kVisibleDesign;
+            } else if (std::ranges::count_if(to, same) != 1) {
+                plan[i].kept = TintKeep::kNoCounterpart;
+            } else {
+                const auto pos = static_cast<std::size_t>(std::ranges::find_if(to, same) - to.begin());
+                if (to[pos].type == source.type) {
+                    plan[i].to = pos;
+                } else {
+                    plan[i].kept = TintKeep::kOtherType;
+                }
             }
-            plan[i].clear = clearNonSkin && !mask.skinTone;
+            plan[i].clear = clearNonSkin && mask.type != TintType::kSkinTone;
         }
         return plan;
     }

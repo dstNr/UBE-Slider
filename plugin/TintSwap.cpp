@@ -419,7 +419,8 @@ namespace UBEComp::TintSwap {
         };
 
         // Rules 3/4: each player tint mask on an asset of `from` moves to the asset of `to` with the same
-        // TintLayer index. Unexpected data leaves every mask untouched.
+        // TintLayer index and mask type; visible Paint and none-type layers stay (Logic::PlanTintMoves).
+        // Unexpected data leaves every mask untouched.
         void MoveMasks(RE::TESRace* from, RE::TESRace* to, RE::SEX sex, bool clearNonSkin) {
             auto* player = RE::PlayerCharacter::GetSingleton();
             const auto lists = player ? TintLists(player) : std::vector<RE::BSTArray<RE::TintMask*>*>{};
@@ -431,29 +432,30 @@ namespace UBEComp::TintSwap {
             }
             const auto& fromAssets = *fromFace->tintMasks;
             const auto& toAssets = *toFace->tintMasks;
-            std::vector<std::uint16_t> fromIndices, toIndices;
-            for (auto* asset : fromAssets) {
-                if (!asset) {
-                    logger::warn("TintSwap: null tint asset in {}, tints untouched", Name(from));
-                    return;
+            // Index and mask type (TINP) per asset.
+            const auto keys = [](const RE::BSTArray<FaceData::TintAsset*>& assets) {
+                std::vector<Logic::TintAssetRef> out;
+                for (auto* asset : assets) {
+                    if (!asset) return std::optional<std::vector<Logic::TintAssetRef>>{};
+                    out.push_back({asset->texture.index, static_cast<Logic::TintType>(asset->texture.skinTone.underlying())});
                 }
-                fromIndices.push_back(asset->texture.index);
-            }
-            for (auto* asset : toAssets) {
-                if (!asset) {
-                    logger::warn("TintSwap: null tint asset in {}, tints untouched", Name(to));
-                    return;
-                }
-                toIndices.push_back(asset->texture.index);
+                return std::optional(std::move(out));
+            };
+            const auto fromKeys = keys(fromAssets);
+            const auto toKeys = keys(toAssets);
+            if (!fromKeys || !toKeys) {
+                logger::warn("TintSwap: null tint asset in {}, tints untouched", Name(fromKeys ? to : from));
+                return;
             }
 
-            int moved = 0, kept = 0, foreign = 0;
+            int moved = 0, kept = 0, otherType = 0, designs = 0, foreign = 0;
             for (auto* list : lists) {
                 std::vector<Logic::TintMaskRef> refs(list->size());
                 for (std::uint32_t i = 0; i < list->size(); ++i) {
                     auto* mask = (*list)[i];
                     if (!mask) continue;
-                    refs[i].skinTone = mask->type == RE::TintMask::Type::kSkinTone;
+                    refs[i].type = static_cast<Logic::TintType>(mask->type.underlying());
+                    refs[i].alpha = mask->alpha;
                     for (std::uint32_t k = 0; k < fromAssets.size(); ++k) {
                         if (mask->texture == &fromAssets[k]->texture.file) {
                             refs[i].slot = k;
@@ -462,26 +464,38 @@ namespace UBEComp::TintSwap {
                     }
                 }
 
-                const auto plan = Logic::PlanTintMoves(refs, fromIndices, toIndices, clearNonSkin);
+                const auto plan = Logic::PlanTintMoves(refs, *fromKeys, *toKeys, clearNonSkin);
                 for (std::uint32_t i = 0; i < list->size(); ++i) {
                     auto* mask = (*list)[i];
                     if (!refs[i].slot) {
                         ++foreign;
                         continue;
                     }
+                    const auto& source = (*fromKeys)[*refs[i].slot];
+                    const auto type = TintTypeName(static_cast<std::uint32_t>(source.type));
                     if (plan[i].to) {
                         mask->texture = &toAssets[static_cast<std::uint32_t>(*plan[i].to)]->texture.file;
                         ++moved;
+                    } else if (plan[i].kept == Logic::TintKeep::kVisibleDesign) {
+                        ++designs;
+                        // Index is not content: the target race may hold another design at this index.
+                        logger::info("TintSwap: tint index {} ({}, alpha {:.2f}) {} in {}: visible design, not moved",
+                                     source.index, type, mask->alpha, plan[i].clear ? "cleared" : "keeps its asset",
+                                     Name(from));
+                    } else if (plan[i].kept == Logic::TintKeep::kOtherType) {
+                        ++otherType;
+                        logger::debug("TintSwap: tint index {} ({}) has another mask type in {}", source.index, type,
+                                      Name(to));
                     } else {
                         ++kept;
-                        logger::debug("TintSwap: tint index {} has no counterpart in {}", fromIndices[*refs[i].slot],
-                                      Name(to));
+                        logger::debug("TintSwap: tint index {} has no counterpart in {}", source.index, Name(to));
                     }
                     if (plan[i].clear) mask->alpha = 0.0f;
                 }
             }
-            logger::info("TintSwap: {} -> {} ({} lists): {} masks moved, {} without counterpart, {} not from {}",
-                         Name(from), Name(to), lists.size(), moved, kept, foreign, Name(from));
+            logger::info("TintSwap: {} -> {} ({} lists): {} masks moved, {} without counterpart, {} of another type, {} "
+                         "visible designs not moved, {} not from {}",
+                         Name(from), Name(to), lists.size(), moved, kept, otherType, designs, foreign, Name(from));
             DumpMasks(std::format("after {} -> {}", Name(from), Name(to)).c_str());
         }
     }  // namespace

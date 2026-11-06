@@ -121,21 +121,55 @@ namespace UBEComp::Logic {
     // mov r14,[r14+rcx*8+4A8h]`, i.e. r14 = npc->race->faceRelatedData[sex] with the NPC in rcx.
     bool MatchFaceDataSite(std::span<const std::uint8_t, 0x23> code);
 
+    // A tint asset's mask type (TINP, TintLayer::SkinTone); TintMask::Type uses the same numbers.
+    enum class TintType : std::uint8_t {
+        kNone = 0,
+        kLips,
+        kCheeks,
+        kEyeliner,
+        kUpperEyeSocket,
+        kLowerEyeSocket,
+        kSkinTone,
+        kPaint,
+        kLaughLines,
+        kLowerCheeks,
+        kNose,
+        kChin,
+        kNeck,
+        kForehead,
+        kDirt,
+    };
+    // A race tint asset: its TintLayer index (TINI) and mask type.
+    struct TintAssetRef {
+        std::uint16_t index = 0;
+        TintType type = TintType::kNone;
+    };
     // A player tint mask; `slot`: position in the old race's tint list of the asset whose texture it
-    // points at (nullopt: not an asset of that race).
+    // points at (nullopt: not an asset of that race). `type` is the mask's own type.
     struct TintMaskRef {
         std::optional<std::size_t> slot;
-        bool skinTone = false;
+        TintType type = TintType::kNone;
+        float alpha = 0.0f;
+    };
+    // Why a mask with a valid slot keeps its pointer.
+    enum class TintKeep : std::uint8_t {
+        kNone,           // moved, or not from the old race
+        kNoCounterpart,  // index missing or repeated in the target
+        kOtherType,      // the target asset at that index has another mask type
+        kVisibleDesign,  // Paint or none-type layer with alpha > 0: the same index holds another design
     };
     struct TintMove {
         std::optional<std::size_t> to;  // target asset position; nullopt keeps the pointer
         bool clear = false;             // set alpha to 0
+        TintKeep kept = TintKeep::kNone;
     };
     // Task 7 rules 3/4: match by TintLayer index; an index missing or repeated in the target has no
-    // counterpart. With `clearNonSkin` every moved layer but the skin tone is emptied. Masks without a
+    // counterpart, and a counterpart of another mask type is none either. A visible Paint or none-type layer
+    // (tattoos have no type) never moves: index is not content, the UBE race holds other designs there. With
+    // `clearNonSkin` every layer with a valid slot but the skin tone is emptied, moved or not. Masks without a
     // valid slot stay untouched.
-    std::vector<TintMove> PlanTintMoves(std::span<const TintMaskRef> masks, std::span<const std::uint16_t> fromIndices,
-                                        std::span<const std::uint16_t> toIndices, bool clearNonSkin);
+    std::vector<TintMove> PlanTintMoves(std::span<const TintMaskRef> masks, std::span<const TintAssetRef> from,
+                                        std::span<const TintAssetRef> to, bool clearNonSkin);
 
     // RaceSexMenu reads the race's tint assets in parallel to the player's tint list. The menu swap to the
     // UBE face data is safe only if every player tint list (`listSizes`) has an entry per UBE tint asset;

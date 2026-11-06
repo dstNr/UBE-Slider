@@ -199,9 +199,11 @@ TEST(MatchFaceDataSite_AcceptsEngineBytesOnly) {
 }
 
 TEST(PlanTintMoves_ByIndexSkinToneKeepsAlpha) {
-    const std::array<std::uint16_t, 4> from{24, 26, 54, 1214};
-    const std::array<std::uint16_t, 5> to{26, 24, 1214, 1214, 99};
-    const std::array<TintMaskRef, 6> masks{{{0, false}, {1, true}, {2, false}, {3, false}, {std::nullopt, false}, {9, false}}};
+    using enum TintType;
+    const std::array<TintAssetRef, 4> from{{{24, kLips}, {26, kSkinTone}, {54, kDirt}, {1214, kPaint}}};
+    const std::array<TintAssetRef, 5> to{{{26, kSkinTone}, {24, kLips}, {1214, kPaint}, {1214, kPaint}, {99, kNone}}};
+    const std::array<TintMaskRef, 6> masks{
+        {{0, kLips, 1.0f}, {1, kSkinTone, 1.0f}, {2, kDirt, 0.5f}, {3, kPaint, 0.0f}, {std::nullopt, kNone, 0.0f}, {9, kNone, 0.0f}}};
     const auto p = PlanTintMoves(masks, from, to, true);
     CHECK(p.size() == masks.size());
     CHECK(p[0].to == std::optional<std::size_t>(1) && p[0].clear);
@@ -217,9 +219,11 @@ TEST(PlanTintMoves_ByIndexSkinToneKeepsAlpha) {
 
 TEST(PlanTintMoves_SecondPassIsNoOp) {
     // The remap after RaceMenu closes runs on top of the load remap: masks already on UBE assets stay.
-    const std::array<std::uint16_t, 4> from{24, 26, 54, 70};
-    const std::array<std::uint16_t, 3> to{26, 24, 70};
-    std::array<TintMaskRef, 5> masks{{{0, false}, {1, true}, {2, false}, {3, false}, {std::nullopt, false}}};
+    using enum TintType;
+    const std::array<TintAssetRef, 4> from{{{24, kLips}, {26, kSkinTone}, {54, kDirt}, {70, kNone}}};
+    const std::array<TintAssetRef, 3> to{{{26, kSkinTone}, {24, kLips}, {70, kNone}}};
+    std::array<TintMaskRef, 5> masks{
+        {{0, kLips, 1.0f}, {1, kSkinTone, 1.0f}, {2, kDirt, 0.0f}, {3, kNone, 0.0f}, {std::nullopt, kNone, 0.0f}}};
     const auto first = PlanTintMoves(masks, from, to, false);
     CHECK(first[0].to && first[1].to && !first[2].to && first[3].to);
     // A moved mask points at a UBE asset now, which the vanilla pass sees as foreign.
@@ -229,6 +233,46 @@ TEST(PlanTintMoves_SecondPassIsNoOp) {
     const auto second = PlanTintMoves(masks, from, to, false);
     CHECK(second.size() == masks.size());
     CHECK(std::ranges::all_of(second, [](const TintMove& m) { return !m.to && !m.clear; }));
+}
+
+TEST(PlanTintMoves_TypeMismatchDoesNotMove) {
+    // Run 12: vanilla 70 (BothiahTattoo_01, no mask type) against COR 70 (Warpaint_Female_16, Paint).
+    using enum TintType;
+    const std::array<TintAssetRef, 1> from{{{70, kNone}}};
+    const std::array<TintAssetRef, 1> to{{{70, kPaint}}};
+    const std::array<TintMaskRef, 1> masks{{{0, kNone, 0.0f}}};
+    const auto load = PlanTintMoves(masks, from, to, false);
+    CHECK(!load[0].to && !load[0].clear && load[0].kept == TintKeep::kOtherType);
+    const auto toggle = PlanTintMoves(masks, from, to, true);
+    CHECK(!toggle[0].to && toggle[0].clear);
+}
+
+TEST(PlanTintMoves_VisiblePaintKeepsDesign) {
+    // The same index holds another design in the UBE race (FemaleHeadWarPaint_01 -> Warpaint_Female_01).
+    using enum TintType;
+    const std::array<TintAssetRef, 3> from{{{44, kPaint}, {73, kNone}, {26, kSkinTone}}};
+    const std::array<TintAssetRef, 3> to{{{26, kSkinTone}, {44, kPaint}, {73, kNone}}};
+    const std::array<TintMaskRef, 3> masks{{{0, kPaint, 0.8f}, {1, kNone, 0.5f}, {2, kSkinTone, 1.0f}}};
+    const auto load = PlanTintMoves(masks, from, to, false);  // load: the visible design keeps its pointer
+    CHECK(!load[0].to && !load[0].clear && load[0].kept == TintKeep::kVisibleDesign);
+    CHECK(!load[1].to && !load[1].clear && load[1].kept == TintKeep::kVisibleDesign);
+    CHECK(load[2].to == std::optional<std::size_t>(0) && !load[2].clear);  // a visible skin tone moves
+    const auto toggle = PlanTintMoves(masks, from, to, true);  // toggle: cleared instead
+    CHECK(!toggle[0].to && toggle[0].clear);
+    CHECK(!toggle[1].to && toggle[1].clear);
+    CHECK(toggle[2].to == std::optional<std::size_t>(0) && !toggle[2].clear);
+}
+
+TEST(PlanTintMoves_InvisiblePaintMoves) {
+    using enum TintType;
+    const std::array<TintAssetRef, 2> from{{{44, kPaint}, {73, kNone}}};
+    const std::array<TintAssetRef, 2> to{{{73, kNone}, {44, kPaint}}};
+    const std::array<TintMaskRef, 2> masks{{{0, kPaint, 0.0f}, {1, kNone, 0.0f}}};
+    const auto load = PlanTintMoves(masks, from, to, false);
+    CHECK(load[0].to == std::optional<std::size_t>(1) && !load[0].clear && load[0].kept == TintKeep::kNone);
+    CHECK(load[1].to == std::optional<std::size_t>(0) && !load[1].clear);
+    const auto toggle = PlanTintMoves(masks, from, to, true);
+    CHECK(toggle[0].to == std::optional<std::size_t>(1) && toggle[0].clear);
 }
 
 TEST(RewrittenAssets_FlagsChangedPathsOnly) {
