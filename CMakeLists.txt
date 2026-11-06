@@ -8,6 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_subdirectory(extern/nifly EXCLUDE_FROM_ALL)
 find_package(nanoflann CONFIG REQUIRED)
 find_package(tinyxml2 CONFIG REQUIRED)
+find_package(Eigen3 CONFIG REQUIRED)
 
 add_library(ubeconv STATIC
     core/ubeconv.h
@@ -19,11 +20,12 @@ add_library(ubeconv STATIC
     core/UVMatch.cpp
     core/Figure.cpp
     core/HeadFit.cpp
+    core/Fit.cpp
     plugin/Logic.cpp
     plugin/Pipeline.cpp
 )
 target_include_directories(ubeconv PUBLIC core plugin)
-target_link_libraries(ubeconv PUBLIC nifly PRIVATE nanoflann::nanoflann tinyxml2::tinyxml2)
+target_link_libraries(ubeconv PUBLIC nifly PRIVATE nanoflann::nanoflann tinyxml2::tinyxml2 Eigen3::Eigen)
 
 enable_testing()
 add_executable(ubeconv-tests
@@ -38,6 +40,7 @@ add_executable(ubeconv-tests
     tests/test_uvmatch.cpp
     tests/test_figure.cpp
     tests/test_headfit.cpp
+    tests/test_fit.cpp
 )
 target_link_libraries(ubeconv-tests PRIVATE ubeconv)
 add_test(NAME ubeconv-tests COMMAND ubeconv-tests)

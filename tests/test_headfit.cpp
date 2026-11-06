@@ -1,4 +1,5 @@
 #include "check.h"
+#include "meshes.h"
 
 #include "ubeconv.h"
 
@@ -8,35 +9,6 @@
 using namespace ubeconv;
 
 namespace {
-    struct Mesh {
-        std::vector<Vector3> verts;
-        std::vector<nifly::Triangle> tris;
-    };
-
-    // UV sphere of radius r around the origin, `flip` reverses the winding, `open` leaves out the bottom cap.
-    Mesh SphereMesh(float r, int rings, int segments, bool flip = false, bool open = false) {
-        constexpr float pi = 3.14159265f;
-        std::vector<Vector3> v{Vector3(0, 0, r), Vector3(0, 0, -r)};
-        for (int i = 1; i < rings; ++i) {
-            const float a = pi * static_cast<float>(i) / rings;
-            for (int j = 0; j < segments; ++j) {
-                const float b = 2 * pi * static_cast<float>(j) / segments;
-                v.emplace_back(r * std::sin(a) * std::cos(b), r * std::sin(a) * std::sin(b), r * std::cos(a));
-            }
-        }
-        const auto at = [&](int ring, int j) { return static_cast<std::uint16_t>(2 + (ring - 1) * segments + j % segments); };
-        std::vector<nifly::Triangle> t;
-        const auto add = [&](std::uint16_t a, std::uint16_t b, std::uint16_t c) { t.emplace_back(a, flip ? c : b, flip ? b : c); };
-        for (int j = 0; j < segments; ++j) {
-            add(0, at(1, j), at(1, j + 1));
-            if (!open) add(1, at(rings - 1, j + 1), at(rings - 1, j));
-            for (int i = 1; i < rings - 1; ++i) {
-                add(at(i, j), at(i + 1, j), at(i + 1, j + 1));
-                add(at(i, j), at(i + 1, j + 1), at(i, j + 1));
-            }
-        }
-        return {std::move(v), std::move(t)};
-    }
     HeadSurface Sphere(float r, bool flip = false, bool open = false) {
         auto m = SphereMesh(r, 48, 96, flip, open);
         return HeadSurface(std::move(m.verts), m.tris);
