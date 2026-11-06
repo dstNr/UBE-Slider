@@ -69,7 +69,10 @@ namespace {
         } else if (m->type == SKSE::MessagingInterface::kPostLoadGame ||
                    m->type == SKSE::MessagingInterface::kNewGame) {
             // TintSwap functions catch their own exceptions.
-            if (m->type == SKSE::MessagingInterface::kNewGame) UBEComp::TintSwap::RestoreMenuSwap();
+            if (m->type == SKSE::MessagingInterface::kNewGame) {
+                UBEComp::TintSwap::RestoreMenuSwap();
+                UBEComp::TintSwap::BeforeLoad();
+            }
             try {
                 UBEComp::BodySwap::ReapplySkin();
             } catch (const std::exception& e) {
@@ -83,8 +86,10 @@ namespace {
             }
         } else if (m->type == SKSE::MessagingInterface::kSaveGame) {
             UBEComp::Eyes::BeforeSave();  // catches its own exceptions
+            UBEComp::TintSwap::BeforeSave();
         } else if (m->type == SKSE::MessagingInterface::kPreLoadGame) {
             UBEComp::TintSwap::RestoreMenuSwap();
+            UBEComp::TintSwap::BeforeLoad();
             // The save holds the original eye and brow parts; ReapplySkin gives the player the copies again.
             try {
                 UBEComp::Eyes::Reset();
