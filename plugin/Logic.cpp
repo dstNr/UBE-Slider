@@ -76,7 +76,7 @@ namespace UBEComp::Logic {
     }
 
     // One entry per line, tab separated: output, source, size, mtime, converterVersion, ok|failed, materialSize,
-    // materialMtime. Converter 16 and older wrote the first six only.
+    // materialMtime, fit (fast|solve). Converter 16 and older wrote the first six only; later ones up to the first eight.
     std::vector<ManifestEntry> ParseManifest(std::string_view text) {
         std::vector<ManifestEntry> out;
         std::istringstream in{std::string(text)};
@@ -88,13 +88,15 @@ namespace UBEComp::Logic {
             std::string field;
             while (std::getline(ls, field, '\t')) f.push_back(field);
             const auto number = [](const std::string& n) { return !n.empty() && n.find_first_not_of("0123456789") == std::string::npos; };
-            if ((f.size() != 6 && f.size() != 8) || !std::ranges::all_of(f.begin() + 2, f.begin() + 5, number) ||
-                (f.size() == 8 && !std::ranges::all_of(f.begin() + 6, f.end(), number))) {
+            if ((f.size() != 6 && f.size() != 8 && f.size() != 9) || !std::ranges::all_of(f.begin() + 2, f.begin() + 5, number) ||
+                (f.size() >= 8 && !std::ranges::all_of(f.begin() + 6, f.begin() + 8, number)) ||
+                (f.size() == 9 && f[8] != "fast" && f[8] != "solve")) {
                 continue;  // stoull would wrap "-5" instead of rejecting it
             }
             try {
                 out.push_back({f[0], f[1], std::stoull(f[2]), std::stoull(f[3]), static_cast<std::uint32_t>(std::stoul(f[4])),
-                               f[5] == "ok", f.size() == 8 ? std::stoull(f[6]) : 0, f.size() == 8 ? std::stoull(f[7]) : 0});
+                               f[5] == "ok", f.size() >= 8 ? std::stoull(f[6]) : 0, f.size() >= 8 ? std::stoull(f[7]) : 0,
+                               f.size() == 9 && f[8] == "solve"});
             } catch (const std::exception&) {
                 // malformed line: ignored, the file is rewritten on the next conversion
             }
@@ -106,7 +108,8 @@ namespace UBEComp::Logic {
         std::ostringstream out;
         for (const auto& e : entries) {
             out << e.output << '\t' << e.source << '\t' << e.size << '\t' << e.mtime << '\t' << e.converterVersion << '\t'
-                << (e.ok ? "ok" : "failed") << '\t' << e.materialSize << '\t' << e.materialMtime << '\n';
+                << (e.ok ? "ok" : "failed") << '\t' << e.materialSize << '\t' << e.materialMtime << '\t'
+                << (e.solved ? "solve" : "fast") << '\n';
         }
         return out.str();
     }
@@ -115,7 +118,8 @@ namespace UBEComp::Logic {
         if (!e) return true;
         // A failed entry is retried only on a change, so a broken source does not loop every session.
         return e->size != now.size || e->mtime != now.mtime || e->converterVersion != now.converterVersion ||
-               e->materialSize != now.materialSize || e->materialMtime != now.materialMtime;
+               e->materialSize != now.materialSize || e->materialMtime != now.materialMtime ||
+               (now.solved && !e->solved);  // a solve run rebuilds fast entries, not the other way round
     }
 
     bool UpToDate(std::span<const ManifestEntry* const> known, const ManifestEntry& current) {

@@ -88,6 +88,22 @@ TEST(Manifest_RoundTripAndStaleness) {
     CHECK(ParseManifest("a\tb\t1\t2\t16\tok\t3\tx\n").empty());
 }
 
+TEST(Manifest_FitColumnDefaultsToFast) {
+    const auto old = ParseManifest("!UBEGen\\a_1.nif\tarmor\\a_1.nif\t10\t20\t20\tok\t0\t0\n");
+    CHECK(old.size() == 1 && !old[0].solved);
+    const auto nine = ParseManifest("!UBEGen\\a_1.nif\tarmor\\a_1.nif\t10\t20\t20\tok\t0\t0\tsolve\n");
+    CHECK(nine.size() == 1 && nine[0].solved);
+    CHECK(ParseManifest("!UBEGen\\a_1.nif\tarmor\\a_1.nif\t10\t20\t20\tok\t0\t0\tother\n").empty());
+    CHECK(FormatManifest(nine).ends_with("\tsolve\n"));
+}
+TEST(NeedsConversion_SolveRebuildsFastButNotTheOtherWay) {
+    ManifestEntry fast{"o", "s", 1, 2, 20, true}, solve = fast;
+    solve.solved = true;
+    CHECK(NeedsConversion(&fast, solve));
+    CHECK(!NeedsConversion(&solve, fast));
+    CHECK(!NeedsConversion(&solve, solve));
+}
+
 TEST(StripPgDups_OnlyTheNumberedPrefix) {
     CHECK(StripPgDups("_pgpatcher_dups\\1\\armor\\x\\cuirass_1.nif") == "armor\\x\\cuirass_1.nif");
     CHECK(StripPgDups("_pgpatcher_dups\\12\\armor\\x.nif") == "armor\\x.nif");

@@ -46,6 +46,8 @@ namespace UBEComp::Logic {
         // The game mesh the material came from (ConvertOptions::materialSource); 0 without one.
         std::uint64_t materialSize = 0;
         std::uint64_t materialMtime = 0;
+        // Fit mode: false = "fast" (lift/morph), true = "solve" (solver based armor fit).
+        bool solved = false;
     };
     std::vector<ManifestEntry> ParseManifest(std::string_view text);
     std::string FormatManifest(const std::vector<ManifestEntry>& entries);
