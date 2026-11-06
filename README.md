@@ -110,7 +110,7 @@ Settings live in `Data\SKSE\Plugins\UBEComp.ini` (delete any line to restore its
 | `[HeadFit]` | `bEnabled` / `fFadeStart` / `fFadeEnd` | `1` / `2` / `6` | Fit foreign hair and head parts to the UBE head with distance fade-out |
 | `[Races]` | `<RaceEditorID>` | *(auto)* | Map a custom race to a UBE race (`MyCustomRace = 00UBE_DarkElfRace`) or exclude it (`= none`) |
 
-**Converting before the game (prebuild):** `ubeconv-cli prebuild` converts, outside the game, every armour the game converted before (its `UBEComp.manifest`) plus any you list, into a mod folder of its own. In game those armours are then up to date and skipped, so they need no slot and no rebuild. Add it as an MO2 executable (Program `ubeconv-cli.exe`) with these arguments and run it from MO2 after BodySlide:
+**Converting before the game (prebuild):** `ubeconv-cli prebuild` converts, outside the game, every armour the game or an earlier prebuild converted (`UBEComp.manifest`, `UBEComp.prebuild.manifest`) plus any you list, into a mod folder of its own. In game those armours are then up to date and skipped, so they need no slot and no rebuild. Add it as an MO2 executable (Program `ubeconv-cli.exe`) with these arguments and run it from MO2 after BodySlide:
 
 ```
 prebuild --mo2 "<instance>" --profile "<profile>" --data "<Game Root>\Data" --out "<instance>\mods\UBEComp - Umwandlungen"

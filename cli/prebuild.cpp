@@ -228,9 +228,7 @@ int Prebuild(int argc, char** argv) {
     std::printf("prebuild manifest: %zu entries\n", prebuild.size());
 
     // 6. What to convert.
-    std::vector<std::string> tasks;
-    for (const auto& e : game)
-        if (auto mesh = Logic::RequestedMesh(e.output)) AddTask(tasks, *mesh);
+    auto tasks = Logic::PrebuildTasks(game, prebuild);
     if (!list.empty()) {
         std::ifstream in(list);
         if (!in) throw std::runtime_error("cannot read " + PathText(list));

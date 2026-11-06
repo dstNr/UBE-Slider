@@ -58,6 +58,9 @@ namespace UBEComp::Logic {
     // The mesh the game requests for a manifest output: "!UBEGen\x\y_0.nif" -> "x\y_1.nif", "!UBEGen\x\s.nif" ->
     // "x\s.nif". nullopt for anything else.
     std::optional<std::string> RequestedMesh(std::string_view output);
+    // The armors prebuild checks: RequestedMesh of the game's list, then of its own (an armor up to date through
+    // prebuild is never recorded by the game), each once, in that order.
+    std::vector<std::string> PrebuildTasks(const std::vector<ManifestEntry>& game, const std::vector<ManifestEntry>& own);
 
     // BodySlide output "meshes\armor\x" + "cuirass" and game mesh "armor\x\cuirass_1.nif" map to the same key.
     std::string ProjectKey(std::string_view outputPath, std::string_view outputFile);
