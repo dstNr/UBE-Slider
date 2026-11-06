@@ -844,12 +844,22 @@ bestätigt markiert ist.
     später hängt sie zurück, Pfade unverändert (Muster wie `Eyes::BeforeSave`). Log `N tint masks on their race
     assets for the save` und `N tint masks back on their private textures after the save`. `kPreLoadGame` und
     `kNewGame` verwerfen einen noch offenen Rück-Task.
-  - Threads: Pool, Speicherfenster und Privatisieren laufen unter einer Sperre (`g_privLock`). Reihenfolge: Sperre von
-    `MoveMasks`, dann `g_privLock`, dann `g_diagLock`, dann `g_lock`.
+    - Ein zweites Speichern bei offenem Fenster lässt das Fenster, wie es ist (Log `save window already open`); der
+      schon eingereihte Task schließt es.
+    - Läuft ein Umschalten oder Rassenwechsel vor dem Task, schließt das Privatisieren zuerst das Fenster (Log `save
+      window closed before privatize`). Sonst übernähme es die Ladepfade der Ursprünge und das Makeup ginge verloren.
+  - Ersetzte Pfade (Kopie in die eigene Textur, Wiederherstellen der Rassen-Assets) bleiben in einer Liste
+    referenziert (Engine-Notizen §10.3): Ein anderer Thread, der den alten Zeiger noch hält, liest keinen freigegebenen
+    Eintrag.
+  - Threads: Jeder Schreiber von `mask->texture` hält `g_moveLock` (`MoveMasks` mit dem Privatisieren danach, das
+    Speicherfenster). Pool, Speicherfenster, Behalte-Liste und Privatisieren laufen unter `g_privLock`. Reihenfolge:
+    `g_moveLock`, dann `g_privLock`, dann `g_diagLock`, dann `g_lock`.
 - Tests: `PrivateTextures_SameListAndIndexReuseTheSlot`, `PrivateTextures_ResolveLeavesUnknownPointersUnchanged`,
   `Privatize_AdoptsRaceAssetsLeavesNullAndForeign`, `Privatize_UnmovedMaskKeepsRaceMenuMakeup`,
   `Privatize_MovedMaskTakesTheNewOriginsPath`, `Privatize_PlanOnResolvedSlotsMovesPrivateMasksOnToggle`,
-  `SaveWindow_OriginsDuringTheSaveThenTheSamePrivateTextures`, `AssetsToRestore_ExactlyTheRewrittenAssets`.
+  `Privatize_MaskOnAnotherSlotsTextureIsKept`, `SaveWindow_OriginsDuringTheSaveThenTheSamePrivateTextures`,
+  `SaveWindow_SecondSaveKeepsTheOpenWindow`, `SaveWindow_NothingPrivateOpensNoWindow`,
+  `SaveWindow_PrivatizeInsideTheWindowKeepsTheMakeup`, `AssetsToRestore_ExactlyTheRewrittenAssets`.
 - Offen:
   - Annahme Speicherfenster: Ob der Spielstand das Asset einer Maske über den Zeiger sucht, ist ungeprüft. Deshalb
     zeigen die Masken beim Speichern auf die Rassen-Assets. Im Fenster tragen diese den Pfad vom Laden der Spieldaten;
