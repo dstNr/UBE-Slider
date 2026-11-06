@@ -176,6 +176,20 @@ PartKind ClassifyShape(nifly::NifFile& nif, nifly::NiShape* shape);
 std::vector<nifly::NiShape*> ShapesInTreeOrder(nifly::NifFile& nif);
 
 // ---- Conversion 3BA -> UBE ----
+// How the armor points get from the 3BA onto the UBE body: Fast reshapes and lifts them (ReshapeOffset, LiftOffBody),
+// Solve solves all shapes of an outfit together (SolveFit, see Fit Solve below).
+enum class Fit : std::uint8_t { Fast, Solve };
+struct ZoneSet;
+struct FitReport {
+    // Points under the skin after solving (hard condition left unmet); points deeper than kLiftDepth in the 3BA
+    // original, over an open skin edge, or whose closest skin triangle is cut (FitSkin::gone) do not count.
+    std::size_t inside = 0;
+    int iterations = 0, activeRounds = 0;  // local/global steps in all; re-solves for new points in the active set
+    // Distance from the target along the reference normal (outside zones |h - target h|); |len/len0 - 1|.
+    float meanHeightError = 0, meanStretch = 0, maxStretch = 0;
+    double ms = 0;
+};
+
 struct Assets {
     SliderBody ref;  // "3BA to UBE" with its single slider
     std::string refSlider = "3ba";
@@ -206,6 +220,11 @@ struct ConvertOptions {
     // material (shader, texture set, alpha) of its shape of the same name: a patcher (PGPatcher TruePBR) changes the
     // game mesh, never the ShapeData.
     std::filesystem::path materialSource;
+    // Solve: the armor shapes keep their 3BA points and SolveFit puts them on the UBE skin (the body copy is cut as with
+    // Fast and never changes shape). Without reference triangles, with more than 65535 skin vertices or when the solver
+    // throws, this armor falls back to Fast (ConvertReport::fit says why).
+    Fit fit = Fit::Fast;
+    const ZoneSet* zones = nullptr;  // fixed body zones for Solve, indices into the merged UBE skin; null: none
 };
 struct ConvertReport {
     std::vector<std::string> converted;     // armor shapes moved to UBE
@@ -217,6 +236,8 @@ struct ConvertReport {
     std::vector<std::string> material;      // armor shapes whose material came from ConvertOptions::materialSource
     float breastCover = 0.0f;               // share of the body copy's breast vertices under rigid shapes
     float refSign = 1.0f;
+    std::string fit = "fast";  // "fast", "solve" or "fast (solve failed: <reason>)"
+    FitReport fitReport;       // of the solve (zero unless fit is "solve")
 };
 ConvertReport Convert(const Assets& assets, const std::filesystem::path& inNif, const std::filesystem::path& outNif,
                       const std::filesystem::path& outTri, const ConvertOptions& options);
@@ -484,8 +505,8 @@ float UVLayoutIoU(const UVLayout& a, const UVLayout& b, int res = 128);
 
 // ---- Fit Solve ----
 // Armor fit by solving: all shapes of one outfit move from the 3BA reference body onto the UBE body in one system.
-// Every point aims at its height over the skin (inner layers: kSolveGap), every shape keeps its form (ARAP).
-enum class Fit : std::uint8_t { Fast, Solve };
+// Every point aims at its height over the skin (inner layers: kSolveGap), every shape keeps its form (ARAP). The choice
+// (Fit) and the report (FitReport) stand before ConvertOptions.
 inline constexpr float kSolveGap = 0.25f;         // target height of inner layers over the skin (as kLiftGap)
 inline constexpr float kInnerLayer = 1.0f;        // a shape whose mean |height| over the skin is below this is inner
 inline constexpr float kBindFull = 1.0f;          // a point binds fully to the skin up to this distance
@@ -540,15 +561,6 @@ struct FitInput {
     std::vector<Vector3> refUbe;      // ref.base + refSign * ref slider: the same topology on UBE
     const FitSkin* skin = nullptr;    // the real UBE skin (built torso, hands, feet)
     const ZoneSet* zones = nullptr;   // may be null
-};
-struct FitReport {
-    // Points under the skin after solving (hard condition left unmet); points deeper than kLiftDepth in the 3BA
-    // original, over an open skin edge, or whose closest skin triangle is cut (FitSkin::gone) do not count.
-    std::size_t inside = 0;
-    int iterations = 0, activeRounds = 0;  // local/global steps in all; re-solves for new points in the active set
-    // Distance from the target along the reference normal (outside zones |h - target h|); |len/len0 - 1|.
-    float meanHeightError = 0, meanStretch = 0, maxStretch = 0;
-    double ms = 0;
 };
 // Binds every point to the 3BA reference once; Solve then fits to any UBE reference of the same topology. The matrix
 // factorization is kept across solves while its diagonal stays the same.

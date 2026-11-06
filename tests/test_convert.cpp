@@ -533,6 +533,81 @@ TEST(Integration_MaterialFromGameMesh) {
     for (const auto& p : {game, out, outTri}) std::filesystem::remove(p, ec);
 }
 
+// ConvertOptions::fit = Fit::Solve: the armor shapes are solved onto the UBE body instead of reshaped and lifted, and
+// nothing of them ends up in the skin. Same test data as above.
+TEST(Integration_SolveCuirassHasNoPointInside) {
+    const char* root = std::getenv("UBECOMP_TESTDATA");
+    if (!root) {
+        std::printf("  skipped: UBECOMP_TESTDATA not set\n");
+        return;
+    }
+    const std::filesystem::path d(root);
+    const std::vector<std::filesystem::path> roots{d / "ube/0base/CalienteTools/Bodyslide", d / "refs/CalienteTools/Bodyslide"};
+    const auto src = d / "shlh3ba/Sav'Har Life Hunter 2K/CalienteTools/BodySlide/ShapeData/[Zen] - SHLH Cuirass v2/[Zen] - SHLH Cuirass v2.nif";
+    const auto out = std::filesystem::temp_directory_path() / "ubeconv_it_solve.nif";
+    const auto outTri = std::filesystem::path(out).replace_extension(".tri");
+    const auto assets = LoadAssets(roots);
+    ConvertOptions opt;
+    opt.bodyTriPath = "armor\\test\\cuirass.tri";
+    opt.fit = Fit::Solve;
+    const auto r = Convert(*assets, src, out, outTri, opt);
+    const auto& f = r.fitReport;
+    std::printf("  fit %s: inside %zu, iterations %d, activeRounds %d, meanHeightError %.4f, meanStretch %.4f, "
+                "maxStretch %.4f, %.0f ms\n",
+                r.fit.c_str(), f.inside, f.iterations, f.activeRounds, f.meanHeightError, f.meanStretch, f.maxStretch, f.ms);
+    CHECK(r.fit == "solve");
+    CHECK(r.fitReport.inside == 0);
+    CHECK(!r.replacedBody.empty());
+    CHECK(std::ranges::find(r.converted, "Cuirass") != r.converted.end());
+    const auto tri = ReadTri(outTri);
+    for (const char* name : {"BaseShape", "Cuirass"}) {
+        const TriShape* t = nullptr;
+        for (const auto& ts : tri) if (ts.name == name) t = &ts;
+        CHECK(t && !t->morphs.empty());
+    }
+    std::error_code ec;
+    std::filesystem::remove(out, ec);
+    std::filesystem::remove(outTri, ec);
+}
+
+// Without reference triangles the solver cannot bind the armor: this armor is converted with Fit::Fast, exactly as a
+// Fast run converts it. Same test data as above.
+TEST(Convert_SolveFallsBackWithoutReferenceTriangles) {
+    const char* root = std::getenv("UBECOMP_TESTDATA");
+    if (!root) {
+        std::printf("  skipped: UBECOMP_TESTDATA not set\n");
+        return;
+    }
+    const std::filesystem::path d(root);
+    const std::vector<std::filesystem::path> roots{d / "ube/0base/CalienteTools/Bodyslide", d / "refs/CalienteTools/Bodyslide"};
+    const auto src = d / "shlh3ba/Sav'Har Life Hunter 2K/CalienteTools/BodySlide/ShapeData/[Zen] - SHLH Cuirass v2/[Zen] - SHLH Cuirass v2.nif";
+    const auto tmp = std::filesystem::temp_directory_path();
+    const auto out = tmp / "ubeconv_it_fallback.nif", outTri = tmp / "ubeconv_it_fallback.tri";
+    const auto fast = tmp / "ubeconv_it_fallback_fast.nif", fastTri = tmp / "ubeconv_it_fallback_fast.tri";
+    auto assets = LoadAssets(roots);  // Assets cannot be copied (PointIndex): the loaded one loses its triangles
+    assets->ref.tris.clear();
+    ConvertOptions opt;
+    opt.bodyTriPath = "armor\\test\\cuirass.tri";
+    opt.fit = Fit::Solve;
+    const auto r = Convert(*assets, src, out, outTri, opt);
+    std::printf("  fit %s\n", r.fit.c_str());
+    CHECK(r.fit.starts_with("fast (solve failed"));
+    CHECK(std::ranges::find(r.converted, "Cuirass") != r.converted.end());
+    opt.fit = Fit::Fast;
+    const auto rf = Convert(*assets, src, fast, fastTri, opt);
+    CHECK(rf.fit == "fast");
+    nifly::NifFile a, b;
+    CHECK(a.Load(out) == 0 && b.Load(fast) == 0);
+    for (const auto& name : rf.converted) {
+        auto* sa = FindShape(a, name);
+        auto* sb = FindShape(b, name);
+        CHECK(sa && sb);
+        if (sa && sb) CHECK(GlobalVerts(a, sa) == GlobalVerts(b, sb));
+    }
+    std::error_code ec;
+    for (const auto& p : {out, outTri, fast, fastTri}) std::filesystem::remove(p, ec);
+}
+
 TEST(AdoptPartitionSlots_ForeignSlotsTakeTheReplacedBodysMain) {
     // UBE's pelvis partition 53: the armor's ARMA lists only 32, the engine would hide those triangles.
     CHECK((AdoptPartitionSlots({32, 53}, {32}, 32) == std::vector<std::uint16_t>{32, 32}));

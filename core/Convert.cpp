@@ -120,6 +120,23 @@ namespace {
         return true;
     }
 
+    // The real UBE skin for the solver: `base` (in a.ube order: torso, hands, feet) with the parts' triangles, `gone`
+    // what the outfit cuts away. Throws when the skin has more vertices than a triangle can index.
+    FitSkin SolverSkin(const Assets& a, const std::vector<Vector3>& base, const std::vector<bool>& gone) {
+        if (base.size() > 0xFFFF) throw std::runtime_error("skin has " + std::to_string(base.size()) + " vertices, over 65535");
+        FitSkin skin{base, {}, gone};
+        std::size_t offset = 0;
+        for (const auto* part : {&a.torso, &a.hands, &a.feet}) {
+            const auto o = static_cast<std::uint16_t>(offset);
+            for (const auto& t : part->tris)
+                skin.tris.emplace_back(static_cast<std::uint16_t>(t.p1 + o), static_cast<std::uint16_t>(t.p2 + o),
+                                       static_cast<std::uint16_t>(t.p3 + o));
+            offset += part->base.size();
+        }
+        if (offset != base.size()) throw std::runtime_error("skin differs from the UBE parts");
+        return skin;
+    }
+
     // Splices the UBE part into `nif` in place of `old` without the `dropped` vertices (CutAway) and returns its morphs.
     // Taken from `built` (the user's built body, same topology) when it fits, else from the ShapeData nif.
     TriShape SpliceBody(nifly::NifFile& nif, nifly::NiShape* old, const SliderBody& part,
@@ -435,8 +452,10 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
             continue;
         }
         auto verts = GlobalVerts(nif, shape);
-        // Step 1: move from 3BA shape to UBE shape.
-        for (auto& v : verts) v += ReshapeOffset(a.ref, a.refIndex, refOffsets, a.refSign, v, opt.k);
+        // Step 1: move from 3BA shape to UBE shape. With Solve the armor shapes keep their 3BA points: the solver
+        // binds them to the 3BA reference (step 1b).
+        if (kind != PartKind::Armor || opt.fit == Fit::Fast)
+            for (auto& v : verts) v += ReshapeOffset(a.ref, a.refIndex, refOffsets, a.refSign, v, opt.k);
 
         if (kind != PartKind::Armor) {
             const auto k = static_cast<std::size_t>(kind);
@@ -495,9 +514,46 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
         }
     }
 
-    // Step 1b: an even shell off the UBE body, all layers together so they keep their order. Over skin that is cut
-    // away (under a cuirass) points inside only shift: pulled out they made the armor stand off.
-    LiftOffBody(skin, skinIndex, armorVerts, gone);
+    // Step 1b, Solve: all armor shapes solved together onto the real UBE skin, cut like the body copy. On failure this
+    // armor takes the Fast way below.
+    bool solved = false;
+    if (opt.fit == Fit::Solve) {
+        try {
+            if (a.ref.tris.empty()) throw std::runtime_error("reference without triangles");
+            const auto fitSkin = SolverSkin(a, skin.base, gone);
+            FitInput in;
+            in.ref = &a.ref;
+            in.refUbe = a.ref.base;
+            for (const auto& [i, d] : refOffsets)
+                if (i < in.refUbe.size()) in.refUbe[i] += d * a.refSign;
+            in.skin = &fitSkin;
+            in.zones = opt.zones;
+            for (std::size_t s = 0; s < armorShapes.size(); ++s) {
+                FitShape fs{armorShapes[s]->name.get(), armorVerts[s], {}};
+                armorShapes[s]->GetTriangles(fs.tris);
+                in.shapes.push_back(std::move(fs));
+            }
+            FitReport fit;
+            auto out = SolveFit(in, fit);
+            if (out.size() != armorVerts.size()) throw std::runtime_error("solver returned other shapes");
+            for (std::size_t s = 0; s < out.size(); ++s)
+                if (out[s].size() != armorVerts[s].size()) throw std::runtime_error("solver returned other points");
+            armorVerts = std::move(out);
+            solved = true;
+            report.fit = "solve";
+            report.fitReport = fit;
+        } catch (const std::exception& e) {
+            report.fit = std::string("fast (solve failed: ") + e.what() + ")";
+        }
+    }
+    // Step 1b, Fast: an even shell off the UBE body, all layers together so they keep their order. Over skin that is
+    // cut away (under a cuirass) points inside only shift: pulled out they made the armor stand off.
+    if (!solved) {
+        if (opt.fit == Fit::Solve)  // the fallback: the armor shapes still hold their 3BA points
+            for (auto& verts : armorVerts)
+                for (auto& v : verts) v += ReshapeOffset(a.ref, a.refIndex, refOffsets, a.refSign, v, opt.k);
+        LiftOffBody(skin, skinIndex, armorVerts, gone);
+    }
 
     // Rigid armor (kRigidCoverShare): how many breast vertices the body copy keeps that lie under rigid shapes.
     bool rigid = false;
