@@ -1,5 +1,6 @@
 #pragma once
-// Shared by the CLI commands that look at a Mod Organizer 2 instance from outside the game (dryrun.cpp).
+// Shared by the CLI commands that look at a Mod Organizer 2 instance from outside the game (dryrun.cpp, Mo2GameData in
+// mo2.cpp).
 
 #include "Pipeline.h"
 #include "ubeconv.h"

@@ -551,6 +551,7 @@ TEST(Integration_SolveCuirassHasNoPointInside) {
     ConvertOptions opt;
     opt.bodyTriPath = "armor\\test\\cuirass.tri";
     opt.fit = Fit::Solve;
+    opt.keepSkin = true;
     const auto r = Convert(*assets, src, out, outTri, opt);
     const auto& f = r.fitReport;
     std::printf("  fit %s: inside %zu, iterations %d, activeRounds %d, meanHeightError %.4f, meanStretch %.4f, "
@@ -600,6 +601,9 @@ TEST(Convert_SolveFallsBackWithoutReferenceTriangles) {
     opt.fit = Fit::Fast;
     const auto rf = Convert(*assets, src, fast, fastTri, opt);
     CHECK(rf.fit == "fast");
+    // Without keepSkin no report carries the skin: the game converts with Fast and never builds it.
+    CHECK(r.skin.base.empty() && r.skin.tris.empty() && r.skin.gone.empty());
+    CHECK(rf.skin.base.empty() && rf.skin.tris.empty() && rf.skin.gone.empty());
     nifly::NifFile a, b;
     CHECK(a.Load(out) == 0 && b.Load(fast) == 0);
     for (const auto& name : rf.converted) {
@@ -608,6 +612,11 @@ TEST(Convert_SolveFallsBackWithoutReferenceTriangles) {
         CHECK(sa && sb);
         if (sa && sb) CHECK(GlobalVerts(a, sa) == GlobalVerts(b, sb));
     }
+    // fitcheck measures Fast too: with keepSkin a Fast conversion keeps the skin.
+    opt.keepSkin = true;
+    const auto kept = Convert(*assets, src, fast, fastTri, opt);
+    CHECK(kept.skin.base.size() == assets->ube.base.size() && !kept.skin.tris.empty());
+    CHECK(kept.skin.gone.size() == kept.skin.base.size());
     std::error_code ec;
     for (const auto& p : {out, outTri, fast, fastTri}) std::filesystem::remove(p, ec);
 }

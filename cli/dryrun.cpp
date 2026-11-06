@@ -83,27 +83,6 @@ std::vector<fs::path> Mo2Roots(const fs::path& mo2, const std::string& profile, 
     return roots;
 }
 
-// ModOrganizer.ini stores it as gamePath=@ByteArray(E:\\Games\\Skyrim) (Qt, backslashes doubled).
-fs::path Mo2GameData(const fs::path& mo2) {
-    std::ifstream in(mo2 / "ModOrganizer.ini");
-    if (!in) throw std::runtime_error("cannot read " + PathText(mo2 / "ModOrganizer.ini"));
-    const std::string key = "gamePath=";
-    std::string line;
-    while (std::getline(in, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (!line.starts_with(key)) continue;
-        auto value = line.substr(key.size());
-        if (value.starts_with("@ByteArray(") && value.ends_with(")")) value = value.substr(11, value.size() - 12);
-        std::string path;
-        for (std::size_t i = 0; i < value.size(); ++i) {
-            path += value[i];
-            if (value[i] == '\\' && i + 1 < value.size() && value[i + 1] == '\\') ++i;
-        }
-        return Utf8Path(path) / "Data";
-    }
-    throw std::runtime_error("no gamePath in " + PathText(mo2 / "ModOrganizer.ini"));
-}
-
 namespace {
     // Index of the first root holding `rel` as a file, or -1.
     int Find(const std::vector<fs::path>& roots, const fs::path& rel) {

@@ -523,12 +523,15 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
 
     // Step 1b, Solve: all armor shapes solved together onto the real UBE skin, cut like the body copy. On failure this
     // armor takes the Fast way below.
-    // The skin for the solver, kept in the report for measuring.
+    // The skin for the solver, kept in the report for measuring (keepSkin). The game's Fast conversions build none.
+    FitSkin fitSkin;
     std::string skinError;
-    try {
-        report.skin = SolverSkin(a, skin.base, gone);
-    } catch (const std::exception& e) {
-        skinError = e.what();
+    if (opt.fit == Fit::Solve || opt.keepSkin) {
+        try {
+            fitSkin = SolverSkin(a, skin.base, gone);
+        } catch (const std::exception& e) {
+            skinError = e.what();
+        }
     }
     bool solved = false;
     if (opt.fit == Fit::Solve) {
@@ -538,7 +541,7 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
             FitInput in;
             in.ref = &a.ref;
             in.refUbe = RefOnUbe(a);
-            in.skin = &report.skin;
+            in.skin = &fitSkin;
             in.zones = opt.zones;
             for (std::size_t s = 0; s < armorShapes.size(); ++s) {
                 FitShape fs{armorShapes[s]->name.get(), armorVerts[s], {}};
@@ -570,6 +573,7 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
                 for (auto& v : verts) v += ReshapeOffset(a.ref, a.refIndex, refOffsets, a.refSign, v, opt.k);
         LiftOffBody(skin, skinIndex, armorVerts, gone);
     }
+    if (opt.keepSkin) report.skin = std::move(fitSkin);
 
     // Rigid armor (kRigidCoverShare): how many breast vertices the body copy keeps that lie under rigid shapes.
     bool rigid = false;

@@ -129,6 +129,7 @@ int FitCheck(int argc, char** argv) {
         opt.builtTorso = built;
         opt.fit = fit;
         opt.zones = &zones;
+        opt.keepSkin = true;
         const auto t0 = std::chrono::steady_clock::now();
         run.report = Convert(*assets, source, nif, tri, opt);
         run.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -138,6 +139,10 @@ int FitCheck(int argc, char** argv) {
         const auto outShapes = Shapes(out, false);
         const auto match = MatchShapes(in.shapes, outShapes);
         const auto triShapes = ReadTri(tri);
+        std::map<std::string, int> names;  // the .tri names its shapes: a doubled name takes the first one's morphs
+        for (const auto& s : outShapes) ++names[s.name];
+        for (const auto& [n, count] : names)
+            if (count > 1) std::fprintf(stderr, "warning: %d output shapes named %s, their morphs are looked up by name\n", count, n.c_str());
         for (const auto m : match) {
             run.points.push_back(outShapes[m].verts);
             auto& morphs = run.morphs.emplace_back();
@@ -158,6 +163,7 @@ int FitCheck(int argc, char** argv) {
                     m.maxStretch, run.ms, as.c_str());
         runs.push_back(std::move(run));
     }
+    in.skin = nullptr;  // InsideUnder sets its own
     if (presetFile.empty()) return 0;
 
     const auto presets = ReadPresets(presetFile);
@@ -169,7 +175,15 @@ int FitCheck(int argc, char** argv) {
     std::vector<std::string> sliders;
     for (const auto& [slider, value] : values)
         if (value != 0.0f) sliders.push_back(slider);
-    std::printf("\npreset %s, %s values, %zu sliders set\n", preset->name.c_str(), variant == 0 ? "small" : "big", sliders.size());
+    const auto onSkin = std::ranges::count_if(sliders, [&](const std::string& n) { return assets->ube.sliders.contains(n); });
+    std::printf("\npreset %s, %s values, %zu sliders set, %zu of them in the UBE skin\n", preset->name.c_str(),
+                variant == 0 ? "small" : "big", sliders.size(), static_cast<std::size_t>(onSkin));
+    for (const auto& run : runs) {
+        const auto inTri = std::ranges::count_if(sliders, [&](const std::string& n) {
+            return std::ranges::any_of(run.morphs, [&](const auto& m) { return m.contains(n); });
+        });
+        std::printf("%-6s %zu of them in the .tri\n", run.fit.c_str(), static_cast<std::size_t>(inTri));
+    }
     for (const auto& run : runs) std::printf("%-6s inside %zu\n", run.fit.c_str(), InsideUnder(in, run, assets->ube, values));
     for (const auto& run : runs) {
         std::vector<std::pair<std::size_t, std::string>> rows;

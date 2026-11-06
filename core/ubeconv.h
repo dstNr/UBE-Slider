@@ -233,6 +233,7 @@ struct ConvertOptions {
     // throws, this armor falls back to Fast (ConvertReport::fit says why).
     Fit fit = Fit::Fast;
     const ZoneSet* zones = nullptr;  // fixed body zones for Solve, indices into the merged UBE skin; null: none
+    bool keepSkin = false;  // fill ConvertReport::skin (fitcheck); the game never needs it
 };
 struct ConvertReport {
     std::vector<std::string> converted;     // armor shapes moved to UBE
@@ -246,8 +247,9 @@ struct ConvertReport {
     float refSign = 1.0f;
     std::string fit = "fast";  // "fast", "solve" or "fast (solve failed: <reason>)"
     FitReport fitReport;       // of the solve (zero unless fit is "solve")
-    // The UBE skin the armor shapes were fitted to, for measuring (fitcheck): the built torso when it fit, the parts'
-    // triangles, what the outfit cuts away. Empty when the parts have more vertices than a triangle can index.
+    // With ConvertOptions::keepSkin, the UBE skin the armor shapes were fitted to, for measuring (fitcheck): the built
+    // torso when it fit, the parts' triangles, what the outfit cuts away. Empty otherwise, and when the parts have more
+    // vertices than a triangle can index.
     FitSkin skin;
 };
 ConvertReport Convert(const Assets& assets, const std::filesystem::path& inNif, const std::filesystem::path& outNif,

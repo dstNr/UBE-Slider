@@ -2,10 +2,14 @@
 
 #include "Logic.h"
 #include "Pipeline.h"
+#include "mo2.h"
 
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <stdexcept>
+#include <string>
 
 using namespace UBEComp;
 namespace fs = std::filesystem;
@@ -158,5 +162,33 @@ TEST(ConvertMesh_BothVariantRequestsGiveTheSameEntry) {
     CHECK(r0.entry.source == r1.entry.source);
     CHECK(r0.entry.size == r1.entry.size);
     CHECK(r0.entry.mtime == r1.entry.mtime);
+    fs::remove_all(dir, ec);
+}
+
+// fitcheck --mo2 finds the game's Data through gamePath in [General] of ModOrganizer.ini, in each form Qt writes.
+TEST(Mo2GameData_ReadsGamePathOfGeneral) {
+    const auto dir = fs::temp_directory_path() / "ubeconv_mo2_ini";
+    fs::create_directories(dir);
+    const auto read = [&](const std::string& ini, std::string* error = nullptr) {
+        std::ofstream(dir / "ModOrganizer.ini", std::ios::binary | std::ios::trunc) << ini;
+        try {
+            return Mo2GameData(dir);
+        } catch (const std::runtime_error& e) {
+            if (error) *error = e.what();
+            return fs::path();
+        }
+    };
+    const fs::path want(R"(E:\Games\Skyrim\Data)");
+    CHECK(read("[General]\r\ngamePath=E:\\\\Games\\\\Skyrim\r\n") == want);                    // plain
+    CHECK(read("[General]\ngamePath=@ByteArray(E:\\\\Games\\\\Skyrim)\n") == want);             // Qt byte array
+    CHECK(read("[General]\ngamePath=\"@ByteArray(E:\\\\Games\\\\Skyrim)\"\n") == want);         // quoted
+    CHECK(read("[Settings]\ngamePath=X:\\\\Other\n[General]\ngamePath=E:\\\\Games\\\\Skyrim\n") == want);  // [General] only
+    std::string error;
+    CHECK(read("[General]\nversion=2.5\n[Settings]\ngamePath=E:\\\\Games\n", &error).empty());  // missing in [General]
+    CHECK(error.find("no gamePath") != std::string::npos);
+    error.clear();
+    CHECK(read("[General]\ngamePath=@Variant(\\0\\0)\n", &error).empty());  // a form this does not read
+    CHECK(error.find("@Variant") != std::string::npos);
+    std::error_code ec;
     fs::remove_all(dir, ec);
 }
