@@ -1,6 +1,6 @@
 // Dry run of the in-game AutoConvert pipeline against a Mod Organizer 2 instance, outside the game.
-// Mirrors Process() in plugin/AutoConvert.cpp step by step; keep both in step. Unlike the game it fits with Solve unless
-// --fit fast. Writes only below --out.
+// Mirrors Process() in plugin/AutoConvert.cpp step by step; keep both in step. Fits with Fast like the game unless
+// --fit solve. Writes only below --out.
 #include "Logic.h"
 #include "Pipeline.h"
 #include "mo2.h"
@@ -250,7 +250,7 @@ int DryRun(int argc, char** argv) {
     std::string profile, only;
     std::vector<fs::path> extra;  // Data-like folders above every mod, e.g. a UBE install not yet in the list
     std::size_t limit = 30;
-    Fit fit = Fit::Solve;
+    Fit fit = Fit::Fast;
     for (int i = 2; i + 1 < argc; i += 2) {
         if (!std::strcmp(argv[i], "--mo2")) mo2 = argv[i + 1];
         else if (!std::strcmp(argv[i], "--extra")) extra.emplace_back(argv[i + 1]);

@@ -32,7 +32,8 @@ Nicht enthalten:
 
 - Neu ist die Wahl `enum class Fit { Fast, Solve }` in `Pipeline::Env`.
   - Das Plugin setzt Fast.
-  - `prebuild` und `dryrun` setzen standardmäßig Solve. `--fit fast` stellt auf Fast um.
+  - `prebuild` und `dryrun` setzen standardmäßig Fast (Entscheidung des Nutzers vom 2026-11-06). `--fit solve`
+    stellt auf Solve um.
 - `Pipeline::ConvertMesh` bleibt sonst gleich: Manifest, Stempel, Gewichte, Partitionen, Körperkopie mit Schnitten.
   Nur der Schritt, der die Rüstungspunkte vom 3BA- auf den UBE-Körper bringt, wird ausgetauscht.
   - Bei Fast sind das `ReshapeOffset` und `LiftOffBody`.

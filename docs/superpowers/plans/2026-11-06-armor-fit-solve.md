@@ -20,8 +20,8 @@ erneutes Lösen.
 ## Global Constraints
 
 - **Plugin:**
-  - Das Plugin im Spiel bleibt bei fit Fast. Solve läuft nur in `prebuild` und `dryrun`. Dort ist Solve der
-    Standard, `--fit fast` schaltet um.
+  - Das Plugin im Spiel bleibt bei fit Fast. Solve läuft nur in `prebuild` und `dryrun`, mit `--fit solve`. Der
+    Standard dort ist seit der Entscheidung des Nutzers vom 2026-11-06 Fast (Task 8 hatte Solve gesetzt).
   - `kConverterVersion` bleibt 20 (`plugin/Logic.h`).
 - **Körper:** Der eingesetzte UBE-Körper und die Körperkopie werden nie verformt. Angepasst werden nur die
   Rüstungsformen.
@@ -369,7 +369,7 @@ steht, `cli/prebuild.cpp`, `cli/dryrun.cpp`, `cli/main.cpp` (Hilfetext), `tests/
   - `Env::fit` (`ubeconv::Fit`, Standard Fast) geht an `ConvertOptions::fit`.
   - `r.entry.solved` ist `true`, wenn `report.fit == "solve"` war, für beide Varianten.
 - **`prebuild` und `dryrun`:**
-  - `--fit fast|solve`, Standard `solve`.
+  - `--fit fast|solve`, Standard `solve` (seit 2026-11-06 `fast`, Entscheidung des Nutzers).
   - Die Zonen werden über `env.resolve("SKSE/Plugins/UBEComp/zones/zones.ini")` gefunden und mit `LoadZones` geladen.
     Warnungen gehen auf stderr.
   - Die CSV bekommt am Ende die Spalten `fit` und `inside`.

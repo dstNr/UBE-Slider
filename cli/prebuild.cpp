@@ -144,7 +144,7 @@ int Prebuild(int argc, char** argv) {
     fs::path mo2, gameData, out, list;
     std::string profile, only;
     bool force = false;
-    ubeconv::Fit fit = ubeconv::Fit::Solve;
+    ubeconv::Fit fit = ubeconv::Fit::Fast;
     for (int i = 2; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--force")) {
             force = true;
