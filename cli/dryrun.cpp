@@ -1,6 +1,7 @@
 // Dry run of the in-game AutoConvert pipeline against a Mod Organizer 2 instance, outside the game.
 // Mirrors Process() in plugin/AutoConvert.cpp step by step; keep both in step. Writes only below --out.
 #include "Logic.h"
+#include "Pipeline.h"
 #include "ubeconv.h"
 
 #include <Windows.h>
@@ -20,6 +21,7 @@
 namespace fs = std::filesystem;
 using namespace ubeconv;
 namespace Logic = UBEComp::Logic;
+namespace Pipeline = UBEComp::Pipeline;
 
 namespace {
     fs::path Utf8Path(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
@@ -79,6 +81,9 @@ std::vector<fs::path> Mo2Roots(const fs::path& mo2, const std::string& profile, 
     return roots;
 }
 
+Pipeline::Env MakeEnv(const std::vector<fs::path>& data, const fs::path& outMeshes, const Assets& assets,
+                      const Pipeline::ProjectIndex& projects);
+
 namespace {
     // Index of the first root holding `rel` as a file, or -1.
     int Find(const std::vector<fs::path>& roots, const fs::path& rel) {
@@ -87,60 +92,6 @@ namespace {
             if (fs::is_regular_file(roots[i] / rel, ec)) return static_cast<int>(i);
         }
         return -1;
-    }
-
-    struct Project {
-        fs::path source;  // ShapeData nif, empty if no root has it
-        std::string mod, set;
-        bool evidence = false;
-        std::vector<std::string> shapes;
-    };
-
-    // Slider sets of all BodySlide roots. A set file in a higher root hides same-named ones below (VFS).
-    std::map<std::string, std::vector<Project>> IndexProjects(const std::vector<fs::path>& bs, std::size_t& sets,
-                                                              std::size_t& bad) {
-        std::map<std::string, std::vector<Project>> projects;
-        std::vector<std::wstring> seen;
-        for (const auto& root : bs) {
-            std::error_code ec;
-            for (fs::directory_iterator it(root / "SliderSets", ec), end; !ec && it != end; it.increment(ec)) {
-                auto name = it->path().filename().wstring();
-                std::ranges::transform(name, name.begin(), [](wchar_t c) { return static_cast<wchar_t>(towlower(c)); });
-                if (!name.ends_with(L".osp") || std::ranges::find(seen, name) != seen.end()) continue;
-                seen.push_back(name);
-                try {
-                    for (const auto& s : ReadOsp(it->path())) {
-                        std::vector<Logic::ShapeInfo> shapes;
-                        std::vector<std::string> names;
-                        for (const auto& sh : s.shapes) {
-                            shapes.push_back({sh.name, 0});
-                            names.push_back(sh.name);
-                        }
-                        std::vector<std::string> sliders;
-                        for (const auto& sl : s.sliders) sliders.push_back(sl.name);
-                        const auto rel = fs::path("ShapeData") / Utf8Path(s.dataFolder) / Utf8Path(s.sourceFile);
-                        const int at = Find(bs, rel);
-                        projects[Logic::ProjectKey(s.outputPath, s.outputFile)].push_back(
-                            {at < 0 ? fs::path() : bs[at] / rel, PathText(root.parent_path().parent_path().filename()), s.name,
-                             Logic::Has3BAEvidence(shapes, sliders), std::move(names)});
-                        ++sets;
-                    }
-                } catch (...) {
-                    ++bad;
-                }
-            }
-        }
-        return projects;
-    }
-
-    // As in the plugin (Logic::PickProject against the game mesh's shapes).
-    const Project* PickProject(const std::vector<Project>& list, const std::vector<Logic::ShapeInfo>& built) {
-        std::vector<Logic::ProjectCandidate> candidates;
-        for (const auto& p : list) candidates.push_back({!p.source.empty(), p.evidence, p.shapes});
-        std::vector<std::string> names;
-        for (const auto& s : built) names.push_back(s.name);
-        const auto pick = Logic::PickProject(candidates, names);
-        return pick ? &list[*pick] : nullptr;
     }
 
     std::pair<std::size_t, std::size_t> Inside(const std::vector<ShapeClearance>& shapes) {
@@ -165,7 +116,7 @@ namespace {
         long long ms = 0;
     };
 
-    Row Run(const Assets& assets, const std::vector<fs::path>& data, const std::vector<Project>& list,
+    Row Run(const Assets& assets, const std::vector<fs::path>& data, const Pipeline::ProjectIndex& projects,
             const std::string& key, const fs::path& out) {
         Row r;
         r.key = key;
@@ -176,92 +127,25 @@ namespace {
             return r;
         }
         if (!exists(mesh)) r.detail = "not built in BodySlide; ";  // no armor would point at this path
-        const auto outs = Logic::GeneratedOutputs(mesh);
-        if (!outs) {
-            r.outcome = "unsupported mesh path";
-            return r;
-        }
-        std::vector<Logic::ShapeInfo> built;
-        if (const int at = Find(data, fs::path("meshes") / Utf8Path(mesh)); at >= 0) {
-            std::string error;
-            const auto file = data[at] / "meshes" / Utf8Path(mesh);
-            Guarded(
-                [&] {
-                    nifly::NifFile nif;
-                    if (nif.Load(file) != 0) throw std::runtime_error("cannot load");
-                    for (auto* s : nif.GetShapes()) built.push_back({s->name.get(), s->GetNumVertices()});
-                },
-                error);
-        }
-        const auto* project = PickProject(list, built);
-        // As the plugin: a project for another body does not build the 3BA mesh the game shows.
-        if (project && !project->evidence && Logic::Has3BAEvidence(built, {})) {
-            r.detail += "no 3BA project, game mesh used; ";
-            project = nullptr;
-        }
-        fs::path source, material;
-        if (project) {
-            source = project->source;
-            r.mod = project->mod;
-            r.set = project->set;
-            if (const int at = Find(data, fs::path("meshes") / Utf8Path(mesh)); at >= 0) material = data[at] / "meshes" / Utf8Path(mesh);
-        } else if (const int at = Find(data, fs::path("meshes") / Utf8Path(mesh)); at >= 0) {
-            source = data[at] / "meshes" / Utf8Path(mesh);
-            r.mod = PathText(data[at].filename());
-        } else {
-            r.outcome = "source not loose";
-            return r;
-        }
-
-        std::vector<Logic::ShapeInfo> shapes;
-        bool alreadyUbe = false;
-        std::string error;
-        if (!Guarded(
-                [&] {
-                    nifly::NifFile nif;
-                    if (nif.Load(source) != 0) throw std::runtime_error("cannot load " + PathText(source));
-                    for (auto* s : nif.GetShapes()) {
-                        shapes.push_back({s->name.get(), s->GetNumVertices()});
-                        std::string tex;
-                        nif.GetTextureSlot(s, tex, 0);
-                        if (IsBodyTexture(tex) && ClassifyTexture(tex, 0.0f) == PartKind::Armor) alreadyUbe = true;
-                    }
-                },
-                error)) {
-            r.outcome = "source unreadable";
-            r.detail += error;
-            return r;
-        }
-        if (alreadyUbe) {
-            r.outcome = "already UBE";
-            return r;
-        }
-        if (!Logic::Has3BAEvidence(shapes, {}) && !(project && project->evidence)) r.detail += "no 3BA evidence, assumed 3BA; ";
-
-        const auto first = out / "meshes" / Utf8Path(outs->meshes.front());
-        const auto tri = out / "meshes" / Utf8Path(outs->tri);
-        std::error_code ec;
-        fs::create_directories(first.parent_path(), ec);
-        ConvertOptions options;
-        options.bodyTriPath = outs->tri;
-        options.materialSource = material;
-        ConvertReport report;
+        if (const auto it = projects.find(key); it != projects.end() && !it->second.empty())
+            r.mod = it->second.front().mod, r.set = it->second.front().set;
+        const auto env = MakeEnv(data, out / "meshes", assets, projects);
         const auto t0 = std::chrono::steady_clock::now();
-        const bool ok = Guarded([&] { report = Convert(assets, source, first, tri, options); }, error);
+        const auto res = Pipeline::ConvertMesh(env, mesh, {}, true);
         r.ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-        if (!ok) {
-            r.outcome = error.starts_with("crash") ? "crash" : "convert failed";
-            r.detail += error;
-            return r;
-        }
-        r.outcome = "converted";
-        r.shapes = report.converted.size();
-        r.bodies = report.replacedBody.size();
-        // Armor vertices inside the body: source vs 3BA reference, result vs UBE body.
+        r.outcome = Pipeline::OutcomeText(res.outcome);
+        r.detail += res.detail;
+        if (res.outcome != Pipeline::Outcome::Converted) return r;
+        r.shapes = res.report.converted.size();
+        r.bodies = res.report.replacedBody.size();
+        // Armor vertices inside the body: source vs 3BA reference, result (the _1 variant) vs UBE body.
+        const auto result = out / "meshes" / Utf8Path(res.files.back());
+        const auto source = env.resolve(Utf8Path(res.entry.source));
         std::vector<ShapeClearance> before, after;
+        std::string error;
         if (Guarded([&] {
-                before = Clearance(source, assets.ref);
-                after = Clearance(first, assets.ube);
+                if (!source.empty()) before = Clearance(source, assets.ref);
+                after = Clearance(result, assets.ube);
             }, error)) {
             r.verts = Inside(after).first;
             r.before = Inside(before).second;
@@ -272,8 +156,38 @@ namespace {
         return r;
     }
 
-    void ZeroedCheck(const Assets& assets, const std::vector<fs::path>& data) {
-        for (const char* v : {"_0", "_1"}) {
+}  // namespace
+
+Pipeline::Env MakeEnv(const std::vector<fs::path>& data, const fs::path& outMeshes, const Assets& assets,
+                      const Pipeline::ProjectIndex& projects) {
+    Pipeline::Env env;
+    env.resolve = [data](const fs::path& rel) {
+        const int at = Find(data, rel);
+        return at < 0 ? fs::path() : data[at] / rel;
+    };
+    env.list = [data](const fs::path& relDir) {
+        std::vector<std::string> out;
+        for (const auto& root : data) {
+            std::error_code ec;
+            for (fs::directory_iterator it(root / relDir, ec), end; !ec && it != end; it.increment(ec)) {
+                try {
+                    auto name = it->path().filename().string();
+                    if (std::ranges::find(out, name) == out.end()) out.push_back(std::move(name));
+                } catch (...) {
+                }
+            }
+        }
+        return out;
+    };
+    env.writeMeshes = outMeshes;
+    env.assets = &assets;
+    env.projects = &projects;
+    env.convertUnknown = true;
+    return env;
+}
+
+void ZeroedCheck(const Assets& assets, const std::vector<fs::path>& data) {
+    for (const char* v : {"_0", "_1"}) {
             const auto rel = fs::path("meshes") / "!UBE" / "Body" / (std::string("femalebody_tangent") + v + ".nif");
             const int at = Find(data, rel);
             if (at < 0) {
@@ -296,8 +210,9 @@ namespace {
                         : Logic::IsZeroedBuild(built, DefaultShape(assets.torso, v[1] - '0'), 0.05f) ? "zeroed"
                                                                                                      : "NOT zeroed");
         }
-    }
+}
 
+namespace {
     // Every n-th key, so the sample spreads over all mods.
     std::vector<std::string> Sample(const std::vector<std::string>& keys, std::size_t limit) {
         if (keys.size() <= limit) return keys;
@@ -342,14 +257,14 @@ int DryRun(int argc, char** argv) {
 
     std::size_t sets = 0, bad = 0;
     t0 = std::chrono::steady_clock::now();
-    const auto projects = IndexProjects(bs, sets, bad);
+    const auto projects = Pipeline::IndexProjects(bs, sets, bad);
     std::printf("%zu slider sets, %zu projects, %zu unreadable files, indexed in %.1f s\n", sets, projects.size(), bad,
                 std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
 
     std::vector<std::string> with, without;
     for (const auto& [key, list] : projects) {
         if (!only.empty() && key.find(only) == std::string::npos) continue;
-        (std::ranges::any_of(list, &Project::evidence) ? with : without).push_back(key);
+        (std::ranges::any_of(list, &Pipeline::Project::evidence) ? with : without).push_back(key);
     }
     std::printf("candidates: %zu with 3BA evidence, %zu without\n", with.size(), without.size());
 
@@ -359,7 +274,7 @@ int DryRun(int argc, char** argv) {
     std::map<std::string, std::size_t> counts;
     for (const auto& [group, keys] : {std::pair{"3ba", &with}, std::pair{"unknown", &without}}) {
         for (const auto& key : Sample(*keys, limit)) {
-            auto r = Run(*assets, data, projects.at(key), key, out);
+            auto r = Run(*assets, data, projects, key, out);
             r.group = group;
             ++counts[r.group + " | " + r.outcome];
             std::printf("%-8s %-22s %6lld ms  %s  %s\n", group, r.outcome.c_str(), r.ms, key.c_str(), r.detail.c_str());
