@@ -347,7 +347,7 @@ namespace UBEComp::Logic {
     template <class T>
     T* UbeFaceTexture(const T* current, bool ubeMade, std::span<T* const> vanilla, std::span<T* const> ube, T* ubeDefault) {
         if (IsUbeFaceTexture(current, ubeMade, ube, ubeDefault)) return nullptr;
-        T* next = Counterpart(vanilla, ube, current, ubeDefault);
-        return next != current ? next : nullptr;
+        // Never `current` itself: a UBE list entry or the UBE default would have counted as UBE above.
+        return Counterpart(vanilla, ube, current, ubeDefault);
     }
 }

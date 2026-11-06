@@ -42,7 +42,7 @@ namespace UBEComp::BodySwap {
             if (!vanilla || !ubeFace) return false;
             auto* current = npc->headRelatedData ? npc->headRelatedData->faceDetails : nullptr;
             const auto ubeSets = FaceTextures(ubeFace);
-            const bool ubeMade = Records::UbeDefined(current);
+            const bool ubeMade = Records::UbeMade(current);
             if (on) {
                 auto* next = Logic::UbeFaceTexture(current, ubeMade, FaceTextures(vanilla), ubeSets, ubeFace->defaultFaceDetailsTextureSet);
                 if (!next) return false;

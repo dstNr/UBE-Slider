@@ -38,6 +38,9 @@ namespace UBEComp::Eyes {
         }
 
         // Field writes, not SetModel: the virtual setter of TESModelTextureSwap may touch the alternate textures.
+        // The write is not atomic: model and the three TRI paths change one after another, so a concurrent from-parts
+        // NPC build on a loader thread can see a mixed pair for that one build (accepted, engine notes §10.3). Each
+        // replaced string stays alive (g_written holds the record's own paths, the target record the UBE paths).
         void Write(RE::BGSHeadPart* part, const Paths& paths) {
             part->model = paths.model;
             for (std::size_t i = 0; i < paths.tris.size(); ++i) part->morphs[i].model = paths.tris[i];
@@ -118,8 +121,9 @@ namespace UBEComp::Eyes {
                 }
                 const auto* target = KindOf(part)->target;
                 // The first write keeps the record's own paths; a later one (race or sex change) only moves the target.
-                auto& entry = g_written.try_emplace(part, Written{PathsOf(part), nullptr}).first->second;
-                entry.target = target;
+                auto it = g_written.find(part);
+                if (it == g_written.end()) it = g_written.emplace(part, Written{PathsOf(part), nullptr}).first;
+                it->second.target = target;
                 Write(part, PathsOf(target));
                 logger::info("Eyes: {} ({:08X}) worn on the UBE mesh of {}", part->formEditorID.c_str(), part->GetFormID(),
                              target->formEditorID.c_str());

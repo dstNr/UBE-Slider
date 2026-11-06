@@ -257,9 +257,7 @@ namespace UBEComp::Records {
         logger::info("Records: RaceMenu lists for UBE {}, {} head parts hidden", ube ? "on" : "off", hidden);
     }
 
-    bool UbeMade(const RE::BGSHeadPart* part) { return FromUbePlugin(part); }
-
-    bool UbeDefined(const RE::TESForm* form) { return FromUbePlugin(form); }
+    bool UbeMade(const RE::TESForm* form) { return FromUbePlugin(form); }
 
     RE::BGSHeadPart* UbeDefaultPart(RE::TESRace* ube, RE::SEX sex, RE::BGSHeadPart::HeadPartType type) {
         if (!ube || sex >= RE::SEX::kTotal) return nullptr;

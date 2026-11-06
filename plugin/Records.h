@@ -26,10 +26,8 @@ namespace UBEComp::Records {
     // Model path of the race's default face head part for `sex`; nullptr if none. Call at data load: TintSwap may
     // swap a race's face data later.
     const char* DefaultFaceModel(const RE::TESRace* race, RE::SEX sex);
-    // Defined in UBE_AllRace.esp.
-    bool UbeMade(const RE::BGSHeadPart* part);
-    // Any form defined in UBE_AllRace.esp (face texture sets, STATUS.md item 39).
-    bool UbeDefined(const RE::TESForm* form);
+    // Defined in UBE_AllRace.esp (head parts, face texture sets: STATUS.md item 39).
+    bool UbeMade(const RE::TESForm* form);
     // The UBE race's default head part of `type` for `sex`, else another UBE race's default of that type valid for it.
     RE::BGSHeadPart* UbeDefaultPart(RE::TESRace* ube, RE::SEX sex, RE::BGSHeadPart::HeadPartType type);
     RE::BGSHeadPart* UbeDefaultEyes(RE::TESRace* ube, RE::SEX sex);
