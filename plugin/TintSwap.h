@@ -8,8 +8,8 @@ namespace UBEComp::TintSwap {
     // Points the player's tint masks at `target`'s tint assets (UBE race on, vanilla race off) and empties
     // every layer but the skin tone; then matches the RaceMenu swap to the new state.
     void RebuildPlayerLayers(RE::TESRace* target);
-    // After loading or a race switch in UBE mode: masks still on vanilla assets move to the UBE race, alpha
-    // unchanged; then the RaceMenu swap follows the current race (no-op while the menu is closed).
+    // After loading, a race switch or RaceMenu closing in UBE mode: masks still on vanilla assets move to the UBE
+    // race, alpha unchanged; then the RaceMenu swap follows the current race (no-op while the menu is closed).
     void RemapAfterLoad();
     // Game.UpdateTintMaskColors() through the VM: rebuilds face tint texture and skin colour.
     void RegenerateFace();

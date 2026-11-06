@@ -215,6 +215,22 @@ TEST(PlanTintMoves_ByIndexSkinToneKeepsAlpha) {
     CHECK(!load[2].to && !load[2].clear);
 }
 
+TEST(PlanTintMoves_SecondPassIsNoOp) {
+    // The remap after RaceMenu closes runs on top of the load remap: masks already on UBE assets stay.
+    const std::array<std::uint16_t, 4> from{24, 26, 54, 70};
+    const std::array<std::uint16_t, 3> to{26, 24, 70};
+    std::array<TintMaskRef, 5> masks{{{0, false}, {1, true}, {2, false}, {3, false}, {std::nullopt, false}}};
+    const auto first = PlanTintMoves(masks, from, to, false);
+    CHECK(first[0].to && first[1].to && !first[2].to && first[3].to);
+    // A moved mask points at a UBE asset now, which the vanilla pass sees as foreign.
+    for (std::size_t i = 0; i < masks.size(); ++i) {
+        if (first[i].to) masks[i].slot.reset();
+    }
+    const auto second = PlanTintMoves(masks, from, to, false);
+    CHECK(second.size() == masks.size());
+    CHECK(std::ranges::all_of(second, [](const TintMove& m) { return !m.to && !m.clear; }));
+}
+
 TEST(RewrittenAssets_FlagsChangedPathsOnly) {
     using V = std::vector<std::size_t>;
     const std::array<std::string_view, 4> recorded{"Actors\\Character\\Character Assets\\TintMasks\\FemaleHeadDirt_01.dds",

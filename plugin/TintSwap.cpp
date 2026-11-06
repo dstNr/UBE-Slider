@@ -381,7 +381,23 @@ namespace UBEComp::TintSwap {
                     if (e && e->menuName == RE::RaceSexMenu::MENU_NAME) {
                         if (!e->opening) {
                             RestoreMenuSwap();  // also clears g_menuOpen
-                            if (BodySwap::UbeHead()) DumpMasks("at RaceMenu close");
+                            if (BodySwap::UbeHead()) {
+                                DumpMasks("at RaceMenu close");
+                                // The menu shows the vanilla assets whenever the player's list was built for
+                                // the vanilla race (SwapForMenu "unfit"); a tint edit then puts a vanilla asset on
+                                // the UBE head. Masks on vanilla assets move back, masks on UBE assets stay. On the
+                                // main thread, like the load remap; UbeHead is checked again there.
+                                SKSE::GetTaskInterface()->AddTask([] {
+                                    try {
+                                        if (!BodySwap::UbeHead()) return;
+                                        logger::info("TintSwap: remap after RaceMenu close");
+                                        RemapAfterLoad();
+                                        RegenerateFace();
+                                    } catch (...) {
+                                        logger::error("TintSwap: exception in the remap after RaceMenu close");
+                                    }
+                                });
+                            }
                         } else {
                             {
                                 std::scoped_lock lock(g_lock);
