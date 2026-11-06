@@ -110,6 +110,104 @@ TEST(SolveFit_IsolatedFarPointStays) {
     CHECK(out[0][0].DistanceTo(start) <= 0.01f);
 }
 
+namespace {
+    // The vertices of m pushed out along their own direction by 1.5 * (z - 9) where z > 9: a bump on top of a sphere.
+    std::vector<Vector3> Bumped(const Mesh& m) {
+        std::vector<Vector3> v = m.verts;
+        for (auto& p : v) {
+            if (p.z > 9.0f) p += p * (1.5f * (p.z - 9.0f) / p.length());
+        }
+        return v;
+    }
+}  // namespace
+
+TEST(SolveFit_NoPointInsideTheSkin) {
+    const auto sphere = SphereMesh(10, 24, 48);
+    const auto ref = BodyOf(sphere);
+    const FitSkin skin{Bumped(sphere), sphere.tris, {}};
+    // The upper half of an inner layer: its targets over the smooth reference lie inside the bump.
+    const auto cloth = Keep(SphereMesh(10.3f, 24, 48), [](const Vector3& v) { return v.z >= -0.1f; });
+    FitInput in;
+    in.shapes = {{"cloth", cloth.verts, cloth.tris}};
+    in.ref = &ref;
+    in.refUbe = sphere.verts;
+    in.skin = &skin;
+    FitReport report;
+    const auto out = SolveFit(in, report);
+    CHECK(report.inside == 0);
+    const HeadSurface surface(skin.base, skin.tris);
+    float lowest = INFINITY;
+    for (const auto& p : out[0]) lowest = std::min(lowest, surface.Height(p));
+    CHECK(lowest >= kSolveGap - 0.02f);
+}
+
+TEST(SolveFit_KeepsLayerOrder) {
+    const auto sphere = SphereMesh(10, 24, 48);
+    const auto ref = BodyOf(sphere);
+    const FitSkin skin{sphere.verts, sphere.tris, {}};
+    // Both inner, so both aim at kSolveGap: only the layer order keeps them apart.
+    const auto under = SphereMesh(10.3f, 24, 48);
+    const auto over = SphereMesh(10.5f, 24, 48);
+    FitInput in;
+    in.shapes = {{"over", over.verts, over.tris}, {"under", under.verts, under.tris}};
+    in.ref = &ref;
+    in.refUbe = sphere.verts;
+    in.skin = &skin;
+    FitReport report;
+    const auto out = SolveFit(in, report);
+    CHECK(out.size() == 2);
+    const HeadSurface surface(skin.base, skin.tris);
+    float worst = INFINITY;  // height over the nearest lower point, minus kLayerGap
+    for (const auto& p : out[0]) {
+        const auto nearest = std::ranges::min_element(out[1], {}, [&](const Vector3& q) { return q.DistanceTo(p); });
+        worst = std::min(worst, surface.Height(p) - surface.Height(*nearest) - kLayerGap);
+    }
+    CHECK(worst >= -0.01f);
+}
+
+TEST(SolveFit_DeepHiddenPointsStayInside) {
+    const auto sphere = SphereMesh(10, 24, 48);
+    const auto ref = BodyOf(sphere);
+    const FitSkin skin{sphere.verts, sphere.tris, {}};
+    FitInput in;
+    in.ref = &ref;
+    in.refUbe = sphere.verts;
+    in.skin = &skin;
+    {
+        in.shapes = {{"point", {Vector3(0, 0, 6.5f)}, {}}};
+        FitReport report;
+        const auto out = SolveFit(in, report);
+        CHECK(out[0][0].length() < 8.0f);
+        CHECK(report.inside == 0);  // hidden on purpose: not a fault
+    }
+    {
+        // The same point, unconnected, in an inner layer: its target is its own depth, not kSolveGap.
+        auto cloth = SphereMesh(10.1f, 24, 48);
+        cloth.verts.emplace_back(0.0f, 0.0f, -6.5f);
+        in.shapes = {{"cloth", cloth.verts, cloth.tris}};
+        FitReport report;
+        const auto out = SolveFit(in, report);
+        CHECK(out[0].back().length() < 8.0f);
+        CHECK(report.inside == 0);
+    }
+}
+
+TEST(SolveFit_NoPushOverCutSkin) {
+    const auto sphere = SphereMesh(10, 24, 48);
+    const auto ref = BodyOf(sphere);
+    FitSkin skin{sphere.verts, sphere.tris, {}};
+    for (const auto& v : sphere.verts) skin.gone.push_back(v.z > 8.0f);
+    FitInput in;
+    in.shapes = {{"point", {Vector3(0, 0, 9.8f)}, {}}};
+    in.ref = &ref;
+    in.refUbe = sphere.verts;
+    in.skin = &skin;
+    FitReport report;
+    const auto out = SolveFit(in, report);
+    CHECK(report.inside == 0);
+    CHECK(out[0][0].length() <= 10.0f);
+}
+
 TEST(SolveFit_PointBeyondAnOpenEdgeIsFinite) {
     const auto sphere = SphereMesh(10, 24, 48, false, true);
     const auto ref = BodyOf(sphere);
