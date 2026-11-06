@@ -362,4 +362,22 @@ namespace UBEComp::Logic {
         if (next == current) return std::nullopt;
         return next;
     }
+
+    // RCS gives each UBE race an armor race (00UBE_NordRace -> NordRace) and checks addons against that race, so an
+    // addon naming UBE races only (UBE's SOS addon) renders nothing. The races to add to such an addon: the vanilla
+    // counterpart of each UBE race in `named` (the addon's race and additional races), once, unless the addon names it
+    // already or `siblings` does (another addon of an armor holding this one: the vanilla variant for vanilla actors).
+    template <class T>
+    std::vector<T*> VanillaRacesFor(std::span<T* const> named, const std::function<T*(const T*)>& vanillaFor,
+                                    std::span<T* const> siblings) {
+        std::vector<T*> out;
+        for (const T* race : named) {
+            T* vanilla = race ? vanillaFor(race) : nullptr;
+            if (!vanilla || std::ranges::find(named, vanilla) != named.end() ||
+                std::ranges::find(siblings, vanilla) != siblings.end() || std::ranges::find(out, vanilla) != out.end())
+                continue;
+            out.push_back(vanilla);
+        }
+        return out;
+    }
 }

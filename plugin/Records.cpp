@@ -10,6 +10,7 @@
 #include <bit>
 #include <cctype>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -122,6 +123,46 @@ namespace UBEComp::Records {
             }
         }
 
+        // RCS (UBE-*.json) gives the UBE races vanilla armor races and checks addons against them: an addon naming UBE
+        // races only renders nothing on UBE actors, e.g. UBE's SOS schlong. Such addons outside the UBE skin get the
+        // vanilla counterparts (Logic::VanillaRacesFor), except where another addon of the same armor is valid for that
+        // race: that one stays the vanilla actors' variant.
+        void PatchUbeOnlyAddons() {
+            std::vector<RE::TESRace*> vanillas;
+            for (const auto& [ube, vanilla] : g_vanilla) vanillas.push_back(vanilla);
+            const auto inSkin = [](const RE::TESObjectARMA* aa) {
+                return std::ranges::find(g_skin->armorAddons, aa) != g_skin->armorAddons.end();
+            };
+            std::unordered_map<RE::TESObjectARMA*, std::vector<RE::TESRace*>> siblings;  // addon -> races taken
+            for (auto* armor : RE::TESDataHandler::GetSingleton()->GetFormArray<RE::TESObjectARMO>()) {
+                if (!armor || armor == g_skin) continue;
+                for (auto* aa : armor->armorAddons) {
+                    if (!aa || inSkin(aa) || !IsUbeAddon(aa)) continue;
+                    auto& taken = siblings[aa];
+                    for (auto* other : armor->armorAddons) {
+                        if (!other || other == aa) continue;
+                        for (auto* vanilla : vanillas) {
+                            if (other->IsValidRace(vanilla) && std::ranges::find(taken, vanilla) == taken.end())
+                                taken.push_back(vanilla);
+                        }
+                    }
+                }
+            }
+            const std::function<RE::TESRace*(const RE::TESRace*)> vanillaFor = [](const RE::TESRace* r) { return VanillaFor(r); };
+            std::size_t patched = 0;
+            for (auto& [aa, taken] : siblings) {
+                std::vector<RE::TESRace*> named(aa->additionalRaces.begin(), aa->additionalRaces.end());
+                if (aa->race) named.insert(named.begin(), aa->race);
+                const auto add = Logic::VanillaRacesFor<RE::TESRace>(named, vanillaFor, taken);
+                if (add.empty()) continue;
+                for (auto* race : add) aa->additionalRaces.push_back(race);
+                ++patched;
+                logger::info("Records: {} ({:08X}) names UBE races only, {} vanilla races added", aa->GetFormEditorID(),
+                             aa->GetFormID(), add.size());
+            }
+            logger::info("Records: {} UBE-only addons opened to their vanilla races", patched);
+        }
+
         // UBE's skin addons have no first-person models: in first person nothing is drawn. Take those of the vanilla
         // skin addon for the same body part (lowest slot); each first-person mesh brings its own textures.
         void PatchFirstPerson() {
@@ -228,6 +269,7 @@ namespace UBEComp::Records {
         PatchHeadParts();
         FlagFemaleDefaults();
         PatchSkinAddons();
+        PatchUbeOnlyAddons();
         PatchFirstPerson();
         g_enabled = true;
         return true;

@@ -961,3 +961,21 @@ TEST(UpToDate_AnyMatchingEntryCounts) {
     CHECK(UpToDate(one, now));
     CHECK(!UpToDate({}, now));
 }
+
+// UBE's SOS addon names UBE races only; RCS checks it against the armor race NordRace and it renders nothing.
+TEST(VanillaRacesFor_CounterpartsOfUbeOnlyAddons) {
+    int u1 = 0, u2 = 0, v1 = 0, v2 = 0, other = 0;
+    const std::function<int*(const int*)> vanillaFor = [&](const int* r) -> int* {
+        if (r == &u1) return &v1;
+        if (r == &u2) return &v2;
+        return nullptr;
+    };
+    const std::array<int*, 3> ube{&u1, &u2, &u1};
+    CHECK((VanillaRacesFor<int>(ube, vanillaFor, {}) == std::vector<int*>{&v1, &v2}));
+    const std::array<int*, 3> hasV1{&u1, &u2, &v1};
+    CHECK((VanillaRacesFor<int>(hasV1, vanillaFor, {}) == std::vector<int*>{&v2}));
+    const std::array<int*, 1> sibling{&v2};  // the armor's vanilla variant keeps vanilla actors
+    CHECK((VanillaRacesFor<int>(ube, vanillaFor, sibling) == std::vector<int*>{&v1}));
+    const std::array<int*, 1> none{&other};
+    CHECK(VanillaRacesFor<int>(none, vanillaFor, {}).empty());
+}
