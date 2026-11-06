@@ -215,6 +215,19 @@ TEST(PlanTintMoves_ByIndexSkinToneKeepsAlpha) {
     CHECK(!load[2].to && !load[2].clear);
 }
 
+TEST(MenuSwapFits_EveryTintListCoversTheUbeAssets) {
+    // Crash 2026-11-06: tint list built for DaedraSeducerRace (33) against 00UBE_NordRace (108 assets).
+    const std::array<std::size_t, 1> vanillaBuilt{33};
+    CHECK(!MenuSwapFits(vanillaBuilt, 108));
+    const std::array<std::size_t, 1> ubeBuilt{108};
+    CHECK(MenuSwapFits(ubeBuilt, 108));
+    const std::array<std::size_t, 1> longer{120};
+    CHECK(MenuSwapFits(longer, 108));
+    const std::array<std::size_t, 2> overlayShort{108, 33};  // the menu may read either list
+    CHECK(!MenuSwapFits(overlayShort, 108));
+    CHECK(!MenuSwapFits(std::span<const std::size_t>{}, 108));  // no list to check: no swap
+}
+
 TEST(GeneratedOutputs_VariantsAndBodyTri) {
     const auto v = GeneratedOutputs("armor\\x\\cuirass_1.nif");
     CHECK(v && v->meshes == (std::vector<std::string>{"!UBEGen\\armor\\x\\cuirass_0.nif", "!UBEGen\\armor\\x\\cuirass_1.nif"}));

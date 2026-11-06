@@ -6,6 +6,7 @@
 #include "Records.h"
 #include "State.h"
 
+#include <algorithm>
 #include <mutex>
 #include <span>
 #include <vector>
@@ -202,7 +203,15 @@ namespace UBEComp::TintSwap {
             if (!npc || !npc->race) return;
             const auto sex = npc->GetSex();
             auto* ube = UbeFace(npc, sex);
-            enum class Result { Closed, NoUbe, Busy, Swapped } result;
+            // The menu reads the swapped tint assets in parallel to the player's tint lists; after a race
+            // change in the menu the engine built them for the vanilla race (crash 2026-11-06).
+            std::vector<std::size_t> listSizes;
+            if (auto* player = RE::PlayerCharacter::GetSingleton()) {
+                for (auto* list : TintLists(player)) listSizes.push_back(list->size());
+            }
+            const std::size_t ubeAssets = ube && ube->tintMasks ? ube->tintMasks->size() : 0;
+            const bool fits = Logic::MenuSwapFits(listSizes, ubeAssets);
+            enum class Result { Closed, NoUbe, Unfit, Busy, Swapped } result;
             RE::TESRace* busy = nullptr;
             {
                 std::scoped_lock lock(g_lock);
@@ -212,6 +221,8 @@ namespace UBEComp::TintSwap {
                     result = Result::Closed;
                 } else if (!ube) {
                     result = Result::NoUbe;
+                } else if (!fits) {
+                    result = Result::Unfit;
                 } else if (!HoldLocked(npc->race, sex, ube)) {
                     result = Result::Busy;
                     busy = g_swap.race;
@@ -222,6 +233,10 @@ namespace UBEComp::TintSwap {
             }
             if (result == Result::NoUbe) {
                 logger::warn("TintSwap: no UBE face data for {}, RaceMenu lists unchanged", Name(npc->race));
+            } else if (result == Result::Unfit) {
+                logger::warn("TintSwap: player tint list built for {} ({} masks), UBE race has {} tint assets; RaceMenu "
+                             "lists stay vanilla",
+                             Name(npc->race), listSizes.empty() ? 0 : *std::ranges::min_element(listSizes), ubeAssets);
             } else if (result == Result::Busy) {
                 logger::warn("TintSwap: face data of {} still swapped, RaceMenu lists unchanged", Name(busy));
             } else if (result == Result::Swapped) {
