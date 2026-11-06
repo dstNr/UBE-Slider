@@ -121,8 +121,7 @@ SliderBody LoadSliderBody(const std::vector<std::filesystem::path>& roots, const
     if (!shape) throw std::runtime_error("shape not found: " + shapeName + " in " + PathText(body.nif));
     body.base = GlobalVerts(nif, shape);
     body.normals = GlobalNormals(nif, shape);
-    std::vector<nifly::Triangle> tris;
-    if (shape->GetTriangles(tris)) body.neck = TopSeam(body.base, tris);
+    if (shape->GetTriangles(body.tris)) body.neck = TopSeam(body.base, body.tris);
 
     std::vector<std::string> boneNames;
     nif.GetShapeBoneList(shape, boneNames);

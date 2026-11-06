@@ -35,6 +35,7 @@ namespace UBEComp::AutoConvert {
         std::condition_variable g_cv;
         std::deque<std::string> g_queue;
         std::unordered_set<std::string> g_keys;  // project keys queued this session
+        std::unordered_map<std::string, std::unordered_set<RE::FormID>> g_wearers;  // project key -> armors that showed it
         std::atomic_bool g_off = false;
         fs::path g_data;  // Data folder; set before the worker starts
 
@@ -331,8 +332,45 @@ namespace UBEComp::AutoConvert {
             return out;
         }
 
-        // The engine loads `files` once on the main thread; "ok" or "failed (n)" each. Waits at most 30 s; a timeout
-        // counts as failed.
+        // The worn armor shows the new conversion when its wearer's 3D is rebuilt: each actor near the player wearing an
+        // armor of this conversion, the player only when wearing one. A reset of a bystander shows (physics jumps, the
+        // weapon blinks), and an NPC kept the old mesh until its cell loaded again.
+        void ResetWearers(const std::string& key, const std::string& meshText) {
+            std::unordered_set<RE::FormID> armors;
+            {
+                std::lock_guard lock(g_lock);
+                if (const auto it = g_wearers.find(key); it != g_wearers.end()) armors = it->second;
+            }
+            if (armors.empty()) return;
+            SKSE::GetTaskInterface()->AddTask([armors = std::move(armors), meshText] {
+                try {
+                    std::vector<RE::NiPointer<RE::Actor>> actors;
+                    if (auto* player = RE::PlayerCharacter::GetSingleton()) actors.emplace_back(player);
+                    if (auto* lists = RE::ProcessLists::GetSingleton())
+                        for (auto& h : lists->highActorHandles)
+                            if (auto actor = h.get()) actors.push_back(std::move(actor));
+                    std::string names;
+                    for (const auto& actor : actors) {
+                        if (!actor->Is3DLoaded()) continue;
+                        const auto& biped = actor->GetBiped(false);
+                        if (!biped || std::ranges::none_of(biped->objects, [&](const auto& o) {
+                                return o.item && armors.contains(o.item->GetFormID());
+                            }))
+                            continue;
+                        actor->DoReset3D(true);
+                        names += std::format("{}{} ({:08X})", names.empty() ? "" : ", ", actor->GetName(), actor->GetFormID());
+                    }
+                    logger::info("AutoConvert: {}: 3D rebuilt for {}", meshText, names.empty() ? "nobody, not worn nearby" : names);
+                } catch (...) {
+                    logger::error("AutoConvert: exception in the 3D rebuild of the wearers");
+                }
+            });
+        }
+
+        // The engine loads `files` once on the main thread; "ok" or "failed (n)" each. A loading screen holds the main
+        // thread for a while (30 s were too short: the armor stayed unconverted for the session); only this
+        // worker waits. Waits at most kMainWait; a timeout counts as failed.
+        constexpr auto kMainWait = std::chrono::minutes(5);
         std::vector<std::string> LoadOnMain(const std::vector<std::string>& files) {
             auto done = std::make_shared<std::promise<std::vector<std::string>>>();
             auto result = done->get_future();
@@ -345,8 +383,8 @@ namespace UBEComp::AutoConvert {
                 }
                 done->set_value(std::move(out));
             });
-            if (result.wait_for(std::chrono::seconds(30)) != std::future_status::ready) {
-                return std::vector<std::string>(files.size(), "failed (no main thread answer in 30 s)");
+            if (result.wait_for(kMainWait) != std::future_status::ready) {
+                return std::vector<std::string>(files.size(), "failed (no main thread answer in 5 min)");
             }
             return result.get();
         }
@@ -527,8 +565,8 @@ namespace UBEComp::AutoConvert {
             std::vector<std::string> keepTri{triRel};
             if (kept && triBefore) keepTri.push_back(*triBefore);
             RemoveStale(outs->tri, keepTri);
-            // Nothing the player wears changed when the engine cannot see the new files.
-            if (loads) BodySwap::Rebuild3D();
+            // Nobody's armor changed when the engine cannot see the new files.
+            if (loads) ResetWearers(Logic::ProjectKeyForMesh(mesh), meshText);
         }
 
         // Used from catch handlers: must not throw.
@@ -568,7 +606,9 @@ namespace UBEComp::AutoConvert {
             if (Logic::IsHeadItem(armor->bipedModelData.bipedObjectSlots.underlying())) return;  // B2
             {
                 std::lock_guard lock(g_lock);
-                if (!g_keys.insert(Logic::ProjectKeyForMesh(normalizedMesh)).second) return;
+                const auto key = Logic::ProjectKeyForMesh(normalizedMesh);
+                g_wearers[key].insert(armor->GetFormID());
+                if (!g_keys.insert(key).second) return;
                 g_queue.push_back(normalizedMesh);
             }
             g_cv.notify_one();

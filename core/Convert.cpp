@@ -29,14 +29,24 @@ namespace {
         return LoadSliderBody(roots, p.osp, p.set, p.shape);
     }
 
-    // The vertices of a UBE part (at `pos`) cut away: farther than cutDistance from the converted 3BA body.
+    // The vertices of a UBE part (at `pos`) cut away: farther than cutDistance from the converted 3BA body, beyond what
+    // the full reference body (`refSurface`) is away. Armors carry other 3BA versions (BDO Reborn: up to 0.5 more
+    // around the vulva); the plain distance cut the rim of the canal there. UBE's own geometry (farther than cutDistance
+    // from the full reference) follows its surroundings (FollowCounterparts).
     std::vector<std::uint32_t> CutAway(const SliderBody& part, const std::vector<Vector3>& pos, std::vector<Vector3> cutCloud,
-                                       float cutDistance) {
+                                       const PointIndex& refSurface, float cutDistance) {
         const PointIndex cut(std::move(cutCloud));
-        std::vector<std::uint32_t> dropped;
+        std::vector<bool> drop(pos.size(), false), only(pos.size(), false);
+        const bool full = !refSurface.Points().empty();
         for (std::uint32_t i = 0; i < pos.size(); ++i) {
-            if (cut.NearestDistance(pos[i]) > cutDistance) dropped.push_back(i);
+            const float ref = full ? refSurface.NearestDistance(pos[i]) : 0.0f;
+            drop[i] = cut.NearestDistance(pos[i]) - ref > cutDistance;
+            only[i] = ref > cutDistance;
         }
+        FollowCounterparts(pos, only, drop);
+        std::vector<std::uint32_t> dropped;
+        for (std::uint32_t i = 0; i < pos.size(); ++i)
+            if (drop[i]) dropped.push_back(i);
         // The top seam (neck, wrist) meets the head or the arm: when the outfit shows most of it, keep all of it and a
         // band below. The 3BA seam lies elsewhere than UBE's, so the plain cut frays it into gaps.
         if (!part.neck.empty()) {
@@ -215,7 +225,22 @@ std::unique_ptr<Assets> LoadAssets(const std::vector<std::filesystem::path>& roo
     a->refIndex = PointIndex(a->ref.base);
     a->ubeIndex = PointIndex(a->ube.base);
     a->refSign = DetectRefSign(a->ref.base, a->ref.sliders.at(a->refSlider), a->ubeIndex);
+    // As Convert step 1 moves an armor's 3BA body (default k).
+    auto moved = a->ref.base;
+    for (auto& v : moved) v += ReshapeOffset(a->ref, a->refIndex, a->ref.sliders.at(a->refSlider), a->refSign, v, ConvertOptions{}.k);
+    a->refSurface = PointIndex(SurfaceSamples(moved, a->ref.tris));
     return a;
+}
+
+void FollowCounterparts(const std::vector<Vector3>& pos, const std::vector<bool>& only, std::vector<bool>& drop) {
+    std::vector<Vector3> anchors;
+    std::vector<std::uint32_t> ids;
+    for (std::uint32_t i = 0; i < pos.size() && i < only.size(); ++i)
+        if (!only[i]) anchors.push_back(pos[i]), ids.push_back(i);
+    if (anchors.empty() || ids.size() == pos.size()) return;
+    const PointIndex index(std::move(anchors));
+    for (std::uint32_t i = 0; i < pos.size() && i < only.size() && i < drop.size(); ++i)
+        if (only[i]) drop[i] = drop[ids[index.Nearest(pos[i], 1).front()]];
 }
 
 std::vector<Vector3> SurfaceSamples(const std::vector<Vector3>& verts, const std::vector<nifly::Triangle>& tris) {
@@ -428,7 +453,7 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
             const auto k = static_cast<std::size_t>(kind);
             if (!bodyShapes[k].empty()) {
                 const std::vector<Vector3> pos(skin.base.begin() + offset, skin.base.begin() + offset + part->base.size());
-                dropped[k] = CutAway(*part, pos, std::move(cutClouds[k]), opt.cutDistance);
+                dropped[k] = CutAway(*part, pos, std::move(cutClouds[k]), a.refSurface, opt.cutDistance);
                 for (const auto i : dropped[k]) gone[offset + i] = true;
             }
             offset += part->base.size();

@@ -146,6 +146,7 @@ struct SliderBody {
     std::vector<Vector3> normals;  // global, unit length, parallel to base
     std::map<std::string, SparseDiff> sliders;
     std::vector<std::uint32_t> neck;  // the open edge loop through the highest vertex: the neck seam of a torso
+    std::vector<nifly::Triangle> tris;  // LoadSliderBody only, not merged
     // Sliders BodySlide applies even with every preset value at 0 ("small"/"big" in the project, inverted where the
     // project says so): effective value for the _0 and the _1 mesh. Only sliders with a value other than 0.
     std::map<std::string, std::array<float, 2>> defaults;
@@ -182,12 +183,16 @@ struct Assets {
     SliderBody ube;                 // torso + hands + feet merged, source of morphs
     PointIndex refIndex{std::vector<Vector3>{}};
     PointIndex ubeIndex{std::vector<Vector3>{}};
+    // The full 3BA reference body moved to UBE like an armor's body (ReshapeOffset), as SurfaceSamples: what a
+    // complete 3BA body leaves of UBE's (FollowCounterparts).
+    PointIndex refSurface{std::vector<Vector3>{}};
 };
 std::unique_ptr<Assets> LoadAssets(const std::vector<std::filesystem::path>& roots);
 
 struct ConvertOptions {
     std::size_t k = 8;
-    float cutDistance = 1.0f;  // UBE body vertices farther than this from the converted 3BA body are cut away
+    // UBE body vertices farther than this from the converted 3BA body, beyond the full reference's distance, are cut away
+    float cutDistance = 1.0f;
     std::string bodyTriPath;   // BODYTRI value, relative to Data\meshes (see Spec B, B5)
     // The user's built UBE torso for this weight variant (e.g. meshes\!UBE\Body\femalebody_tangent_1.nif). Spliced
     // instead of the ShapeData torso when it has the same vertex count, so the neck seam matches the game body.
@@ -219,6 +224,11 @@ ConvertReport Convert(const Assets& assets, const std::filesystem::path& inNif, 
 // UBE's (edges up to 3 on the legs), and a UBE vertex over a triangle's middle is farther than the cut distance from
 // every 3BA vertex: the plain vertices punched holes into the legs.
 std::vector<Vector3> SurfaceSamples(const std::vector<Vector3>& verts, const std::vector<nifly::Triangle>& tris);
+
+// UBE body vertices with no counterpart even in the full converted 3BA body (`only`: the vaginal canal, UBE's own) say
+// nothing about what the outfit cuts: each takes `drop` of its nearest vertex (at `pos`) that has one. Cut by distance
+// they left the crotch open under every armor with a full 3BA body (Gotha Rensa).
+void FollowCounterparts(const std::vector<Vector3>& pos, const std::vector<bool>& only, std::vector<bool>& drop);
 
 // Bone weights of one vertex by bone name.
 using BoneWeights = std::vector<std::pair<std::string, float>>;

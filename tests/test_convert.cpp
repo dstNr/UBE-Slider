@@ -230,6 +230,21 @@ TEST(SurfaceSamples_CoverATrianglesMiddle) {
     CHECK(PointIndex(s).NearestDistance(center) < 1.0f);
 }
 
+TEST(FollowCounterparts_CanalFollowsTheSkinAroundIt) {
+    // Skin at x 0 and x 10, a canal (UBE's own) next to each. The armor keeps the skin at 0 and cuts the one at 10; the
+    // distance cut dropped both canals.
+    const std::vector<Vector3> pos{Vector3(0, 0, 0), Vector3(0, 0, -4), Vector3(10, 0, 0), Vector3(10, 0, -4)};
+    const std::vector<bool> only{false, true, false, true};
+    std::vector<bool> drop{false, true, true, true};
+    FollowCounterparts(pos, only, drop);
+    CHECK(!drop[0] && !drop[1]);
+    CHECK(drop[2] && drop[3]);
+    // Without any vertex that has a counterpart nothing changes.
+    std::vector<bool> all{true, false};
+    FollowCounterparts({Vector3(0, 0, 0), Vector3(1, 0, 0)}, {true, true}, all);
+    CHECK(all[0] && !all[1]);
+}
+
 TEST(MixWeights_ReplacesBodyBonesKeepsOwn) {
     const auto isBody = [](const std::string& b) { return b.starts_with("NPC"); };
     auto find = [](const BoneWeights& w, const std::string& b) {

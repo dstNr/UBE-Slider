@@ -647,6 +647,28 @@ bestätigt markiert ist.
   UBE-Mesh) und ebenfalls `live` > 0.
 - Einbau vor Start 5 freigegeben (Vorgabe des Nutzers: erst alles bauen, Tests danach), nur mit dem Ja des Nutzers.
 
+### 33. Loch im Schritt bei Rüstungen mit vollem 3BA-Körper (eingebaut 2026-11-06, im Spiel ungetestet)
+
+- Gotha Rensa F (BDO Reborn): AutoConvert schnitt 1.577 Vertices aus dem UBE-Körper, alle im Schritt (Kanal und sein
+  Rand). Der Kanal gehört nur zu UBE, er liegt mehr als `cutDistance` vom vollen 3BA-Körper weg. Die BDO-Rüstungen
+  tragen außerdem eine andere 3BA-Version, um die Vulva bis 0,5 weiter weg als die Referenz.
+- Fix (`core/Convert.cpp` `CutAway`, `FollowCounterparts`, `Assets::refSurface`): Geschnitten wird nur, wo der 3BA-Körper
+  der Rüstung mehr als `cutDistance` weiter weg ist als der volle, umgeformte 3BA-Referenzkörper. UBE-eigene Vertices
+  (mehr als `cutDistance` von der Referenz) folgen dem nächsten Vertex, der ein Gegenstück hat. Schneidet eine Rüstung
+  den Schritt weg, geht der Kanal mit. Test `FollowCounterparts_CanalFollowsTheSkinAroundIt`. `kConverterVersion` 19.
+- Offline geprüft: Gotha, Cavaro, Shudad A/B haben 0 geschnittene Vertices, 0 offene Kanten im Schritt (vorher 119),
+  der Körper gleicht dem ungeschnittenen. Crude Steel Cuirass (Fashions of the Banditry, getrimmter 3BA-Körper) schneidet
+  weiter 6.402 Vertices (vorher 6.660), die Schnitte unter Hose und Oberteil bleiben.
+- Nach einer Umwandlung wird nur noch das 3D der Träger in der Nähe neu aufgebaut (`ResetWearers`: Spieler und
+  `highActorHandles`, deren Biped eine ARMO dieser Umwandlung trägt). Vorher immer der Spieler, auch bei NPC-Rüstungen,
+  und der NPC sah die neue Fassung erst nach einem Zellwechsel. Log: `AutoConvert: <mesh>: 3D rebuilt for …`.
+- `LoadOnMain` wartet bis 5 min statt 30 s. Lauf 9 Start 2: Eisa Blackthorns Crude Steel Cuirass war umgewandelt, das
+  Laden der Slot-Kopie lief während eines Ladebildschirms in den Timeout, die Rüstung blieb die Sitzung über 3BA.
+- Prüfpunkte: Gotha, Cavaro, Shudad anlegen, Zeile `converted …` (v19), Schritt geschlossen (Foto). Ein NPC mit
+  umgewandelter Rüstung in der Nähe: nur er wird neu aufgebaut, der Spieler nicht. Beim ersten Laden nach v19 rechnet
+  AutoConvert jede sichtbare umgewandelte Rüstung nacheinander neu (ca. 2–4 s je Rüstung im Hintergrund, je ein Neuaufbau
+  des Trägers). Höchstens 64 je Sitzung erscheinen sofort, der Rest ab dem nächsten Start.
+
 ## Nützliche Befehle
 
 ```
