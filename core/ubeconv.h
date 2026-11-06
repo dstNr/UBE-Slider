@@ -569,9 +569,10 @@ public:
     // Every point binds to its closest point on the 3BA reference: its height along the normal there changes, its
     // offset across the normal stays (a target in delta form); a point whose closest point lies on an open edge is not
     // bound. Inner shapes aim at kSolveGap; outer shapes keep their height over the inner layer beneath them (they drop
-    // with it). Points closer than kSeamDistance (across shapes, or doubled inside one) are joined by a seam spring. Keeps a
-    // copy of the zones (indices into the skin given to Solve; those beyond it are dropped). Throws
-    // std::invalid_argument without a reference, reference triangles, or with a triangle index out of range.
+    // with it). Points closer than kSeamDistance (across shapes, or doubled inside one) are joined by a seam spring.
+    // Keeps a copy of the zones (indices into the skin given to Solve; those beyond it are dropped). Throws
+    // std::invalid_argument without a reference, reference triangles, with a triangle index out of range or a point
+    // that is not finite.
     explicit FitSolver(const FitInput& in);
     ~FitSolver();
     FitSolver(FitSolver&&) noexcept;

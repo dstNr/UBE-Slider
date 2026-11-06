@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
+#include <limits>
 
 using namespace ubeconv;
 
@@ -606,6 +607,43 @@ TEST(Convert_SolveFallsBackWithoutReferenceTriangles) {
     }
     std::error_code ec;
     for (const auto& p : {out, outTri, fast, fastTri}) std::filesystem::remove(p, ec);
+}
+
+// An armor point that is not finite cannot be solved: this armor is converted with Fit::Fast. Same test data as above.
+TEST(Convert_SolveFallsBackOnNonFiniteInput) {
+    const char* root = std::getenv("UBECOMP_TESTDATA");
+    if (!root) {
+        std::printf("  skipped: UBECOMP_TESTDATA not set\n");
+        return;
+    }
+    const std::filesystem::path d(root);
+    const std::vector<std::filesystem::path> roots{d / "ube/0base/CalienteTools/Bodyslide", d / "refs/CalienteTools/Bodyslide"};
+    const auto src = d / "shlh3ba/Sav'Har Life Hunter 2K/CalienteTools/BodySlide/ShapeData/[Zen] - SHLH Cuirass v2/[Zen] - SHLH Cuirass v2.nif";
+    const auto tmp = std::filesystem::temp_directory_path();
+    const auto broken = tmp / "ubeconv_it_nan_src.nif";
+    const auto out = tmp / "ubeconv_it_nan.nif", outTri = tmp / "ubeconv_it_nan.tri";
+    {
+        nifly::NifFile nif;
+        CHECK(nif.Load(src) == 0);
+        auto* shape = FindShape(nif, "Upper Blade");
+        CHECK(shape != nullptr);
+        if (!shape) return;
+        auto verts = GlobalVerts(nif, shape);
+        verts[0].x = std::numeric_limits<float>::quiet_NaN();
+        SetGlobalVerts(nif, shape, verts);
+        std::ofstream f(broken, std::ios::binary);
+        CHECK(nif.Save(f) == 0);
+    }
+    const auto assets = LoadAssets(roots);
+    ConvertOptions opt;
+    opt.bodyTriPath = "armor\\test\\cuirass.tri";
+    opt.fit = Fit::Solve;
+    const auto r = Convert(*assets, broken, out, outTri, opt);
+    std::printf("  fit %s\n", r.fit.c_str());
+    CHECK(r.fit.starts_with("fast (solve failed"));
+    CHECK(std::ranges::find(r.converted, "Cuirass") != r.converted.end());
+    std::error_code ec;
+    for (const auto& p : {broken, out, outTri}) std::filesystem::remove(p, ec);
 }
 
 TEST(AdoptPartitionSlots_ForeignSlotsTakeTheReplacedBodysMain) {

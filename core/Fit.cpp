@@ -498,6 +498,8 @@ FitSolver::FitSolver(const FitInput& in) : impl_(std::make_unique<Impl>()) {
         const auto base = static_cast<std::uint32_t>(info.offset);
         float sumDistance = 0.0f, sum = 0.0f;
         for (const auto& p : shape.verts) {
+            if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z))
+                throw std::invalid_argument("FitSolver: a point of " + shape.name + " is not finite");
             const auto b = surface.Bind(p, kBindFull, kBindReach);
             Impl::Point point;
             point.tri = b.tri;

@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <stdexcept>
 #include <string>
 
 using namespace ubeconv;
@@ -591,6 +592,28 @@ TEST(SolveFit_PinInACreaseDoesNotTear) {
     CHECK(report.activeRounds > 0);
     CHECK(report.inside == 0);
     CHECK(report.maxStretch < 0.5f);
+}
+
+TEST(SolveFit_RejectsNonFinitePoints) {
+    const auto sphere = SphereMesh(10, 24, 48);
+    const auto ref = BodyOf(sphere);
+    const FitSkin skin{sphere.verts, sphere.tris, {}};
+    FitInput in;
+    in.shapes = {{"point", {Vector3(0, 0, 10.5f), Vector3(0, 0, INFINITY)}, {}}};
+    in.ref = &ref;
+    in.refUbe = sphere.verts;
+    in.skin = &skin;
+    for (const float bad : {NAN, INFINITY}) {
+        in.shapes[0].verts[1] = Vector3(0, bad, 10.5f);
+        bool rejected = false;
+        try {
+            FitReport report;
+            SolveFit(in, report);
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        CHECK(rejected);
+    }
 }
 
 TEST(SmoothSkin_KeepsOpenEdgesAndFlattensASpike) {

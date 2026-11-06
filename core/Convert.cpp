@@ -536,8 +536,12 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
             FitReport fit;
             auto out = SolveFit(in, fit);
             if (out.size() != armorVerts.size()) throw std::runtime_error("solver returned other shapes");
-            for (std::size_t s = 0; s < out.size(); ++s)
+            for (std::size_t s = 0; s < out.size(); ++s) {
                 if (out[s].size() != armorVerts[s].size()) throw std::runtime_error("solver returned other points");
+                for (const auto& v : out[s])
+                    if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z))
+                        throw std::runtime_error("solver returned a point that is not finite in " + in.shapes[s].name);
+            }
             armorVerts = std::move(out);
             solved = true;
             report.fit = "solve";
