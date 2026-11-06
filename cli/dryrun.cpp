@@ -1,5 +1,6 @@
 // Dry run of the in-game AutoConvert pipeline against a Mod Organizer 2 instance, outside the game.
-// Mirrors Process() in plugin/AutoConvert.cpp step by step; keep both in step. Writes only below --out.
+// Mirrors Process() in plugin/AutoConvert.cpp step by step; keep both in step. Unlike the game it fits with Solve unless
+// --fit fast. Writes only below --out.
 #include "Logic.h"
 #include "Pipeline.h"
 #include "mo2.h"
@@ -110,12 +111,13 @@ namespace {
 
     struct Row {
         std::string group, key, mod, set, outcome, detail;
+        std::string fit, inside;  // of a conversion: ConvertReport::fit, FitReport::inside (solve only)
         std::size_t shapes = 0, bodies = 0, verts = 0, before = 0, after = 0;
         long long ms = 0;
     };
 
     Row Run(const Assets& assets, const std::vector<fs::path>& data, const Pipeline::ProjectIndex& projects,
-            const std::string& key, const fs::path& out) {
+            const std::string& key, const fs::path& out, Fit fit, const ZoneSet* zones) {
         Row r;
         r.key = key;
         const std::string mesh = key + "_1.nif";  // the armor path the game would request
@@ -127,7 +129,9 @@ namespace {
         if (!exists(mesh)) r.detail = "not built in BodySlide; ";  // no armor would point at this path
         if (const auto it = projects.find(key); it != projects.end() && !it->second.empty())
             r.mod = it->second.front().mod, r.set = it->second.front().set;
-        const auto env = MakeEnv(data, out / "meshes", assets, projects);
+        auto env = MakeEnv(data, out / "meshes", assets, projects);
+        env.fit = fit;
+        env.zones = zones;
         const auto t0 = std::chrono::steady_clock::now();
         const auto res = Pipeline::ConvertMesh(env, mesh, {}, true);
         r.ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
@@ -136,6 +140,8 @@ namespace {
         if (res.outcome != Pipeline::Outcome::Converted) return r;
         r.shapes = res.report.converted.size();
         r.bodies = res.report.replacedBody.size();
+        r.fit = res.report.fit;
+        if (res.report.fit == "solve") r.inside = std::to_string(res.report.fitReport.inside);
         // Armor vertices inside the body: source vs 3BA reference, result (the _1 variant) vs UBE body.
         const auto result = out / "meshes" / Utf8Path(res.files.back());
         const auto source = env.resolve(Utf8Path(res.entry.source));
@@ -184,6 +190,25 @@ Pipeline::Env MakeEnv(const std::vector<fs::path>& data, const fs::path& outMesh
     return env;
 }
 
+Fit ParseFit(const std::string& value) {
+    if (value == "fast") return Fit::Fast;
+    if (value == "solve") return Fit::Solve;
+    throw std::runtime_error("--fit takes fast or solve, not " + value);
+}
+
+ZoneSet ModZones(const Pipeline::Env& env) {
+    const auto rel = fs::path("SKSE") / "Plugins" / "UBEComp" / "zones" / "zones.ini";
+    const auto ini = env.resolve(rel);
+    if (ini.empty()) {
+        std::fprintf(stderr, "zones: %s not found, solving without zones\n", PathText(rel).c_str());
+        return {};
+    }
+    std::vector<std::string> warnings;
+    auto zones = LoadZones(ini.parent_path(), warnings);
+    for (const auto& w : warnings) std::fprintf(stderr, "%s\n", w.c_str());
+    return zones;
+}
+
 void ZeroedCheck(const Assets& assets, const std::vector<fs::path>& data) {
     for (const char* v : {"_0", "_1"}) {
             const auto rel = fs::path("meshes") / "!UBE" / "Body" / (std::string("femalebody_tangent") + v + ".nif");
@@ -225,6 +250,7 @@ int DryRun(int argc, char** argv) {
     std::string profile, only;
     std::vector<fs::path> extra;  // Data-like folders above every mod, e.g. a UBE install not yet in the list
     std::size_t limit = 30;
+    Fit fit = Fit::Solve;
     for (int i = 2; i + 1 < argc; i += 2) {
         if (!std::strcmp(argv[i], "--mo2")) mo2 = argv[i + 1];
         else if (!std::strcmp(argv[i], "--extra")) extra.emplace_back(argv[i + 1]);
@@ -233,6 +259,7 @@ int DryRun(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--out")) out = argv[i + 1];
         else if (!std::strcmp(argv[i], "--limit")) limit = std::stoul(argv[i + 1]);
         else if (!std::strcmp(argv[i], "--only")) only = Logic::NormalizeMeshPath(argv[i + 1]);
+        else if (!std::strcmp(argv[i], "--fit")) fit = ParseFit(argv[i + 1]);
         else throw std::runtime_error(std::string("unknown option ") + argv[i]);
     }
     if (mo2.empty() || profile.empty() || gameData.empty() || out.empty())
@@ -266,19 +293,25 @@ int DryRun(int argc, char** argv) {
     }
     std::printf("candidates: %zu with 3BA evidence, %zu without\n", with.size(), without.size());
 
+    // Zones only matter to Solve.
+    const auto zones = fit == Fit::Solve ? ModZones(MakeEnv(data, out / "meshes", *assets, projects)) : ZoneSet{};
+    std::printf("fit: %s, %zu zones\n", fit == Fit::Solve ? "solve" : "fast", zones.zones.size());
+
     fs::create_directories(out);
     std::ofstream csv(out / "dryrun.csv", std::ios::trunc);
-    csv << "group,key,mod,set,outcome,shapes,bodiesReplaced,verts,insideBefore,insideAfter,ms,detail\n";
+    csv << "group,key,mod,set,outcome,shapes,bodiesReplaced,verts,insideBefore,insideAfter,ms,detail,fit,inside\n";
     std::map<std::string, std::size_t> counts;
     for (const auto& [group, keys] : {std::pair{"3ba", &with}, std::pair{"unknown", &without}}) {
         for (const auto& key : Sample(*keys, limit)) {
-            auto r = Run(*assets, data, projects, key, out);
+            auto r = Run(*assets, data, projects, key, out, fit, &zones);
             r.group = group;
             ++counts[r.group + " | " + r.outcome];
-            std::printf("%-8s %-22s %6lld ms  %s  %s\n", group, r.outcome.c_str(), r.ms, key.c_str(), r.detail.c_str());
+            const auto fitText = r.fit.empty() ? std::string() : "fit=" + r.fit + (r.inside.empty() ? "" : " inside=" + r.inside) + "  ";
+            std::printf("%-8s %-22s %6lld ms  %s  %s%s\n", group, r.outcome.c_str(), r.ms, key.c_str(), fitText.c_str(),
+                        r.detail.c_str());
             csv << r.group << ',' << Csv(r.key) << ',' << Csv(r.mod) << ',' << Csv(r.set) << ',' << Csv(r.outcome) << ','
                 << r.shapes << ',' << r.bodies << ',' << r.verts << ',' << r.before << ',' << r.after << ',' << r.ms << ','
-                << Csv(r.detail) << '\n';
+                << Csv(r.detail) << ',' << Csv(r.fit) << ',' << r.inside << '\n';
             csv.flush();
         }
     }

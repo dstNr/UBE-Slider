@@ -83,9 +83,11 @@ namespace {
                      "  ubeconv-cli expressions <vanilla head.nif> <vanilla.tri> <ube head.nif> <ube.tri> <out dir> <brows.nif> <brows.tri> [<part.nif> <part.tri> ...]\n"
                      "  ubeconv-cli clip --root <dir> [--root ...] <a.nif> [<b.nif>]\n"
                      "  ubeconv-cli dryrun --mo2 <instance> --profile <name> --data <game Data> --out <dir>"
-                     " [--extra <Data-like dir> ...] [--limit N] [--only <path part>]\n"
+                     " [--extra <Data-like dir> ...] [--limit N] [--only <path part>] [--fit fast|solve]\n"
                      "  ubeconv-cli prebuild --mo2 <instance> --profile <name> --data <game Data> --out <mod folder>"
-                     " [--list <file>] [--only <project key part>] [--force]\n"
+                     " [--list <file>] [--only <project key part>] [--force] [--fit fast|solve]\n"
+                     "      dryrun, prebuild: --fit solve (default) solves the armor onto the UBE body with the zones of"
+                     " SKSE\\Plugins\\UBEComp\\zones; fast reshapes and lifts it like the game\n"
                      "  ubeconv-cli morphs --mo2 <instance> --profile <name> --data <game Data> --out <csv>"
                      " [--extra <dir> ...] [--reg R] [--min L] [--max H] [--preset <xml> [--weight W] [--refit]]\n"
                      "      with --preset: --out gets that preset converted to UBE, for morphclip\n");

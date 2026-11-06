@@ -144,6 +144,7 @@ int Prebuild(int argc, char** argv) {
     fs::path mo2, gameData, out, list;
     std::string profile, only;
     bool force = false;
+    ubeconv::Fit fit = ubeconv::Fit::Solve;
     for (int i = 2; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--force")) {
             force = true;
@@ -156,6 +157,7 @@ int Prebuild(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--out")) out = argv[i + 1];
         else if (!std::strcmp(argv[i], "--list")) list = argv[i + 1];
         else if (!std::strcmp(argv[i], "--only")) only = Logic::NormalizeMeshPath(argv[i + 1]);
+        else if (!std::strcmp(argv[i], "--fit")) fit = ParseFit(argv[i + 1]);
         else throw std::runtime_error(std::string("unknown option ") + argv[i]);
         ++i;
     }
@@ -211,6 +213,11 @@ int Prebuild(int argc, char** argv) {
 
     auto env = MakeEnv(roots, meshes, *assets, projects);
     env.convertUnknown = ConvertUnknown(roots);
+    // Zones only matter to Solve.
+    const auto zones = fit == ubeconv::Fit::Solve ? ModZones(env) : ubeconv::ZoneSet{};
+    env.fit = fit;
+    env.zones = &zones;
+    std::printf("fit: %s, %zu zones\n", fit == ubeconv::Fit::Solve ? "solve" : "fast", zones.zones.size());
 
     // 5. The game's list (the plugin writes it, normally into MO2's overwrite) and ours.
     std::vector<Logic::ManifestEntry> game;
@@ -252,7 +259,7 @@ int Prebuild(int argc, char** argv) {
     // 7. Convert.
     fs::create_directories(out);
     std::ofstream csv(out / "prebuild.csv", std::ios::trunc);
-    csv << "mesh,outcome,mod,set,shapes,bodiesReplaced,ms,detail\n";
+    csv << "mesh,outcome,mod,set,shapes,bodiesReplaced,ms,detail,fit,inside\n";
     std::map<std::string, std::size_t> counts;
     for (const auto& mesh : tasks) {
         const auto outs = Logic::GeneratedOutputs(mesh);
@@ -284,9 +291,14 @@ int Prebuild(int argc, char** argv) {
         }
         const std::string outcome = Pipeline::OutcomeText(r.outcome);
         ++counts[outcome];
-        std::printf("%-28s %6lld ms  %s  %s\n", outcome.c_str(), static_cast<long long>(ms), mesh.c_str(), r.detail.c_str());
+        // Fit of a conversion; inside only from a solve (FitReport).
+        const auto fitText = r.outcome == Pipeline::Outcome::Converted ? r.report.fit : std::string();
+        const auto inside = fitText == "solve" ? std::to_string(r.report.fitReport.inside) : std::string();
+        const auto shown = fitText.empty() ? std::string() : "fit=" + fitText + (inside.empty() ? "" : " inside=" + inside) + "  ";
+        std::printf("%-28s %6lld ms  %s  %s%s\n", outcome.c_str(), static_cast<long long>(ms), mesh.c_str(), shown.c_str(),
+                    r.detail.c_str());
         csv << Csv(mesh) << ',' << Csv(outcome) << ',' << Csv(mod) << ',' << Csv(set) << ',' << r.report.converted.size() << ','
-            << r.report.replacedBody.size() << ',' << ms << ',' << Csv(r.detail) << '\n';
+            << r.report.replacedBody.size() << ',' << ms << ',' << Csv(r.detail) << ',' << Csv(fitText) << ',' << inside << '\n';
         csv.flush();
     }
 

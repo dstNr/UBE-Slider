@@ -16,3 +16,8 @@ UBEComp::Pipeline::Env MakeEnv(const std::vector<std::filesystem::path>& data, c
                                const ubeconv::Assets& assets, const UBEComp::Pipeline::ProjectIndex& projects);
 // Prints whether the user's built UBE torsos are zeroed builds (the plugin's CheckZeroed).
 void ZeroedCheck(const ubeconv::Assets& assets, const std::vector<std::filesystem::path>& data);
+// The value of --fit: "fast" or "solve"; throws for anything else.
+ubeconv::Fit ParseFit(const std::string& value);
+// The fixed body zones of the mod data (SKSE\Plugins\UBEComp\zones\zones.ini, found through env.resolve). Warnings go
+// to stderr; without zones.ini: none.
+ubeconv::ZoneSet ModZones(const UBEComp::Pipeline::Env& env);

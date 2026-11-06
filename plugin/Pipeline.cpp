@@ -146,8 +146,11 @@ namespace UBEComp::Pipeline {
             return r;
         }
         // Relative to Data: the manifest travels with a shared !UBEGen and must not carry the install path.
+        // `solved` is the fit asked for here, so a solve run rebuilds fast entries (Logic::NeedsConversion); after the
+        // conversion it says what both variants got.
         r.entry = {outs->meshes.front(), PathText(project ? project->rel : gameRel), fs::file_size(source), Mtime(source),
                    Logic::kConverterVersion, false};
+        r.entry.solved = env.fit == ubeconv::Fit::Solve;
         // From ShapeData the material comes from the game mesh, which a patcher (PGPatcher TruePBR) may have changed; a
         // rebuild in BodySlide changes it too, and with it the zapped shapes.
         fs::path material;
@@ -223,9 +226,13 @@ namespace UBEComp::Pipeline {
         };
         fs::create_directories(tri.parent_path(), ec);
         // One conversion per weight variant: the spliced torso is the user's built one of that weight, so the neck seam
-        // meets the head. The .tri is the same for all.
+        // meets the head. The .tri is the same for all. r.report is the last variant's; a variant that fit otherwise
+        // (Solve fell back to Fast) is named in the detail.
+        bool solved = true;
         for (std::size_t i = 0; i < files.size(); ++i) {
             ubeconv::ConvertOptions options;
+            options.fit = env.fit;
+            options.zones = env.zones;
             options.bodyTriPath = triRel;
             const int variant = outs->meshes[i].ends_with("_0.nif") ? 0 : 1;
             options.builtTorso = env.resolve(fs::path("meshes") / "!UBE" / "Body" / ("femalebody_tangent_" + std::to_string(variant) + ".nif"));
@@ -238,7 +245,11 @@ namespace UBEComp::Pipeline {
                 r.detail += error;
                 return r;
             }
+            solved = solved && r.report.fit == "solve";
+            if (i + 1 < files.size() && env.fit == ubeconv::Fit::Solve && r.report.fit != "solve")
+                r.detail += outs->meshes[i] + ": " + r.report.fit + "; ";
         }
+        r.entry.solved = solved;
         try {
             fs::rename(Tmp(tri), tri);
             for (std::size_t i = 1; i < files.size(); ++i)

@@ -36,6 +36,10 @@ namespace UBEComp::Pipeline {
         const ubeconv::Assets* assets = nullptr;
         const ProjectIndex* projects = nullptr;
         bool convertUnknown = false;
+        // How the armor points get onto the UBE body (ConvertOptions::fit). The plugin keeps Fast; prebuild and dryrun
+        // default to Solve.
+        ubeconv::Fit fit = ubeconv::Fit::Fast;
+        const ubeconv::ZoneSet* zones = nullptr;  // for Solve (ConvertOptions::zones); null: none
     };
 
     enum class Outcome { UpToDate, Converted, Failed, NotLoose, Unsupported, AlreadyUbe, Unknown3BA, PublishFailed };

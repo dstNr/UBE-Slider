@@ -83,6 +83,54 @@ TEST(Integration_ConvertMeshPublishesBothVariantsAndSkipsAfter) {
     CHECK(Pipeline::ConvertMesh(env, "armor\\test\\cuirass_1.nif", known, true).outcome == Pipeline::Outcome::Converted);
 }
 
+// Env::fit reaches the conversion and the manifest entry: a solve entry is up to date for a fast run, a fast entry is
+// rebuilt by a solve run. Same test data as above.
+TEST(ConvertMesh_FitSolveMarksTheEntry) {
+    const char* root = std::getenv("UBECOMP_TESTDATA");
+    if (!root) {
+        std::printf("  skipped: UBECOMP_TESTDATA not set\n");
+        return;
+    }
+    const fs::path d(root);
+    const auto assets = ubeconv::LoadAssets({d / "ube/0base/CalienteTools/Bodyslide", d / "refs/CalienteTools/Bodyslide"});
+    const fs::path rel = "shlh/[Zen] - SHLH Cuirass v2.nif";
+    const auto src = d / "shlh3ba/Sav'Har Life Hunter 2K/CalienteTools/BodySlide/ShapeData/[Zen] - SHLH Cuirass v2/[Zen] - SHLH Cuirass v2.nif";
+    Pipeline::ProjectIndex projects;
+    projects[Logic::ProjectKeyForMesh("armor\\test\\cuirass_1.nif")].push_back({src, rel, "test", "SHLH Cuirass", true, {}});
+    const auto write = fs::temp_directory_path() / "ubeconv_it_pipeline_solve" / "meshes";
+    std::error_code ec;
+    fs::remove_all(write.parent_path(), ec);
+    auto env = EmptyEnv(projects, write);
+    env.assets = assets.get();
+    env.list = [&](const fs::path& relDir) {
+        std::vector<std::string> out;
+        std::error_code e;
+        for (fs::directory_iterator it(write.parent_path() / relDir, e), end; !e && it != end; it.increment(e))
+            out.push_back(it->path().filename().string());
+        return out;
+    };
+
+    env.fit = ubeconv::Fit::Solve;
+    const auto r = Pipeline::ConvertMesh(env, "armor\\test\\cuirass_1.nif", {}, false);
+    CHECK(r.outcome == Pipeline::Outcome::Converted);
+    CHECK(r.report.fit == "solve");
+    CHECK(r.entry.ok);
+    CHECK(r.entry.solved);
+
+    env.fit = ubeconv::Fit::Fast;
+    const Logic::ManifestEntry* solved[]{&r.entry};
+    CHECK(Pipeline::ConvertMesh(env, "armor\\test\\cuirass_1.nif", solved, false).outcome == Pipeline::Outcome::UpToDate);
+
+    auto fastEntry = r.entry;
+    fastEntry.solved = false;
+    const Logic::ManifestEntry* fast[]{&fastEntry};
+    env.fit = ubeconv::Fit::Solve;
+    const auto again = Pipeline::ConvertMesh(env, "armor\\test\\cuirass_1.nif", fast, false);
+    CHECK(again.outcome == Pipeline::Outcome::Converted);
+    CHECK(again.entry.solved);
+    fs::remove_all(write.parent_path(), ec);
+}
+
 // Armor records name either weight variant (vanilla Elven gauntlets: "_0"); the game and prebuild must compute the
 // same manifest entry for one armor, else the game converts again what prebuild converted.
 TEST(ConvertMesh_BothVariantRequestsGiveTheSameEntry) {
