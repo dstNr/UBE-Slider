@@ -1,11 +1,12 @@
 #pragma once
 
+#include "Logic.h"
+
 #include <cstdint>
 #include <string>
 
 namespace UBEComp::AutoConvert {
-    // Bump whenever the conversion maths or an output format in core/ changes: every "ok" output is rebuilt.
-    inline constexpr std::uint32_t kConverterVersion = 19;
+    using Logic::kConverterVersion;  // shared with the CLI prebuild (Pipeline)
 
     // kDataLoaded, after ArmorSelect::Install: registers Request and starts the worker (no file I/O here).
     void Install();
