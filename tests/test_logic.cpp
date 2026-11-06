@@ -781,6 +781,38 @@ TEST(HeadPartsToReplace_OnlyPartsInvalidForTheNewRace) {
     CHECK(HeadPartsToReplace(vampire, std::span<const std::uint32_t>{}).empty());
 }
 
+// STATUS.md item 39: Daedra Seducers' CharGen preset puts its race's face texture set on the UBE head.
+TEST(UbeFaceTexture_VanillaOrForeignSetTakesItsUbeCounterpart) {
+    std::array<int, 7> f{};
+    int* const vanilla[]{&f[0], &f[1], &f[2]};
+    int* const ube[]{&f[3], &f[4]};
+    int* ubeDefault = &f[5];
+    int* foreign = &f[6];  // e.g. DaedraSeducer_SkinHead_Female, in no list of the mapped races
+    const std::span<int* const> v{vanilla}, u{ube};
+    CHECK(UbeFaceTexture<int>(&f[1], false, v, u, ubeDefault) == &f[4]);       // by its index in the vanilla list
+    CHECK(UbeFaceTexture<int>(&f[2], false, v, u, ubeDefault) == ubeDefault);   // the UBE list has no entry there
+    CHECK(UbeFaceTexture<int>(foreign, false, v, u, ubeDefault) == ubeDefault);  // another race's set
+    CHECK(UbeFaceTexture<int>(nullptr, false, v, u, ubeDefault) == ubeDefault);  // none: the engine would use the race's
+    CHECK(UbeFaceTexture<int>(foreign, false, v, u, nullptr) == nullptr);       // no UBE default: kept
+    CHECK(UbeFaceTexture<int>(&f[0], false, v, u, nullptr) == &f[3]);
+}
+
+TEST(UbeFaceTexture_UbeSetsStay) {
+    std::array<int, 5> f{};
+    int* const vanilla[]{&f[0]};
+    int* const ube[]{&f[1], &f[2]};
+    int* ubeDefault = &f[3];
+    int* otherUbe = &f[4];  // e.g. UBE_AllRace.esp|011D49 from the Daedra form preset, not in this UBE race's list
+    const std::span<int* const> v{vanilla}, u{ube};
+    CHECK(UbeFaceTexture<int>(&f[2], false, v, u, ubeDefault) == nullptr);
+    CHECK(UbeFaceTexture<int>(ubeDefault, false, v, u, ubeDefault) == nullptr);
+    CHECK(UbeFaceTexture<int>(otherUbe, true, v, u, ubeDefault) == nullptr);
+    CHECK(IsUbeFaceTexture<int>(otherUbe, true, u, ubeDefault));
+    CHECK(IsUbeFaceTexture<int>(&f[1], false, u, ubeDefault));
+    CHECK(!IsUbeFaceTexture<int>(&f[0], false, u, ubeDefault));
+    CHECK(!IsUbeFaceTexture<int>(nullptr, true, u, ubeDefault));  // none is not a UBE set
+}
+
 TEST(PlayerPartChanges_CopiesOnlyWithTheUbeHead) {
     using enum WornPart;
     const std::array<WornPart, 4> worn{kOther, kCompatible, kCopy, kCompatible};

@@ -3,6 +3,7 @@
 
 #include "ubeconv.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -309,5 +310,21 @@ namespace UBEComp::Logic {
             if (from[i] == item) return i < to.size() && to[i] ? to[i] : fallback;
         }
         return fallback;
+    }
+
+    // STATUS.md item 39: a face texture set counts as UBE if it is in the UBE race's list, is its default, or is defined
+    // in UBE_AllRace.esp (`ubeMade`: another UBE race's set, e.g. from a CharGen preset).
+    template <class T>
+    bool IsUbeFaceTexture(const T* current, bool ubeMade, std::span<T* const> ube, const T* ubeDefault) {
+        return current && (ubeMade || current == ubeDefault || std::ranges::find(ube, current) != ube.end());
+    }
+    // The face texture set the UBE head needs instead of `current`; nullptr: keep `current`. A UBE set stays. Any other
+    // (the vanilla race's, another race's such as a Daedra Seducers preset's, or none) takes its counterpart in `ube` by
+    // its index in `vanilla` (Counterpart), else `ubeDefault`; without a UBE default such a set stays.
+    template <class T>
+    T* UbeFaceTexture(const T* current, bool ubeMade, std::span<T* const> vanilla, std::span<T* const> ube, T* ubeDefault) {
+        if (IsUbeFaceTexture(current, ubeMade, ube, ubeDefault)) return nullptr;
+        T* next = Counterpart(vanilla, ube, current, ubeDefault);
+        return next != current ? next : nullptr;
     }
 }
