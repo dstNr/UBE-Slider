@@ -82,3 +82,33 @@ TEST(Integration_ConvertMeshPublishesBothVariantsAndSkipsAfter) {
     CHECK(Pipeline::ConvertMesh(env, "armor\\test\\cuirass_1.nif", known, false).outcome == Pipeline::Outcome::UpToDate);
     CHECK(Pipeline::ConvertMesh(env, "armor\\test\\cuirass_1.nif", known, true).outcome == Pipeline::Outcome::Converted);
 }
+
+// Armor records name either weight variant (vanilla Elven gauntlets: "_0"); the game and prebuild must compute the
+// same manifest entry for one armor, else the game converts again what prebuild converted.
+TEST(ConvertMesh_BothVariantRequestsGiveTheSameEntry) {
+    const auto dir = fs::temp_directory_path() / "ubeconv_variants";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir / "meshes" / "armor" / "v");
+    {
+        std::FILE* f = std::fopen((dir / "meshes/armor/v/gloves_0.nif").string().c_str(), "wb");
+        std::fputs("zero", f);
+        std::fclose(f);
+        f = std::fopen((dir / "meshes/armor/v/gloves_1.nif").string().c_str(), "wb");
+        std::fputs("one, longer", f);
+        std::fclose(f);
+    }
+    const Pipeline::ProjectIndex none;
+    auto env = EmptyEnv(none, dir / "out");
+    env.resolve = [&](const fs::path& rel) { return fs::is_regular_file(dir / rel) ? dir / rel : fs::path(); };
+    env.convertUnknown = true;
+    const auto r0 = Pipeline::ConvertMesh(env, "armor\\v\\gloves_0.nif", {}, false);
+    const auto r1 = Pipeline::ConvertMesh(env, "armor\\v\\gloves_1.nif", {}, false);
+    CHECK(r0.outcome != Pipeline::Outcome::NotLoose && r1.outcome != Pipeline::Outcome::NotLoose);
+    CHECK(!r0.entry.output.empty());
+    CHECK(r0.entry.output == r1.entry.output);
+    CHECK(r0.entry.source == r1.entry.source);
+    CHECK(r0.entry.size == r1.entry.size);
+    CHECK(r0.entry.mtime == r1.entry.mtime);
+    fs::remove_all(dir, ec);
+}

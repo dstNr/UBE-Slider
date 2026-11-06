@@ -121,8 +121,14 @@ namespace UBEComp::Pipeline {
             r.outcome = Outcome::Unsupported;
             return r;
         }
-        const fs::path gameRel = fs::path("meshes") / fs::path(mesh);
-        const auto game = env.resolve(gameRel);
+        // Records name either weight variant (vanilla Elven gauntlets: "_0"). Both convert from the same game mesh, the
+        // "_1" one where it exists, so a request for either computes the same manifest entry (plugin and prebuild).
+        fs::path gameRel = fs::path("meshes") / fs::path(mesh);
+        auto game = env.resolve(gameRel);
+        if (mesh.ends_with("_0.nif")) {
+            const auto heavy = fs::path("meshes") / fs::path(mesh.substr(0, mesh.size() - 6) + "_1.nif");
+            if (auto h = env.resolve(heavy); !h.empty()) gameRel = heavy, game = std::move(h);
+        }
         const auto gameShapes = Shapes(game);
         const Project* project =
             env.projects ? PickProject(*env.projects, Logic::ProjectKeyForMesh(Logic::StripPgDups(mesh)), gameShapes) : nullptr;
