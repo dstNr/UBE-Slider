@@ -21,6 +21,7 @@ namespace {
     constexpr float kLayerReach = 2.0f;      // the layer below a point is searched this far around it
     constexpr float kLayerBeneath = kLayerReach / 4;  // a lower point lies beneath when this close across the normal
     constexpr std::size_t kLayerAround = 16;          // nearest lower points tried for one beneath
+    constexpr int kDropSmooth = 3;  // 1-ring averages of an outer shape's drop: it follows the plate without steps
 
     // True if a corner of skin triangle `t` is cut away by the outfit.
     bool OverGone(const FitSkin& skin, std::uint32_t t) {
@@ -151,7 +152,13 @@ struct FitSolver::Impl {
     // Per point: one of its seam partners lies in a lower rank. Such a point is no subject of the layer rule: it would
     // lift the point kLayerGap over its own partner while the seam spring holds both together.
     std::vector<char> seamBelow;
-    ZoneSet zones;                        // FitInput::zones; empty: none
+    // Per point of an outer shape: the inner point beneath it in the 3BA original, whose drop it follows (see
+    // TargetHeights): a seam partner of an inner shape, else the nearest of the kLayerAround nearest inner points that
+    // lies less than kLayerBeneath across the point's reference normal; -1: none.
+    std::vector<std::int32_t> under;
+    std::vector<char> underSeam;  // `under` is a seam partner: its drop is taken as it is, not smoothed
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> outerSeams;  // seam pairs of two outer points
+    ZoneSet zones;                      // FitInput::zones; empty: none
     Eigen::SparseMatrix<double> laplace;  // cotangent Laplacian plus the seam springs
     Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> ldlt;
     Eigen::VectorXd factored;  // the diagonal of the current factorization; empty: none yet
@@ -183,18 +190,48 @@ struct FitSolver::Impl {
                                  const std::vector<char>& own, std::vector<Vector3>& dirs) const {
         std::vector<Vector3> t(points.size());
         dirs.resize(points.size());
+        const auto heights = TargetHeights(own);
         for (std::size_t i = 0; i < points.size(); ++i) {
             const auto& p = points[i];
             Vector3 at;
             Frame(refUbe, normals, refTris[p.tri], p.w, sign, at, dirs[i]);
-            t[i] = at + dirs[i] * TargetHeight(i, own[i]) + p.offset;
+            t[i] = at + dirs[i] * heights[i] + p.offset;
         }
         return t;
     }
 
-    float TargetHeight(std::size_t i, bool own) const {
-        const auto& p = points[i];
-        return shapes[p.shape].inner && !own ? kSolveGap : p.h0;
+    // The target height over the skin per point. Points of inner shapes aim at kSolveGap. Points of outer shapes keep
+    // their height over the layer beneath: h0 minus the drop (h0 - target height) of the inner point under them (0
+    // without one), averaged kDropSmooth times over the 1-ring so the drop has no steps. A drop taken from a seam
+    // partner stays as it is and outer seam partners share theirs, so seams are not torn. Points that keep their own
+    // height (`own`) aim at h0 and drop nothing.
+    std::vector<float> TargetHeights(const std::vector<char>& own) const {
+        const auto inner = [&](std::size_t i) { return shapes[points[i].shape].inner; };
+        std::vector<float> heights(points.size());
+        for (std::size_t i = 0; i < points.size(); ++i) heights[i] = inner(i) && !own[i] ? kSolveGap : points[i].h0;
+        const auto free = [&](std::size_t i) { return !inner(i) && !own[i] && !underSeam[i]; };
+        std::vector<float> drop(points.size(), 0.0f);
+        for (std::size_t i = 0; i < points.size(); ++i)
+            if (!inner(i) && !own[i] && under[i] >= 0) drop[i] = points[under[i]].h0 - heights[under[i]];
+        for (int pass = 0; pass < kDropSmooth; ++pass) {
+            auto next = drop;
+            for (std::size_t i = 0; i < points.size(); ++i) {
+                if (!free(i) || ring[i].empty()) continue;
+                float sum = drop[i];
+                for (const auto& [j, w] : ring[i]) sum += drop[j];
+                next[i] = sum / static_cast<float>(ring[i].size() + 1);
+            }
+            for (const auto& [a, b] : outerSeams) {
+                if (own[a] || own[b]) continue;
+                const float shared = !free(a) ? next[a] : !free(b) ? next[b] : 0.5f * (next[a] + next[b]);
+                if (free(a)) next[a] = shared;
+                if (free(b)) next[b] = shared;
+            }
+            drop.swap(next);
+        }
+        for (std::size_t i = 0; i < points.size(); ++i)
+            if (!inner(i) && !own[i]) heights[i] = points[i].h0 - drop[i];
+        return heights;
     }
 
     // What the points aim at over `refUbe`: per point its soft target, the reference normal under it and its binding.
@@ -428,6 +465,7 @@ FitSolver::FitSolver(const FitInput& in) : impl_(std::make_unique<Impl>()) {
     const auto normals = VertexNormals(m.refBase, m.refTris, m.sign);
 
     std::map<std::pair<std::uint32_t, std::uint32_t>, double> cot;  // edge -> summed half cotangents
+    std::vector<Vector3> pointNormals;                               // per point: the reference normal under it
     for (std::uint32_t s = 0; s < in.shapes.size(); ++s) {
         const auto& shape = in.shapes[s];
         Impl::ShapeInfo info;
@@ -452,6 +490,7 @@ FitSolver::FitSolver(const FitInput& in) : impl_(std::make_unique<Impl>()) {
             sum += point.h0;
             m.points.push_back(point);
             m.rest.push_back(p);
+            pointNormals.push_back(n);
         }
         if (info.count > 0) {
             info.meanH0 = sum / static_cast<float>(info.count);
@@ -506,6 +545,41 @@ FitSolver::FitSolver(const FitInput& in) : impl_(std::make_unique<Impl>()) {
                 seams.emplace_back(i, j);
                 if (rankOf(j) < rankOf(i)) m.seamBelow[i] = 1;
                 if (rankOf(i) < rankOf(j)) m.seamBelow[j] = 1;
+            }
+        }
+    }
+
+    // The inner point under each outer point (Impl::under): a seam partner first, else the nearest beneath.
+    const auto innerOf = [&](std::uint32_t i) { return m.shapes[m.points[i].shape].inner; };
+    m.under.assign(m.rest.size(), -1);
+    m.underSeam.assign(m.rest.size(), 0);
+    for (const auto& [a, b] : seams) {
+        if (innerOf(a) == innerOf(b)) {
+            if (!innerOf(a)) m.outerSeams.emplace_back(a, b);
+            continue;
+        }
+        const auto outer = innerOf(a) ? b : a;
+        if (m.under[outer] >= 0) continue;
+        m.under[outer] = static_cast<std::int32_t>(innerOf(a) ? a : b);
+        m.underSeam[outer] = 1;
+    }
+    std::vector<Vector3> innerPoints;
+    std::vector<std::uint32_t> innerIds;
+    for (std::uint32_t i = 0; i < m.rest.size(); ++i) {
+        if (!innerOf(i)) continue;
+        innerPoints.push_back(m.rest[i]);
+        innerIds.push_back(i);
+    }
+    if (!innerPoints.empty()) {
+        const PointIndex inner(std::move(innerPoints));
+        for (std::uint32_t i = 0; i < m.rest.size(); ++i) {
+            if (innerOf(i) || m.under[i] >= 0) continue;
+            const auto& n = pointNormals[i];
+            for (const auto j : inner.Nearest(m.rest[i], kLayerAround)) {  // nearest first
+                const auto d = m.rest[i] - inner.Points()[j];
+                if ((d - n * d.dot(n)).length() >= kLayerBeneath) continue;  // beside, not beneath
+                m.under[i] = static_cast<std::int32_t>(innerIds[j]);
+                break;
             }
         }
     }

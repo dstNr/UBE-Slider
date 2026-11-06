@@ -455,6 +455,53 @@ TEST(SolveFit_IdentityKeepsEveryPoint) {
     CHECK_NEAR(mean, kSolveGap, 0.05f);
 }
 
+TEST(SolveFit_AttachmentRidesOnItsPlate) {
+    const auto sphere = SphereMesh(10, 24, 48);
+    const auto ref = BodyOf(sphere);
+    const FitSkin skin{sphere.verts, sphere.tris, {}};
+    // An inner plate 0.8 over the cap (sinks to kSolveGap) and an outer strip standing on it in the plane y = 0: its
+    // bottom row is the plate's meridian over the pole (rings 4 to 1 on -x, the pole, rings 1 to 4 on +x, seamed to the
+    // plate), its four rows above rise radially to 12.6 (mean height 1.7).
+    const auto full = SphereMesh(10.8f, 24, 48);
+    const auto plate = Keep(full, [](const Vector3& v) { return v.z >= 6.0f; });
+    Mesh strip;
+    constexpr int columns = 9, rows = 5;
+    for (int row = 0; row < rows; ++row)
+        for (int k = -4; k <= 4; ++k) {
+            const auto& bottom = k == 0 ? full.verts[0] : full.verts[2 + (std::abs(k) - 1) * 48 + (k < 0 ? 24 : 0)];
+            strip.verts.push_back(bottom * ((10.8f + 0.45f * static_cast<float>(row)) / 10.8f));
+        }
+    const auto at = [](int row, int col) { return static_cast<std::uint16_t>(row * columns + col); };
+    for (int row = 0; row + 1 < rows; ++row)
+        for (int col = 0; col + 1 < columns; ++col) {
+            strip.tris.emplace_back(at(row, col), at(row, col + 1), at(row + 1, col + 1));
+            strip.tris.emplace_back(at(row, col), at(row + 1, col + 1), at(row + 1, col));
+        }
+    FitInput in;
+    in.shapes = {{"plate", plate.verts, plate.tris}, {"strip", strip.verts, strip.tris}};
+    in.ref = &ref;
+    in.refUbe = sphere.verts;
+    in.skin = &skin;
+    FitReport report;
+    const auto out = SolveFit(in, report);
+    const auto pairs = Doubled(plate.verts, strip.verts);
+    CHECK(pairs.size() == columns);
+    float widest = 0.0f;
+    for (const auto& [i, j] : pairs) widest = std::max(widest, out[0][i].DistanceTo(out[1][j]));
+    CHECK(widest < kSeamDistance);
+    CHECK(report.maxStretch < 0.3f);
+    // The strip's mean height over the plate where it stands, before and after.
+    const HeadSurface surface(skin.base, skin.tris);
+    const auto over = [&](const std::vector<Vector3>& p, const std::vector<Vector3>& s) {
+        float onPlate = 0.0f, onStrip = 0.0f;
+        for (const auto& [i, j] : pairs) onPlate += surface.Height(p[i]);
+        for (const auto& v : s) onStrip += surface.Height(v);
+        return onStrip / static_cast<float>(s.size()) - onPlate / static_cast<float>(pairs.size());
+    };
+    const float before = over(plate.verts, strip.verts), after = over(out[0], out[1]);
+    CHECK_NEAR(after, before, 0.05f);  // measured 0.9000 -> 0.8998; aiming at its own height: 1.119, maxStretch 0.563
+}
+
 TEST(SmoothSkin_KeepsOpenEdgesAndFlattensASpike) {
     auto grid = GridMesh(5, 1.0f, [](float, float) { return 0.0f; });
     grid.verts[2 * 5 + 2].z = 1.0f;  // the middle vertex, all its neighbours flat
