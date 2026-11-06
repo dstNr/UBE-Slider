@@ -472,6 +472,12 @@ namespace UBEComp::Logic {
         return out;
     }
 
+    PartSet CandidateSet(const PartOrigin& part) {
+        if (part.ubeMade || !part.validForMappedRace) return PartSet::kNone;
+        if (!part.baseGame) return part.playable ? PartSet::kForeign : PartSet::kNone;
+        return part.vanillaRaceDefault ? PartSet::kNone : PartSet::kBaseGame;
+    }
+
     std::vector<PartChange> PlayerPartChanges(std::span<const PartState> parts) {
         std::vector<PartChange> out;
         for (std::size_t i = 0; i < parts.size(); ++i) {

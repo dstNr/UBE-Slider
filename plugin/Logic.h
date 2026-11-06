@@ -279,6 +279,21 @@ namespace UBEComp::Logic {
     // part the first default of its type. An invalid part without a default of its type stays.
     std::vector<std::size_t> HeadPartsToReplace(std::span<const HeadPartRef> current, std::span<const std::uint32_t> defaultTypes);
 
+    // STATUS.md item 39: the set of compatible-part candidates a head part belongs to (the IoU rule decides afterwards).
+    // Foreign (Spec C): playable at data load, not UBE-made, not from the base game, valid for a mapped race; RaceMenu
+    // lists and race changes consult this set. Base game: defined in Skyrim.esm, Update.esm or a DLC, valid for a mapped
+    // race, playable or not (a CharGen preset may hold either), but never a default eye of a vanilla race: most generic
+    // NPCs wear those, so they are never written. Only the player's worn parts consult the base-game set.
+    enum class PartSet : std::uint8_t { kNone, kForeign, kBaseGame };
+    struct PartOrigin {
+        bool ubeMade = false;
+        bool baseGame = false;
+        bool playable = false;
+        bool validForMappedRace = false;
+        bool vanillaRaceDefault = false;
+    };
+    PartSet CandidateSet(const PartOrigin& part);
+
     // STATUS.md item 39, replacing the runtime copies of item 32: while the player wears a compatible eye or brow record
     // with the UBE head, the record itself carries the UBE target's model and TRI paths. The worn part then has a plugin
     // FormID, so a CharGen preset stores the chosen part. Its own paths come back once she no longer wears it, UBE goes

@@ -8,12 +8,13 @@ namespace UBEComp::Records {
     RE::TESRace* VanillaFor(const RE::TESRace* ube);
     RE::TESObjectARMO* UbeSkin();
     // RaceMenu shows playable head parts only: UBE on, UBE-made ones, all hair, and with head fit the other
-    // foreign parts except faces and incompatible eyes (base-game eyes count as incompatible here), without head fit still compatible brows; UBE off, no UBE-made ones. Touches only parts that were playable at data load; NPCs keep their parts either way.
+    // foreign parts except faces and incompatible eyes, without head fit still compatible brows; UBE off, no UBE-made ones. Touches only parts that were playable at data load; NPCs keep their parts either way.
     void FilterRaceMenu(bool ube);
     // Spec C: playable head parts of `type` (at data load) that are not UBE-made, not from the base game and valid for a mapped race.
     std::vector<RE::BGSHeadPart*> ForeignParts(RE::BGSHeadPart::HeadPartType type);
-    // STATUS.md item 39: head parts of `type` defined in Skyrim.esm, Update.esm or a DLC and valid for a mapped race,
-    // playable or not (a CharGen preset may hold either, e.g. FemaleEyesHumanDemon). FilterRaceMenu leaves them as before.
+    // STATUS.md item 39 (Logic::CandidateSet): head parts of `type` defined in Skyrim.esm, Update.esm or a DLC and valid
+    // for a mapped race, playable or not (a CharGen preset may hold either, e.g. FemaleEyesHumanDemon), without the
+    // default parts of the vanilla races (by name, both sexes; logged). For the player's worn parts only.
     std::vector<RE::BGSHeadPart*> BaseGameParts(RE::BGSHeadPart::HeadPartType type);
     // Spec C reference: model paths (relative to meshes\) of the default eyes of every vanilla race (by name, not custom races), both
     // sexes, deduplicated. Read at data load, before any TintSwap redirect.

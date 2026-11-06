@@ -47,7 +47,10 @@ namespace UBEComp::Eyes {
         struct Kind {
             Type type;
             const char* name;                                // log noun
-            std::unordered_set<const RE::BGSHeadPart*> compatible;  // every compatible part, filled by Classify
+            std::unordered_set<const RE::BGSHeadPart*> compatible;  // compatible foreign parts, filled by Classify
+            // STATUS.md item 39: compatible base-game parts (no vanilla race default), for the player's worn parts only;
+            // UbeCompatible (RaceMenu lists, race changes) does not read them.
+            std::unordered_set<const RE::BGSHeadPart*> baseGame;
             const RE::BGSHeadPart* target = nullptr;         // the UBE part whose paths worn compatible parts carry now
         };
         std::array<Kind, 2> g_kinds{{{Type::kEyes, "eye"}, {Type::kEyebrows, "brow"}}};
@@ -95,8 +98,8 @@ namespace UBEComp::Eyes {
                 const auto it = g_written.find(part);
                 const bool written = it != g_written.end();
                 parts.push_back(part);
-                states.push_back({worn, kind->compatible.contains(part), kind->target != nullptr, written,
-                                  written && it->second.target == kind->target});
+                const bool compatible = kind->compatible.contains(part) || kind->baseGame.contains(part);
+                states.push_back({worn, compatible, kind->target != nullptr, written, written && it->second.target == kind->target});
             };
             for (std::int8_t i = 0; npc && npc->headParts && i < npc->numHeadParts; ++i) {
                 if (auto* part = npc->headParts[i]) add(part, true);
@@ -137,10 +140,10 @@ namespace UBEComp::Eyes {
             return layout;
         }
 
-        // `references`: meshes whose UV layout a compatible part must share by at least `minIoU`. `noun` names the
-        // parts in the log.
-        void Classify(Kind& kind, const char* noun, const std::vector<std::string>& references,
-                      const std::vector<RE::BGSHeadPart*>& parts, float minIoU) {
+        // `references`: meshes whose UV layout a compatible part must share by at least `minIoU`. Compatible parts go into
+        // `into` (one of the kind's sets); `noun` names the parts in the log.
+        void Classify(const Kind& kind, std::unordered_set<const RE::BGSHeadPart*>& into, const char* noun,
+                      const std::vector<std::string>& references, const std::vector<RE::BGSHeadPart*>& parts, float minIoU) {
             const auto start = std::chrono::steady_clock::now();
             std::vector<ubeconv::UVLayout> refs;
             for (const auto& model : references) {
@@ -171,7 +174,7 @@ namespace UBEComp::Eyes {
                     }
                     it = byMesh.emplace(key, ok).first;
                 }
-                if (it->second && kind.compatible.insert(part).second) ++usable;
+                if (it->second && into.insert(part).second) ++usable;
             }
             const auto compatible = std::ranges::count_if(byMesh, [](const auto& m) { return m.second; });
             const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
@@ -196,15 +199,18 @@ namespace UBEComp::Eyes {
         const auto& s = State::GetSettings();
         if (s.eyes) {
             const auto references = Records::VanillaDefaultEyeMeshes();
-            Classify(g_kinds[0], "foreign eye", references, Records::ForeignParts(Type::kEyes), s.eyesUVIoU);
-            // STATUS.md item 39: a CharGen preset can put a base-game eye on the player (Daedra Seducers stores
-            // FemaleEyesHumanDemon); the same IoU rule, for the player only (RaceMenu lists stay as they were).
-            Classify(g_kinds[0], "base-game eye", references, Records::BaseGameParts(Type::kEyes), s.eyesUVIoU);
+            auto& eyes = g_kinds[0];
+            Classify(eyes, eyes.compatible, "foreign eye", references, Records::ForeignParts(Type::kEyes), s.eyesUVIoU);
+            // STATUS.md item 39: a CharGen preset can put a base-game eye on the player (Daedra Seducers' race default
+            // FemaleEyesHumanDemon); the same IoU rule into an own set, read for the player's worn parts only.
+            Classify(eyes, eyes.baseGame, "base-game eye", references, Records::BaseGameParts(Type::kEyes), s.eyesUVIoU);
         } else {
             logger::info("Eyes: off (bEnabled=0)");
         }
         if (s.brows) {
-            Classify(g_kinds[1], "foreign brow", Records::UbeDefaultMeshes(Type::kEyebrows), ForeignBrows(), s.browsUVIoU);
+            auto& brows = g_kinds[1];
+            Classify(brows, brows.compatible, "foreign brow", Records::UbeDefaultMeshes(Type::kEyebrows), ForeignBrows(),
+                     s.browsUVIoU);
         } else {
             logger::info("Eyes: brows off ([Brows] bEnabled=0)");
         }

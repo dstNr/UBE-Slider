@@ -245,9 +245,8 @@ namespace UBEComp::Records {
     void FilterRaceMenu(bool ube) {
         std::size_t hidden = 0;
         for (const auto& [part, ubeMade] : g_menuParts) {
-            // Base-game eyes are compatible for the player only (STATUS.md item 39); the lists show them as before.
-            const bool compatible = Eyes::UbeCompatible(part) && !BaseGame(part);
-            const bool hide = Logic::HideInRaceMenu(ube, part->type.underlying(), ubeMade, compatible, HeadFit::Active());
+            const bool hide = Logic::HideInRaceMenu(ube, part->type.underlying(), ubeMade, Eyes::UbeCompatible(part),
+                                                    HeadFit::Active());
             if (hide) {
                 part->flags.reset(RE::BGSHeadPart::Flag::kPlayable);
                 ++hidden;
@@ -302,20 +301,43 @@ namespace UBEComp::Records {
     std::vector<RE::BGSHeadPart*> ForeignParts(RE::BGSHeadPart::HeadPartType type) {
         std::vector<RE::BGSHeadPart*> out;
         for (const auto& [part, ubeMade] : g_menuParts) {
-            if (ubeMade || part->type.get() != type) continue;
-            // Base-game parts are excluded: UBE has its own versions, and they would hit every NPC without FaceGen.
-            if (BaseGame(part)) continue;
-            if (ValidForMappedRace(part)) out.push_back(part);
+            if (part->type.get() != type) continue;
+            // Base-game parts are excluded (Logic::CandidateSet): UBE has its own versions, and they would hit every NPC
+            // without FaceGen.
+            const Logic::PartOrigin origin{ubeMade, BaseGame(part), true, ValidForMappedRace(part), false};
+            if (Logic::CandidateSet(origin) == Logic::PartSet::kForeign) out.push_back(part);
         }
         return out;
     }
 
     std::vector<RE::BGSHeadPart*> BaseGameParts(RE::BGSHeadPart::HeadPartType type) {
-        std::vector<RE::BGSHeadPart*> out;
-        for (auto* part : RE::TESDataHandler::GetSingleton()->GetFormArray<RE::BGSHeadPart>()) {
-            if (part && part->type.get() == type && !FromUbePlugin(part) && BaseGame(part) && ValidForMappedRace(part))
-                out.push_back(part);
+        // The default parts of `type` of every vanilla race (by name, both sexes): most generic NPCs wear them.
+        std::unordered_set<const RE::BGSHeadPart*> defaults;
+        for (const auto& m : g_map) {
+            if (!Logic::UbeRaceEditorId(m.first->GetFormEditorID())) continue;
+            for (const auto* face : m.first->faceRelatedData) {
+                if (!face || !face->headParts) continue;
+                for (const auto* part : *face->headParts)
+                    if (part && part->type.get() == type) defaults.insert(part);
+            }
         }
+        std::vector<RE::BGSHeadPart*> out;
+        std::size_t excluded = 0;
+        for (auto* part : RE::TESDataHandler::GetSingleton()->GetFormArray<RE::BGSHeadPart>()) {
+            if (!part || part->type.get() != type) continue;
+            const Logic::PartOrigin origin{FromUbePlugin(part), BaseGame(part), part->flags.all(RE::BGSHeadPart::Flag::kPlayable),
+                                           ValidForMappedRace(part), defaults.contains(part)};
+            const auto set = Logic::CandidateSet(origin);
+            if (set == Logic::PartSet::kBaseGame) {
+                out.push_back(part);
+            } else if (origin.baseGame && origin.vanillaRaceDefault && origin.validForMappedRace && !origin.ubeMade) {
+                logger::info("Records: {} ({:08X}) is a vanilla race default, never written", part->formEditorID.c_str(),
+                             part->GetFormID());
+                ++excluded;
+            }
+        }
+        logger::info("Records: {} base-game head parts of type {} are candidates, {} vanilla race defaults left out",
+                     out.size(), static_cast<int>(type), excluded);
         return out;
     }
 

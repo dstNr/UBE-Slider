@@ -813,6 +813,20 @@ TEST(UbeFaceTexture_UbeSetsStay) {
     CHECK(!IsUbeFaceTexture<int>(nullptr, true, u, ubeDefault));  // none is not a UBE set
 }
 
+// STATUS.md item 39: base-game eyes are candidates for the player only, never a vanilla race's default eye.
+TEST(CandidateSet_ForeignAndBaseGameApart) {
+    using enum PartSet;
+    // {ubeMade, baseGame, playable, validForMappedRace, vanillaRaceDefault}
+    CHECK(CandidateSet({false, false, true, true, false}) == kForeign);    // a mod's eye
+    CHECK(CandidateSet({false, false, false, true, false}) == kNone);     // a mod's NPC-only eye stays as before
+    CHECK(CandidateSet({false, false, true, false, false}) == kNone);     // not for a mapped race
+    CHECK(CandidateSet({true, false, true, true, false}) == kNone);       // UBE-made
+    CHECK(CandidateSet({false, true, false, true, false}) == kBaseGame);  // FemaleEyesHumanDemon (a custom race's default)
+    CHECK(CandidateSet({false, true, true, true, false}) == kBaseGame);
+    CHECK(CandidateSet({false, true, true, true, true}) == kNone);        // e.g. NordRace's default eye: never written
+    CHECK(CandidateSet({false, true, true, false, false}) == kNone);
+}
+
 // STATUS.md item 39: the worn compatible record carries the UBE paths itself (a CharGen preset stores it).
 TEST(PlayerPartChanges_WornCompatibleRecordsTakeTheUbePaths) {
     using enum PartPaths;
