@@ -215,6 +215,30 @@ TEST(PlanTintMoves_ByIndexSkinToneKeepsAlpha) {
     CHECK(!load[2].to && !load[2].clear);
 }
 
+TEST(RewrittenAssets_FlagsChangedPathsOnly) {
+    using V = std::vector<std::size_t>;
+    const std::array<std::string_view, 4> recorded{"Actors\\Character\\Character Assets\\TintMasks\\FemaleHeadDirt_01.dds",
+                                                   "actors\\character\\a.dds", "!COR\\Warpaints\\Warpaint_Female_17.dds", ""};
+    // Case and slash differences name the same file.
+    const std::array<std::string_view, 4> same{"actors/character/character assets/tintmasks/femaleheaddirt_01.dds",
+                                               "ACTORS\\CHARACTER\\A.DDS", "!cor/warpaints/warpaint_female_17.dds", ""};
+    CHECK(RewrittenAssets(recorded, same).empty());
+    // RaceMenu's LoadTints wrote a vanilla path through a mask into the UBE asset; an empty path got one.
+    const std::array<std::string_view, 4> rewritten{"actors\\character\\character assets\\tintmasks\\femaleheaddirt_01.dds",
+                                                    "actors\\character\\a.dds",
+                                                    "Actors\\Character\\Character Assets\\TintMasks\\BlackBloodTattoo_02.dds",
+                                                    "x.dds"};
+    CHECK(RewrittenAssets(recorded, rewritten) == V({2, 3}));
+    // A prefix of the path is a different path.
+    const std::array<std::string_view, 1> prefix{"actors\\character\\a"};
+    CHECK(RewrittenAssets(std::span(recorded).subspan(1, 1), prefix) == V{0});
+    // Unequal lengths: only the common prefix is compared.
+    const std::array<std::string_view, 2> shortLive{"x", "actors/character/a.dds"};
+    CHECK(RewrittenAssets(recorded, shortLive) == V{0});
+    CHECK(RewrittenAssets(std::span(recorded).first(1), rewritten).empty());
+    CHECK(RewrittenAssets(std::span<const std::string_view>{}, rewritten).empty());
+}
+
 TEST(MenuSwapFits_EveryTintListCoversTheUbeAssets) {
     // Crash 2026-11-06: tint list built for DaedraSeducerRace (33) against 00UBE_NordRace (108 assets).
     const std::array<std::size_t, 1> vanillaBuilt{33};

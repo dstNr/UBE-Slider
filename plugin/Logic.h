@@ -142,6 +142,11 @@ namespace UBEComp::Logic {
     // a list the engine built for the vanilla race (33-36 entries against 108) ends in a null read.
     bool MenuSwapFits(std::span<const std::size_t> listSizes, std::size_t ubeAssets);
 
+    // Engine notes §4, RaceMenu aliasing: SetNthTintMaskTexturePath writes through a mask into the race's TintAsset.
+    // The positions whose `live` path names another file than the one `recorded` at data load (case-insensitive,
+    // '\' and '/' equal). With unequal lengths only the common prefix is compared.
+    std::vector<std::size_t> RewrittenAssets(std::span<const std::string_view> recorded, std::span<const std::string_view> live);
+
     // A player head part: its BGSHeadPart type and whether the new race may use it.
     struct HeadPartRef {
         std::uint32_t type = 0;

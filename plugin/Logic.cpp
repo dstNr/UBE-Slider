@@ -312,6 +312,18 @@ namespace UBEComp::Logic {
         return plan;
     }
 
+    std::vector<std::size_t> RewrittenAssets(std::span<const std::string_view> recorded, std::span<const std::string_view> live) {
+        const auto same = [](char a, char b) {
+            const auto norm = [](char c) { return c == '/' ? '\\' : static_cast<char>(std::tolower(static_cast<unsigned char>(c))); };
+            return norm(a) == norm(b);
+        };
+        std::vector<std::size_t> out;
+        for (std::size_t i = 0; i < std::min(recorded.size(), live.size()); ++i) {
+            if (!std::ranges::equal(recorded[i], live[i], same)) out.push_back(i);
+        }
+        return out;
+    }
+
     std::vector<std::size_t> HeadPartsToReplace(std::span<const HeadPartRef> current, std::span<const std::uint32_t> defaultTypes) {
         std::vector<std::size_t> out;
         for (const auto& part : current) {
