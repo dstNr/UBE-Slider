@@ -791,7 +791,7 @@ bestätigt markiert ist.
 - Offen:
   - T4: Spieler-Masken auf eigene `TESTexture`-Kopien statt auf `&TintAsset::file` zeigen lassen, damit RaceMenus
     `LoadTints` keine Rassendaten mehr umschreibt (Fehler c). Braucht eine Prüfung, ob Spielstand und Gesichts-Tint-Bau
-    einen Zeiger außerhalb der Rasse annehmen. Eigener Spec-Punkt.
+    einen Zeiger außerhalb der Rasse annehmen. Gebaut als Punkt 38.
   - Weißes Rouge (Befund 1 aus Lauf 12) kommt aus SLIS (Living Skin, weiße UBE-Rouge-Textur mit Tint-Shader), nicht
     aus UBEComp.
   - Der Rand an der Nase (Befund 2) kommt vermutlich aus HeadFit, nicht aus TintSwap: die KL-Narbe
@@ -807,6 +807,69 @@ bestätigt markiert ist.
   - Rassenwechsel Nord → Breton → Nord: der Dump zeigt die Paint- und Tattoo-Schichten und was mit ihnen geschah.
     Bei Breton zeigt jede sichtbare gewöhnliche Schicht einen Besitzer `ube[…]` gleichen Typs (Kinn auf `tini 34 chin`),
     und im Gesicht ist kein Schlitz über der Braue.
+
+### 38. RaceMenu schreibt Spieler-Makeup in die Tint-Assets der Rasse (T4, gebaut, nicht eingebaut, im Spiel ungetestet)
+
+- Befund (Lauf 13, `UBEComp.log`): Fehler c aus Punkt 37 ist echt. 18 geteilte Assets meldeten `asset path rewritten`,
+  z. B. `00UBE_NordRace` idx 47–59 mit Makeup-Pfaden statt `!COR\Warpaints\Warpaint_Female_04..15` und
+  `DaedraSeducerRace` idx 44/45/46/70/73/74 mit UBE-Makeup statt der Vanilla-Bemalung und -Tattoos.
+  - Ursache: RaceMenus `LoadTints` (`OnGameReload`, `OnMenuInitialized`, jedes `On3DLoaded` bei geschlossenem Menü)
+    schreibt per `SetNthTintMaskTexturePath` `mask->texture->str = path`. Nach dem Umhängen zeigt die Maske auf das
+    `TintAsset::file` der Rasse.
+  - Folge: Jeder NPC dieser Rassen trägt das Makeup des Spielers, und das Aussehen des Spielers hängt davon ab, auf
+    welches geteilte Asset die Maske gerade zeigt.
+- Änderungen (`plugin/TintSwap.cpp`, `Logic::PrivateTextures`, `Logic::Privatize`, `Logic::OriginsForSave`,
+  `Logic::PrivateAfterSave`, `Logic::AssetsToRestore`):
+  - Eigene Texturen: Je (Tint-Liste, Maskenindex) gibt es eine `TESTexture` des Spielers. Sie wird einmal angelegt,
+    wiederverwendet und nie freigegeben. Jede merkt sich ihren Ursprung, das Rassen-Asset, von dem sie stammt.
+    Angelegt wird ein Block auf dem Spiel-Heap (`RE::malloc`) mit dem vtable-Zeiger des Ursprungs und einem eigenen
+    `BSFixedString`. CommonLib deklariert die virtuellen Funktionen von `TESTexture` nur, ein C++-Konstruktor geht also
+    nicht (gleiches Muster wie die Modellkopien in ArmorSelect).
+  - Privatisieren läuft am Ende von `RemapAfterLoad` (Laden, Rassenwechsel, Umhängen nach dem Schließen von RaceMenu)
+    und `RebuildPlayerLayers` (UBE an/aus):
+    - Eine Maske auf einem Asset einer zugeordneten Rasse (Vanilla oder UBE, beide Geschlechter) geht auf ihre eigene
+      Textur. Die bekommt den aktuellen Pfad des Assets (kann RaceMenus Makeup sein), das Asset wird Ursprung.
+    - Eine Maske, die schon eine eigene Textur hat, behält Pfad und Ursprung. RaceMenus Makeup überlebt also ein
+      erneutes Privatisieren.
+    - Eine verschobene Maske: `MoveMasks` hängt sie wie bisher auf das Ziel-Asset, das Privatisieren direkt danach
+      nimmt sie wieder auf (gleiche Textur, Pfad des neuen Ursprungs).
+    - Danach bekommt jedes aufgezeichnete Rassen-Asset, dessen Pfad vom Pfad beim Laden der Spieldaten abweicht, den
+      alten Pfad zurück. Log: `TintSwap: tint masks privatized <wann> (...): N adopted, N already private, ...;
+      N race asset paths restored`, danach ein Dump.
+    - Nicht bei offenem RaceSexMenu (Log `RaceMenu open, tint masks not privatized`).
+  - `MoveMasks` und `DumpMasks` lösen eine eigene Textur zu ihrem Ursprung auf. Sonst gälte eine privatisierte Maske
+    als „nicht von“ ihrer Rasse, und Rassenwechsel und UBE-Umschalten verschöben sie nicht mehr. Der Dump zeigt z. B.
+    `private(ube[6]) tini 31 lips`.
+  - Speichern: Bei `kSaveGame` zeigen alle Masken mit eigener Textur wieder auf ihren Ursprung, ein Task einen Frame
+    später hängt sie zurück, Pfade unverändert (Muster wie `Eyes::BeforeSave`). Log `N tint masks on their race
+    assets for the save` und `N tint masks back on their private textures after the save`. `kPreLoadGame` und
+    `kNewGame` verwerfen einen noch offenen Rück-Task.
+  - Threads: Pool, Speicherfenster und Privatisieren laufen unter einer Sperre (`g_privLock`). Reihenfolge: Sperre von
+    `MoveMasks`, dann `g_privLock`, dann `g_diagLock`, dann `g_lock`.
+- Tests: `PrivateTextures_SameListAndIndexReuseTheSlot`, `PrivateTextures_ResolveLeavesUnknownPointersUnchanged`,
+  `Privatize_AdoptsRaceAssetsLeavesNullAndForeign`, `Privatize_UnmovedMaskKeepsRaceMenuMakeup`,
+  `Privatize_MovedMaskTakesTheNewOriginsPath`, `Privatize_PlanOnResolvedSlotsMovesPrivateMasksOnToggle`,
+  `SaveWindow_OriginsDuringTheSaveThenTheSamePrivateTextures`, `AssetsToRestore_ExactlyTheRewrittenAssets`.
+- Offen:
+  - Annahme Speicherfenster: Ob der Spielstand das Asset einer Maske über den Zeiger sucht, ist ungeprüft. Deshalb
+    zeigen die Masken beim Speichern auf die Rassen-Assets. Im Fenster tragen diese den Pfad vom Laden der Spieldaten;
+    RaceMenu setzt seine Pfade beim Laden wieder.
+  - Bei offenem Menü wird nicht privatisiert. Nach einem Rassenwechsel im Menü baut die Engine die Liste auf
+    Rassen-Assets neu, und RaceMenu schreibt bis zum Schließen in geteilte Assets. Erst das Umhängen beim Schließen
+    privatisiert (übernimmt diese Pfade) und stellt die Assets wieder her. Wird UBE im Menü ausgeschaltet, läuft kein
+    Umhängen beim Schließen; die Masken bleiben auf den Vanilla-Assets, wie ohne UBE (RaceMenu schreibt dort die
+    Pfade zurück, die es aus denselben Assets gelesen hat).
+  - Ungeprüft ist auch, ob RaceSexMenu oder der Gesichts-Tint-Bau einen Masken-Zeiger mit den Rassen-Assets vergleicht
+    (z. B. für die Vorauswahl einer Bemalung). Eine eigene Textur passt dort auf kein Asset.
+  - Die Pfad-Schreibzugriffe sind nicht gegen RaceMenu (Papyrus-VM) synchronisiert; wie bisher bei den Rassen-Assets.
+- Prüfpunkte (ein Start):
+  - Laden: Log zeigt `tint masks privatized after remap` mit Zahlen. Nach dem ersten Wiederherstellen kein
+    `asset path rewritten` mehr. Der Dump zeigt Besitzer `private(...)`.
+  - RaceMenu öffnen, eine Makeup-Schicht ändern, schließen: Makeup bleibt, kein `asset path rewritten`.
+  - Mehrmals die Zelle wechseln (`On3DLoaded`): kein `asset path rewritten`.
+  - Speichern, laden: Makeup unverändert. Log zeigt die beiden Zeilen zum Speicherfenster.
+  - Ein NPC der `00UBE_NordRace` mit Kriegsbemalung zeigt seine eigene Bemalung, nicht das Makeup des Spielers.
+  - UBE aus und wieder an: Die Masken wandern (Besitzer im Dump wechselt), kein Absturz.
 
 ## Nützliche Befehle
 
