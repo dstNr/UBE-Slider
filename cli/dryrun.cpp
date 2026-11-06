@@ -2,6 +2,7 @@
 // Mirrors Process() in plugin/AutoConvert.cpp step by step; keep both in step. Writes only below --out.
 #include "Logic.h"
 #include "Pipeline.h"
+#include "mo2.h"
 #include "ubeconv.h"
 
 #include <Windows.h>
@@ -80,9 +81,6 @@ std::vector<fs::path> Mo2Roots(const fs::path& mo2, const std::string& profile, 
     roots.push_back(gameData);
     return roots;
 }
-
-Pipeline::Env MakeEnv(const std::vector<fs::path>& data, const fs::path& outMeshes, const Assets& assets,
-                      const Pipeline::ProjectIndex& projects);
 
 namespace {
     // Index of the first root holding `rel` as a file, or -1.
