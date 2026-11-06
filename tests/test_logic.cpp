@@ -4,6 +4,9 @@
 
 #include <algorithm>
 #include <array>
+#include <deque>
+#include <map>
+#include <string>
 
 using namespace UBEComp::Logic;
 
@@ -450,6 +453,185 @@ TEST(RewrittenAssets_FlagsChangedPathsOnly) {
     CHECK(RewrittenAssets(recorded, shortLive) == V{0});
     CHECK(RewrittenAssets(std::span(recorded).first(1), rewritten).empty());
     CHECK(RewrittenAssets(std::span<const std::string_view>{}, rewritten).empty());
+}
+
+TEST(PrivateTextures_SameListAndIndexReuseTheSlot) {
+    PrivateTextures pool;
+    int a = 0, b = 0, c = 0, origin1 = 0, origin2 = 0;
+    CHECK(!pool.Slot(0, 3));
+    CHECK(pool.Add(0, 3, &a, &origin1));
+    CHECK(pool.Slot(0, 3) == &a);
+    CHECK(!pool.Add(0, 3, &b, &origin2));  // made once: the engine or RaceMenu may still hold `a`
+    CHECK(pool.Slot(0, 3) == &a && pool.Resolve(&a) == &origin1);
+    CHECK(!pool.Slot(1, 3) && !pool.Slot(0, 4));
+    CHECK(!pool.Add(1, 3, &a, &origin2));  // a private texture belongs to one slot
+    CHECK(pool.Add(1, 3, &b, &origin2) && pool.Slot(1, 3) == &b && pool.Slot(0, 3) == &a);
+    CHECK(!pool.Add(0, 5, nullptr, &origin1));
+    CHECK(pool.Add(0, 5, &c, &origin1));  // two slots may share an origin
+    CHECK(pool.Size() == 3);
+}
+
+TEST(PrivateTextures_ResolveLeavesUnknownPointersUnchanged) {
+    PrivateTextures pool;
+    int priv = 0, origin = 0, other = 0, unknown = 0;
+    CHECK(pool.Resolve(&unknown) == &unknown);
+    CHECK(pool.Resolve(nullptr) == nullptr);
+    CHECK(pool.Add(2, 7, &priv, &origin));
+    CHECK(pool.Resolve(&priv) == &origin);
+    CHECK(pool.Resolve(&origin) == &origin);  // the race asset itself is no private texture
+    CHECK(pool.Resolve(&unknown) == &unknown);
+    CHECK(pool.IsPrivate(&priv) && !pool.IsPrivate(&origin) && !pool.IsPrivate(nullptr));
+    CHECK(pool.SetOrigin(&priv, &other) && pool.Resolve(&priv) == &other);
+    CHECK(!pool.SetOrigin(&unknown, &other) && pool.Resolve(&unknown) == &unknown);
+}
+
+namespace {
+    // Stand-in for the TintSwap side of T4: textures are ints, their paths live in a map keyed by address.
+    struct TintWorld {
+        std::array<int, 3> vanilla{};  // TintAsset::file of the vanilla race
+        std::array<int, 3> ube{};      // ... and of the UBE race
+        std::deque<int> privates;      // stable addresses, never freed
+        std::map<const void*, std::string> paths;
+        PrivateTextures pool;
+        int made = 0;
+
+        TintWorld() {
+            for (std::size_t k = 0; k < vanilla.size(); ++k) {
+                paths[&vanilla[k]] = "vanilla" + std::to_string(k) + ".dds";
+                paths[&ube[k]] = "ube" + std::to_string(k) + ".dds";
+            }
+        }
+        std::vector<const void*> VanillaFiles() const { return {&vanilla[0], &vanilla[1], &vanilla[2]}; }
+        std::vector<const void*> UbeFiles() const { return {&ube[0], &ube[1], &ube[2]}; }
+        PrivatizeCounts Run(std::size_t list, std::span<const void*> textures) {
+            auto assets = VanillaFiles();
+            for (const auto* f : UbeFiles()) assets.push_back(f);
+            return Privatize(
+                pool, list, textures, assets,
+                [&](const void*) -> const void* {
+                    ++made;
+                    return &privates.emplace_back();
+                },
+                [&](const void* slot, const void* origin) { paths[slot] = paths[origin]; });
+        }
+    };
+}
+
+TEST(Privatize_AdoptsRaceAssetsLeavesNullAndForeign) {
+    TintWorld w;
+    const int foreign = 0;
+    std::array<const void*, 4> textures{&w.vanilla[0], &w.ube[1], nullptr, &foreign};
+    const auto first = w.Run(0, textures);
+    CHECK(first.adopted == 2 && first.created == 2 && first.kept == 0 && first.failed == 0 && w.made == 2);
+    CHECK(textures[0] == w.pool.Slot(0, 0) && textures[1] == w.pool.Slot(0, 1));
+    CHECK(w.pool.Resolve(textures[0]) == &w.vanilla[0] && w.pool.Resolve(textures[1]) == &w.ube[1]);
+    CHECK(w.paths[textures[0]] == "vanilla0.dds" && w.paths[textures[1]] == "ube1.dds");
+    CHECK(textures[2] == nullptr && textures[3] == &foreign);
+    const auto again = w.Run(0, textures);  // a second pass changes nothing
+    CHECK(again.adopted == 0 && again.kept == 2 && again.created == 0 && w.made == 2);
+    CHECK(textures[0] == w.pool.Slot(0, 0) && textures[1] == w.pool.Slot(0, 1));
+    // Another list gets its own slots.
+    std::array<const void*, 1> overlay{&w.vanilla[0]};
+    CHECK(w.Run(1, overlay).created == 1 && overlay[0] == w.pool.Slot(1, 0) && overlay[0] != textures[0]);
+}
+
+TEST(Privatize_UnmovedMaskKeepsRaceMenuMakeup) {
+    TintWorld w;
+    std::array<const void*, 2> textures{&w.ube[0], &w.ube[1]};
+    w.Run(0, textures);
+    // RaceMenu's LoadTints writes its saved path through the mask: into the private texture, not the race asset.
+    w.paths[textures[1]] = "makeup\\lips_03.dds";
+    const auto again = w.Run(0, textures);
+    CHECK(again.kept == 2 && again.adopted == 0);
+    CHECK(w.paths[textures[1]] == "makeup\\lips_03.dds");
+    CHECK(w.paths[&w.ube[1]] == "ube1.dds");
+    CHECK(w.pool.Resolve(textures[1]) == &w.ube[1]);
+}
+
+TEST(Privatize_MovedMaskTakesTheNewOriginsPath) {
+    TintWorld w;
+    std::array<const void*, 1> textures{&w.vanilla[2]};
+    w.Run(0, textures);
+    const auto* slot = textures[0];
+    w.paths[slot] = "makeup\\vanilla_paint.dds";
+    // MoveMasks finds the origin's slot and points the mask at the new race asset.
+    CHECK(TintSlot(w.pool.Resolve(textures[0]), w.VanillaFiles()) == std::optional<std::size_t>(2));
+    textures[0] = &w.ube[2];
+    const auto moved = w.Run(0, textures);
+    CHECK(moved.adopted == 1 && moved.created == 0 && w.made == 1);  // the slot is reused
+    CHECK(textures[0] == slot);
+    CHECK(w.paths[slot] == "ube2.dds");
+    CHECK(w.pool.Resolve(slot) == &w.ube[2]);
+}
+
+TEST(Privatize_PlanOnResolvedSlotsMovesPrivateMasksOnToggle) {
+    using enum TintType;
+    TintWorld w;
+    const std::array<TintAssetRef, 3> vanillaKeys{{{23, kLips}, {16, kSkinTone}, {26, kChin}}};
+    const std::array<TintAssetRef, 3> ubeKeys{{{24, kSkinTone}, {31, kLips}, {34, kChin}}};
+    std::array<const void*, 3> textures{&w.vanilla[0], &w.vanilla[1], &w.vanilla[2]};
+    w.Run(0, textures);
+    const auto refs = [&](bool resolve, const std::vector<const void*>& files) {
+        std::array<TintMaskRef, 3> out;
+        const std::array<TintType, 3> types{kLips, kSkinTone, kChin};
+        for (std::size_t i = 0; i < out.size(); ++i) {
+            out[i] = {TintSlot(resolve ? w.pool.Resolve(textures[i]) : textures[i], files), types[i], 0.5f};
+        }
+        return out;
+    };
+    // Unresolved, a privatized mask is "not from" its race and would never move.
+    const auto raw = refs(false, w.VanillaFiles());
+    CHECK(std::ranges::none_of(raw, [](const TintMaskRef& r) { return r.slot.has_value(); }));
+    // UBE toggle on: vanilla -> UBE, every layer but the skin tone emptied.
+    const auto on = PlanTintMoves(refs(true, w.VanillaFiles()), vanillaKeys, ubeKeys, true);
+    CHECK(on[0].to == std::optional<std::size_t>(1) && on[0].clear);
+    CHECK(on[1].to == std::optional<std::size_t>(0) && !on[1].clear);
+    CHECK(on[2].to == std::optional<std::size_t>(2) && on[2].clear);
+    const auto ubeFiles = w.UbeFiles();
+    for (std::size_t i = 0; i < textures.size(); ++i) textures[i] = ubeFiles[*on[i].to];
+    w.Run(0, textures);
+    CHECK(w.pool.Resolve(textures[0]) == &w.ube[1] && w.pool.Resolve(textures[1]) == &w.ube[0]);
+    CHECK(w.pool.IsPrivate(textures[0]) && w.paths[textures[0]] == "ube1.dds");
+    // And back off: UBE -> vanilla on the new origins.
+    const auto off = PlanTintMoves(refs(true, ubeFiles), ubeKeys, vanillaKeys, true);
+    CHECK(off[0].to == std::optional<std::size_t>(0) && off[1].to == std::optional<std::size_t>(1) &&
+          off[2].to == std::optional<std::size_t>(2));
+}
+
+TEST(SaveWindow_OriginsDuringTheSaveThenTheSamePrivateTextures) {
+    TintWorld w;
+    const int foreign = 0;
+    std::array<const void*, 4> textures{&w.ube[0], &w.ube[1], &foreign, nullptr};
+    w.Run(0, textures);
+    const std::array<const void*, 4> privates{textures[0], textures[1], textures[2], textures[3]};
+    w.paths[textures[0]] = "makeup\\blush.dds";
+    const auto saved = OriginsForSave(w.pool, textures);
+    CHECK(saved.size() == textures.size());
+    CHECK(saved[0] == privates[0] && saved[1] == privates[1] && saved[2] == nullptr && saved[3] == nullptr);
+    CHECK(textures[0] == &w.ube[0] && textures[1] == &w.ube[1] && textures[2] == &foreign && textures[3] == nullptr);
+    // Something put mask 1 on another asset in between: it stays there.
+    textures[1] = &w.ube[2];
+    CHECK(PrivateAfterSave(w.pool, textures, saved) == 1);
+    CHECK(textures[0] == privates[0] && textures[1] == &w.ube[2] && textures[2] == &foreign && textures[3] == nullptr);
+    CHECK(w.paths[textures[0]] == "makeup\\blush.dds");  // the makeup survives the window
+    CHECK(w.pool.Resolve(textures[0]) == &w.ube[0]);
+    // A shorter list after the save: only the common positions.
+    std::array<const void*, 1> shorter{&w.ube[0]};
+    CHECK(PrivateAfterSave(w.pool, shorter, saved) == 1 && shorter[0] == privates[0]);
+}
+
+TEST(AssetsToRestore_ExactlyTheRewrittenAssets) {
+    using R = std::vector<AssetRestore>;
+    const std::array<std::string_view, 5> recorded{"tintmasks\\lips.dds", "!COR\\Warpaints\\Warpaint_Female_04.dds",
+                                                   "c.dds", "", "d.dds"};
+    const std::array<std::string_view, 5> live{"TintMasks/Lips.dds", "makeup\\lips_03.dds", "c.dds", "x.dds", "d.dds"};
+    const auto restore = AssetsToRestore(recorded, live);
+    CHECK((restore == R{{1, "!COR\\Warpaints\\Warpaint_Female_04.dds"}, {3, ""}}));
+    std::vector<std::size_t> positions;
+    for (const auto& r : restore) positions.push_back(r.pos);
+    CHECK(positions == RewrittenAssets(recorded, live));
+    CHECK(AssetsToRestore(recorded, recorded).empty());
+    CHECK((AssetsToRestore(recorded, std::span(live).first(2)) == R{{1, "!COR\\Warpaints\\Warpaint_Female_04.dds"}}));
 }
 
 TEST(MenuSwapFits_EveryTintListCoversTheUbeAssets) {

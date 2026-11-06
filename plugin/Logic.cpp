@@ -356,6 +356,90 @@ namespace UBEComp::Logic {
         return out;
     }
 
+    const void* PrivateTextures::Slot(std::size_t list, std::size_t index) const {
+        const auto it = std::ranges::find_if(entries_, [&](const Entry& e) { return e.list == list && e.index == index; });
+        return it != entries_.end() ? it->texture : nullptr;
+    }
+
+    bool PrivateTextures::Add(std::size_t list, std::size_t index, const void* texture, const void* origin) {
+        if (!texture || Slot(list, index) || IsPrivate(texture)) return false;
+        entries_.push_back({list, index, texture, origin});
+        return true;
+    }
+
+    bool PrivateTextures::IsPrivate(const void* texture) const {
+        return texture && std::ranges::find(entries_, texture, &Entry::texture) != entries_.end();
+    }
+
+    const void* PrivateTextures::Resolve(const void* texture) const {
+        if (!texture) return nullptr;
+        const auto it = std::ranges::find(entries_, texture, &Entry::texture);
+        return it != entries_.end() ? it->origin : texture;
+    }
+
+    bool PrivateTextures::SetOrigin(const void* texture, const void* origin) {
+        const auto it = texture ? std::ranges::find(entries_, texture, &Entry::texture) : entries_.end();
+        if (it == entries_.end()) return false;
+        it->origin = origin;
+        return true;
+    }
+
+    PrivatizeCounts Privatize(PrivateTextures& pool, std::size_t list, std::span<const void*> textures,
+                              std::span<const void* const> raceAssets,
+                              const std::function<const void*(const void* origin)>& make,
+                              const std::function<void(const void* slot, const void* origin)>& copyPath) {
+        PrivatizeCounts counts;
+        for (std::size_t i = 0; i < textures.size(); ++i) {
+            const auto* texture = textures[i];
+            if (!texture) continue;
+            if (pool.IsPrivate(texture)) {
+                ++counts.kept;  // path and origin stay: RaceMenu's makeup survives
+                continue;
+            }
+            if (std::ranges::find(raceAssets, texture) == raceAssets.end()) continue;  // foreign
+            const auto* slot = pool.Slot(list, i);
+            if (!slot) {
+                slot = make(texture);
+                if (!slot || !pool.Add(list, i, slot, texture)) {
+                    ++counts.failed;
+                    continue;
+                }
+                ++counts.created;
+            }
+            pool.SetOrigin(slot, texture);
+            copyPath(slot, texture);
+            textures[i] = slot;
+            ++counts.adopted;
+        }
+        return counts;
+    }
+
+    std::vector<const void*> OriginsForSave(const PrivateTextures& pool, std::span<const void*> textures) {
+        std::vector<const void*> saved(textures.size(), nullptr);
+        for (std::size_t i = 0; i < textures.size(); ++i) {
+            if (!pool.IsPrivate(textures[i])) continue;
+            saved[i] = textures[i];
+            textures[i] = pool.Resolve(textures[i]);
+        }
+        return saved;
+    }
+
+    std::size_t PrivateAfterSave(const PrivateTextures& pool, std::span<const void*> textures, std::span<const void* const> saved) {
+        std::size_t back = 0;
+        for (std::size_t i = 0; i < std::min(textures.size(), saved.size()); ++i) {
+            if (!saved[i] || !pool.IsPrivate(saved[i]) || textures[i] != pool.Resolve(saved[i])) continue;
+            textures[i] = saved[i];
+            ++back;
+        }
+        return back;
+    }
+
+    std::vector<AssetRestore> AssetsToRestore(std::span<const std::string_view> recorded, std::span<const std::string_view> live) {
+        std::vector<AssetRestore> out;
+        for (const auto pos : RewrittenAssets(recorded, live)) out.push_back({pos, recorded[pos]});
+        return out;
+    }
+
     std::vector<std::size_t> HeadPartsToReplace(std::span<const HeadPartRef> current, std::span<const std::uint32_t> defaultTypes) {
         std::vector<std::size_t> out;
         for (const auto& part : current) {

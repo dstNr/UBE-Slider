@@ -186,6 +186,64 @@ namespace UBEComp::Logic {
     // '\' and '/' equal). With unequal lengths only the common prefix is compared.
     std::vector<std::size_t> RewrittenAssets(std::span<const std::string_view> recorded, std::span<const std::string_view> live);
 
+    // T4 (STATUS.md item 38): the player's tint masks point at player-owned copies of the race tint assets, so
+    // RaceMenu's SetNthTintMaskTexturePath writes land there instead of in data every actor of the race shares.
+    // Bookkeeping over opaque pointers: one private texture per (tint list, mask index), made once and never freed
+    // (the engine and RaceMenu may hold the pointer), each with its origin, the race asset it was copied from.
+    class PrivateTextures {
+    public:
+        // The private texture of (list, index); nullptr if none was made yet.
+        const void* Slot(std::size_t list, std::size_t index) const;
+        // Records `texture` as the private texture of (list, index), copied from `origin`. False (nothing recorded)
+        // if (list, index) has one already, `texture` is null or already known.
+        bool Add(std::size_t list, std::size_t index, const void* texture, const void* origin);
+        bool IsPrivate(const void* texture) const;
+        // The origin of a private texture; any other pointer (race asset, foreign, null) unchanged.
+        const void* Resolve(const void* texture) const;
+        // False if `texture` is not private.
+        bool SetOrigin(const void* texture, const void* origin);
+        std::size_t Size() const { return entries_.size(); }
+
+    private:
+        struct Entry {
+            std::size_t list = 0;
+            std::size_t index = 0;
+            const void* texture = nullptr;
+            const void* origin = nullptr;
+        };
+        std::vector<Entry> entries_;
+    };
+
+    struct PrivatizeCounts {
+        std::size_t adopted = 0;  // were on a race asset, now on their private texture
+        std::size_t kept = 0;     // already private: path and origin unchanged
+        std::size_t created = 0;  // private textures made in this pass
+        std::size_t failed = 0;   // `make` returned null: the mask stays on the race asset
+    };
+    // One pass over a tint list; `textures` holds each mask's texture pointer and is updated in place. A mask on one
+    // of `raceAssets` (MoveMasks just moved it there, or the engine or RaceMenu put it there) gets the private texture
+    // of (list, index): `make(asset)` creates it the first time, `copyPath(slot, asset)` gives it the asset's current
+    // path (that may be RaceMenu's makeup), and the asset becomes its origin. A mask already on a private texture keeps
+    // it with path and origin, so RaceMenu's makeup survives a second pass. Null and foreign pointers stay.
+    PrivatizeCounts Privatize(PrivateTextures& pool, std::size_t list, std::span<const void*> textures,
+                              std::span<const void* const> raceAssets,
+                              const std::function<const void*(const void* origin)>& make,
+                              const std::function<void(const void* slot, const void* origin)>& copyPath);
+    // Before a save: every mask on a private texture points at its origin. Returns per position the private texture
+    // it had (nullptr: none), for PrivateAfterSave.
+    std::vector<const void*> OriginsForSave(const PrivateTextures& pool, std::span<const void*> textures);
+    // After the save: each position still on the origin of the private texture it had (`saved`) gets that texture
+    // back, path untouched. Returns how many.
+    std::size_t PrivateAfterSave(const PrivateTextures& pool, std::span<const void*> textures, std::span<const void* const> saved);
+    // After a privatize pass the race assets get their data-load paths back: exactly the RewrittenAssets positions,
+    // each with its `recorded` path.
+    struct AssetRestore {
+        std::size_t pos = 0;
+        std::string_view path;
+        bool operator==(const AssetRestore&) const = default;
+    };
+    std::vector<AssetRestore> AssetsToRestore(std::span<const std::string_view> recorded, std::span<const std::string_view> live);
+
     // A player head part: its BGSHeadPart type and whether the new race may use it.
     struct HeadPartRef {
         std::uint32_t type = 0;
