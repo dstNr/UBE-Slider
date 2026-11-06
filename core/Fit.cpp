@@ -115,14 +115,17 @@ struct FitSolver::Impl {
     struct Point {
         std::uint32_t tri = 0;
         std::array<float, 3> w{};
-        float h0 = 0.0f;      // height over the 3BA reference along its blended normal
-        float weight = 0.0f;  // binding to the skin target, smoothstep of HeadBinding::follow
+        float h0 = 0.0f;  // height over the 3BA reference along its blended normal
+        // The rest of the point's offset from its foot point, across that normal: p = foot + normal * h0 + offset. A
+        // target keeps it (delta form), so a reference that does not change moves no point sideways.
+        Vector3 offset;
+        float weight = 0.0f;  // binding to the skin target, smoothstep of HeadBinding::follow; 0 over an open edge
         std::uint32_t shape = 0;
     };
     struct ShapeInfo {
         std::size_t offset = 0, count = 0;  // into the concatenated points
         float meanH0 = 0.0f;
-        bool inner = false;  // mean |h0| below kInnerLayer: aims at kSolveGap
+        bool inner = false;  // mean distance to the 3BA reference below kInnerLayer: aims at kSolveGap
         int rank = -1;       // layer by mean h0, ascending, among the shapes with points; -1: no points
     };
     struct Edge {
@@ -169,12 +172,13 @@ struct FitSolver::Impl {
             const auto& p = points[i];
             Vector3 at, n;
             Frame(refUbe, normals, refTris[p.tri], p.w, sign, at, n);
-            own[i] = OverGone(skin, surface.Bind(at + n * p.h0, 0.0f, 1.0f).tri);
+            own[i] = OverGone(skin, surface.Bind(at + n * p.h0 + p.offset, 0.0f, 1.0f).tri);
         }
         return own;
     }
 
-    // Targets over `refUbe` per point; `dirs` receives the reference normal under each.
+    // Targets over `refUbe` per point, in delta form: foot point plus normal times the target height plus the point's
+    // offset across the normal (Point::offset); `dirs` receives the reference normal under each.
     std::vector<Vector3> Targets(const std::vector<Vector3>& refUbe, const std::vector<Vector3>& normals,
                                  const std::vector<char>& own, std::vector<Vector3>& dirs) const {
         std::vector<Vector3> t(points.size());
@@ -183,7 +187,7 @@ struct FitSolver::Impl {
             const auto& p = points[i];
             Vector3 at;
             Frame(refUbe, normals, refTris[p.tri], p.w, sign, at, dirs[i]);
-            t[i] = at + dirs[i] * TargetHeight(i, own[i]);
+            t[i] = at + dirs[i] * TargetHeight(i, own[i]) + p.offset;
         }
         return t;
     }
@@ -214,8 +218,8 @@ struct FitSolver::Impl {
     // so the mask stays soft between skin vertices. With m = max(mb, mc) > 0 the binding is times
     // 1 - kZoneWeaken * m, and a point of an inner shape (not keeping its own height) aims, mixed over m, at the skin
     // smoothed by each rule's steps (SmoothSkin) plus kSolveGap along the smoothed normal, the rules split in
-    // proportion to mb and mc: at the smoothed place of its closest real skin point. The hard condition stays with the
-    // real skin.
+    // proportion to mb and mc: at the smoothed place of its closest real skin point, plus its offset across the normal
+    // (delta form, as Targets). The hard condition stays with the real skin.
     void ApplyZones(const std::vector<Vector3>& refUbe, const std::vector<Vector3>& normals, const FitSkin& skin,
                     const HeadSurface& surface, const std::vector<char>& own, Aims& a) const {
         constexpr std::array<ZoneRule, 2> kRules{ZoneRule::Bridge, ZoneRule::Cover};
@@ -259,6 +263,7 @@ struct FitSolver::Impl {
                 Frame(smooth[r], smoothNormals[r], f, b.w, skinSign, s, sn);
                 zone += (s + sn * kSolveGap) * (share[r] / total);
             }
+            zone += p.offset;
             a.targets[i] += (zone - a.targets[i]) * m;
         }
     }
@@ -429,25 +434,28 @@ FitSolver::FitSolver(const FitInput& in) : impl_(std::make_unique<Impl>()) {
         info.offset = m.rest.size();
         info.count = shape.verts.size();
         const auto base = static_cast<std::uint32_t>(info.offset);
-        float sumAbs = 0.0f, sum = 0.0f;
+        float sumDistance = 0.0f, sum = 0.0f;
         for (const auto& p : shape.verts) {
             const auto b = surface.Bind(p, kBindFull, kBindReach);
             Impl::Point point;
             point.tri = b.tri;
             point.w = b.w;
-            point.weight = Smoothstep(b.follow);
+            // Over an open edge (a collar above the neck rim) the reference holds no place for the point: shape
+            // keeping carries it.
+            point.weight = std::isnan(surface.Height(p)) ? 0.0f : Smoothstep(b.follow);
             point.shape = s;
             Vector3 at, n;
             Frame(m.refBase, normals, m.refTris[b.tri], b.w, m.sign, at, n);
             point.h0 = (p - at).dot(n);
-            sumAbs += std::fabs(point.h0);
+            point.offset = p - (at + n * point.h0);
+            sumDistance += p.DistanceTo(at);  // the true distance: the height alone drops the offset across the normal
             sum += point.h0;
             m.points.push_back(point);
             m.rest.push_back(p);
         }
         if (info.count > 0) {
             info.meanH0 = sum / static_cast<float>(info.count);
-            info.inner = sumAbs / static_cast<float>(info.count) < kInnerLayer;
+            info.inner = sumDistance / static_cast<float>(info.count) < kInnerLayer;
         }
         m.shapes.push_back(info);
 

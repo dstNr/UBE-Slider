@@ -363,6 +363,98 @@ TEST(SolveFit_PointBeyondAnOpenEdgeIsFinite) {
     CHECK(Finite(out[0][0]));
 }
 
+namespace {
+    // A band around the z axis: one ring of `segments` vertices per entry of `zs`, at radius `radius(z)`, joined ring
+    // to ring, normals out. Open at both ends.
+    Mesh Band(const std::vector<float>& zs, int segments, const std::function<float(float)>& radius) {
+        constexpr float pi = 3.14159265f;
+        Mesh m;
+        for (const float z : zs)
+            for (int j = 0; j < segments; ++j) {
+                const float b = 2 * pi * static_cast<float>(j) / static_cast<float>(segments);
+                m.verts.emplace_back(radius(z) * std::cos(b), radius(z) * std::sin(b), z);
+            }
+        const auto at = [&](std::size_t i, int j) { return static_cast<std::uint16_t>(i * segments + j % segments); };
+        for (std::size_t i = 0; i + 1 < zs.size(); ++i)
+            for (int j = 0; j < segments; ++j) {
+                m.tris.emplace_back(at(i, j), at(i, j + 1), at(i + 1, j + 1));
+                m.tris.emplace_back(at(i, j), at(i + 1, j + 1), at(i + 1, j));
+            }
+        return m;
+    }
+
+    // A cylinder of radius 10 around the z axis from z = -10 to its open rim at z = 20, rings every 0.5, closed at the
+    // bottom by a fan; normals out.
+    Mesh OpenCylinder() {
+        std::vector<float> zs;
+        for (int i = 0; i <= 60; ++i) zs.push_back(-10.0f + 0.5f * static_cast<float>(i));
+        auto m = Band(zs, 48, [](float) { return 10.0f; });
+        const auto center = static_cast<std::uint16_t>(m.verts.size());
+        m.verts.emplace_back(0.0f, 0.0f, -10.0f);
+        for (int j = 0; j < 48; ++j)
+            m.tris.emplace_back(center, static_cast<std::uint16_t>((j + 1) % 48), static_cast<std::uint16_t>(j));
+        return m;
+    }
+}  // namespace
+
+TEST(SolveFit_CollarAboveAnOpenEdgeKeepsItsShape) {
+    const auto cylinder = OpenCylinder();
+    const auto ref = BodyOf(cylinder);
+    const FitSkin skin{cylinder.verts, cylinder.tris, {}};
+    // A collar 0.6 off the wall from z = 19.5, rising 2 over the rim and leaning out by 0.3 per unit. Over the rim its
+    // closest skin point is on the open edge: the offset along the rim's (radial) normal is only 0.6 to 1.2 (mean 0.85,
+    // "inner" by that measure), its true distance 0.6 to 2.3 (mean 1.27: outer). Same reference on both sides: an
+    // outer layer keeps every point.
+    const auto collar = Band({19.5f, 20.0f, 20.5f, 21.0f, 21.5f, 22.0f}, 48,
+                             [](float z) { return 10.6f + 0.3f * std::max(0.0f, z - 20.0f); });
+    FitInput in;
+    in.shapes = {{"collar", collar.verts, collar.tris}};
+    in.ref = &ref;
+    in.refUbe = cylinder.verts;
+    in.skin = &skin;
+    FitReport report;
+    const auto out = SolveFit(in, report);
+    float worst = 0.0f;
+    for (std::size_t i = 0; i < collar.verts.size(); ++i) worst = std::max(worst, out[0][i].DistanceTo(collar.verts[i]));
+    CHECK(worst <= 1e-4f);
+}
+
+TEST(SolveFit_IdentityKeepsEveryPoint) {
+    const auto sphere = SphereMesh(10, 24, 48);
+    const auto ref = BodyOf(sphere);
+    const FitSkin skin{sphere.verts, sphere.tris, {}};
+    // Side by side, neither over the other: an inner cap 0.6 over the south pole, an outer cap 1.5 over the north pole.
+    // Near the poles the interpolated normals tilt away from the direction to the closest point: a target of foot
+    // point plus normal times h0 would move a point sideways although the UBE reference is the 3BA one.
+    const auto inner = Keep(SphereMesh(10.6f, 24, 48), [](const Vector3& v) { return v.z <= -3.0f; });
+    const auto outer = Keep(SphereMesh(11.5f, 24, 48), [](const Vector3& v) { return v.z >= 3.0f; });
+    FitInput in;
+    in.shapes = {{"inner", inner.verts, inner.tris}, {"outer", outer.verts, outer.tris}};
+    in.ref = &ref;
+    in.refUbe = sphere.verts;
+    in.skin = &skin;
+    FitReport report;
+    const auto out = SolveFit(in, report);
+    float outerMove = 0.0f;
+    for (std::size_t i = 0; i < outer.verts.size(); ++i) outerMove = std::max(outerMove, out[1][i].DistanceTo(outer.verts[i]));
+    // The inner cap sinks to kSolveGap along the reference normal under each point (the normal at its closest point).
+    const HeadSurface surface(skin.base, skin.tris);
+    float drift = 0.0f, sum = 0.0f;
+    for (std::size_t i = 0; i < inner.verts.size(); ++i) {
+        Vector3 n;
+        surface.Height(inner.verts[i], &n);
+        const auto d = out[0][i] - inner.verts[i];
+        drift = std::max(drift, (d - n * d.dot(n)).length());
+        sum += surface.Height(out[0][i]);
+    }
+    const float mean = sum / static_cast<float>(inner.verts.size());
+    CHECK(outerMove <= 1e-4f);
+    // The targets move along the normal only; the cap shrinks by 3.3% on its way down and shape keeping lets its points
+    // slide a little (measured 0.0039). Targets at foot point plus normal times kSolveGap drifted 0.013.
+    CHECK(drift <= 0.006f);
+    CHECK_NEAR(mean, kSolveGap, 0.05f);
+}
+
 TEST(SmoothSkin_KeepsOpenEdgesAndFlattensASpike) {
     auto grid = GridMesh(5, 1.0f, [](float, float) { return 0.0f; });
     grid.verts[2 * 5 + 2].z = 1.0f;  // the middle vertex, all its neighbours flat

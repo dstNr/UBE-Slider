@@ -508,7 +508,7 @@ float UVLayoutIoU(const UVLayout& a, const UVLayout& b, int res = 128);
 // Every point aims at its height over the skin (inner layers: kSolveGap), every shape keeps its form (ARAP). The choice
 // (Fit) and the report (FitReport) stand before ConvertOptions.
 inline constexpr float kSolveGap = 0.25f;         // target height of inner layers over the skin (as kLiftGap)
-inline constexpr float kInnerLayer = 1.0f;        // a shape whose mean |height| over the skin is below this is inner
+inline constexpr float kInnerLayer = 1.0f;        // a shape whose mean distance to the skin is below this is inner
 inline constexpr float kBindFull = 1.0f;          // a point binds fully to the skin up to this distance
 inline constexpr float kBindReach = 6.0f;         // and not at all from this distance on: shape keeping carries it
 inline constexpr int kMaxSteps = 50;              // local/global steps per solve
@@ -566,7 +566,9 @@ struct FitInput {
 // factorization is kept across solves while its diagonal stays the same.
 class FitSolver {
 public:
-    // Points closer than kSeamDistance (across shapes, or doubled inside one) are joined by a seam spring. Keeps a
+    // Every point binds to its closest point on the 3BA reference: its height along the normal there changes, its
+    // offset across the normal stays (a target in delta form); a point whose closest point lies on an open edge is not
+    // bound. Points closer than kSeamDistance (across shapes, or doubled inside one) are joined by a seam spring. Keeps a
     // copy of the zones (indices into the skin given to Solve; those beyond it are dropped). Throws
     // std::invalid_argument without a reference, reference triangles, or with a triangle index out of range.
     explicit FitSolver(const FitInput& in);
