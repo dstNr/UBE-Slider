@@ -137,6 +137,11 @@ namespace UBEComp::Logic {
     std::vector<TintMove> PlanTintMoves(std::span<const TintMaskRef> masks, std::span<const std::uint16_t> fromIndices,
                                         std::span<const std::uint16_t> toIndices, bool clearNonSkin);
 
+    // RaceSexMenu reads the race's tint assets in parallel to the player's tint list. The menu swap to the
+    // UBE face data is safe only if every player tint list (`listSizes`) has an entry per UBE tint asset;
+    // a list the engine built for the vanilla race (33-36 entries against 108) ends in a null read.
+    bool MenuSwapFits(std::span<const std::size_t> listSizes, std::size_t ubeAssets);
+
     // A player head part: its BGSHeadPart type and whether the new race may use it.
     struct HeadPartRef {
         std::uint32_t type = 0;

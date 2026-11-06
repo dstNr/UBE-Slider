@@ -709,6 +709,28 @@ bestätigt markiert ist.
 - Prüfpunkte im Spiel: Nach einem Vorab-Lauf steht bei diesen Rüstungen `up to date (ok), skipped`, keine
   `converted`-Zeile, kein Neuaufbau. DIAG zeigt den Stempel aus dem Vorab-Ordner.
 
+### 36. Absturz beim erneuten Öffnen von RaceMenu nach einem Rassenwechsel (eingebaut 2026-11-06, e158431, im Spiel ungetestet)
+
+- Absturz am 2026-11-06 um 16:21:45:
+  - Ort: `SkyrimSE.exe+095A263` (`mov ebx,[rdx+8]`, rdx=0) in RaceSexMenu, Kategorie „Complexion“, RBX=DaedraSeducerRace.
+  - Davor im Log: „RaceMenu shows the UBE face data“.
+- Ursache, aus den Registern abgeleitet:
+  - Die Disassemblierung ist nicht möglich, weil die exe auf der Platte verschlüsselt ist.
+  - Beim Öffnen tauscht TintSwap die Gesichtsdaten der Rasse gegen die der UBE-Rasse.
+  - RaceSexMenu liest deren Tint-Assets parallel zur Tint-Liste des Spielers.
+  - Nach einem Rassenwechsel im Menü baut die Engine diese Liste für die Vanilla-Rasse. Vanilla-Rassen haben 33–36 Tints, UBE-Rassen 108.
+  - Bei Index 33 ist die Maske null. Passend dazu: RCX=33, R10=108.
+  - Betroffen ist jede Rasse. TintSwap gibt es seit 2026-10-07, der Fehler kommt also nicht aus v19 oder v20.
+- Fix (`plugin/TintSwap.cpp` `SwapForMenu`, `Logic::MenuSwapFits`):
+  - Getauscht wird nur noch, wenn jede Tint-Liste des Spielers mindestens so viele Einträge hat wie die UBE-Rasse Tint-Assets.
+  - Sonst bleiben die Vanilla-Listen, und das Log meldet: „player tint list built for … RaceMenu lists stay vanilla“.
+  - Test `MenuSwapFits_EveryTintListCoversTheUbeAssets`.
+- Offen: Die Tint-Liste ins UBE-Layout umbauen, damit RaceMenu auch nach einem Rassenwechsel die UBE-Tints zeigt.
+- Prüfpunkte:
+  - UBE an, im Menü die Rasse wechseln (eigene Rasse und eine Vanilla-Rasse), das Menü dreimal schließen und wieder öffnen.
+  - Erwartet: kein Absturz und die neue Warnzeile im Log.
+  - Gegenprobe: Speichern und Laden, dann RaceMenu öffnen.
+
 ## Nützliche Befehle
 
 ```

@@ -293,6 +293,10 @@ namespace UBEComp::Logic {
         return std::ranges::equal(code, pattern, [](std::uint8_t b, std::int16_t p) { return p < 0 || b == p; });
     }
 
+    bool MenuSwapFits(std::span<const std::size_t> listSizes, std::size_t ubeAssets) {
+        return !listSizes.empty() && std::ranges::all_of(listSizes, [&](std::size_t n) { return n >= ubeAssets; });
+    }
+
     std::vector<TintMove> PlanTintMoves(std::span<const TintMaskRef> masks, std::span<const std::uint16_t> fromIndices,
                                         std::span<const std::uint16_t> toIndices, bool clearNonSkin) {
         std::vector<TintMove> plan(masks.size());
