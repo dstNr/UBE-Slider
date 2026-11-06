@@ -230,6 +230,12 @@ std::vector<Vector3> SurfaceSamples(const std::vector<Vector3>& verts, const std
 // they left the crotch open under every armor with a full 3BA body (Gotha Rensa).
 void FollowCounterparts(const std::vector<Vector3>& pos, const std::vector<bool>& only, std::vector<bool>& drop);
 
+// The partition slots of the spliced UBE body (`ube`, in order). The engine draws a partition only when its slot is in
+// the ARMA: one the replaced 3BA body did not have (`old`) takes `main`, the replaced body's largest. UBE's pelvis
+// partition 53, which only the naked UBE ARMA lists, left black holes beside revealing pants (Gotha Rensa).
+std::vector<std::uint16_t> AdoptPartitionSlots(const std::vector<std::uint16_t>& ube, const std::vector<std::uint16_t>& old,
+                                               std::uint16_t main);
+
 // Bone weights of one vertex by bone name.
 using BoneWeights = std::vector<std::pair<std::string, float>>;
 // An armor vertex's weights with the body bones (isBody) taken from `body`: the share the body bones had stays, split

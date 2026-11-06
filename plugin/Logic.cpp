@@ -118,6 +118,29 @@ namespace UBEComp::Logic {
                e->materialSize != now.materialSize || e->materialMtime != now.materialMtime;
     }
 
+    bool UpToDate(std::span<const ManifestEntry* const> known, const ManifestEntry& current) {
+        return std::ranges::any_of(known, [&](const ManifestEntry* e) { return e && !NeedsConversion(e, current); });
+    }
+
+    std::vector<std::string> PrebuildTasks(const std::vector<ManifestEntry>& game, const std::vector<ManifestEntry>& own) {
+        std::vector<std::string> tasks;
+        for (const auto* list : {&game, &own})
+            for (const auto& e : *list)
+                if (auto mesh = RequestedMesh(e.output); mesh && std::ranges::find(tasks, *mesh) == tasks.end())
+                    tasks.push_back(std::move(*mesh));
+        return tasks;
+    }
+
+    std::optional<std::string> RequestedMesh(std::string_view output) {
+        const std::string_view prefix = "!ubegen\\";
+        if (output.size() <= prefix.size() + 4 || Lower(output.substr(0, prefix.size())) != prefix) return std::nullopt;
+        const std::string rest(output.substr(prefix.size()));
+        if (!Lower(rest).ends_with(".nif")) return std::nullopt;
+        const auto low = Lower(rest);
+        if (low.ends_with("_0.nif") || low.ends_with("_1.nif")) return ProjectKeyForMesh(rest) + "_1.nif";
+        return rest;
+    }
+
     std::string ProjectKey(std::string_view outputPath, std::string_view outputFile) {
         return StripMeshes(Lower(std::string(outputPath) + "\\" + std::string(outputFile)));
     }

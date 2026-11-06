@@ -137,6 +137,20 @@ namespace {
             srcShape = FindShape(dataNif, part.shape);
         }
         if (!srcShape) throw std::runtime_error("UBE shape missing: " + part.shape);
+        // The replaced body's partition slots: the engine draws only the slots the armor's ARMA lists.
+        std::vector<std::uint16_t> oldSlots;
+        std::uint16_t mainSlot = 32;
+        {
+            nifly::NiVector<nifly::BSDismemberSkinInstance::PartitionInfo> info;
+            std::vector<int> triParts;
+            if (nif.GetShapePartitions(old, info, triParts) && info.size() > 0) {
+                std::vector<std::size_t> count(info.size());
+                for (const int p : triParts)
+                    if (p >= 0 && static_cast<std::size_t>(p) < count.size()) ++count[static_cast<std::size_t>(p)];
+                for (std::uint32_t i = 0; i < info.size(); ++i) oldSlots.push_back(info[i].partID);
+                mainSlot = oldSlots[static_cast<std::size_t>(std::ranges::max_element(count) - count.begin())];
+            }
+        }
         auto* shape = nif.CloneShape(srcShape, part.shape, src);
         if (!shape) throw std::runtime_error("cloning UBE shape failed: " + part.shape);
         TakePlace(nif, shape, old);
@@ -145,6 +159,20 @@ namespace {
         if (!dropped.empty()) {
             std::vector<std::uint16_t> idx(dropped.begin(), dropped.end());
             if (nif.DeleteVertsForShape(shape, idx)) throw std::runtime_error("cut removed the whole UBE shape: " + part.shape);
+        }
+        {
+            nifly::NiVector<nifly::BSDismemberSkinInstance::PartitionInfo> info;
+            std::vector<int> triParts;
+            if (nif.GetShapePartitions(shape, info, triParts)) {
+                std::vector<std::uint16_t> slots;
+                for (std::uint32_t i = 0; i < info.size(); ++i) slots.push_back(info[i].partID);
+                const auto adopted = AdoptPartitionSlots(slots, oldSlots, mainSlot);
+                if (adopted != slots) {
+                    for (std::uint32_t i = 0; i < info.size(); ++i) info[i].partID = adopted[i];
+                    nif.SetShapePartitions(shape, info, triParts);
+                    nif.UpdateSkinPartitions(shape);
+                }
+            }
         }
 
         TriShape ts{part.shape, {}};
@@ -230,6 +258,13 @@ std::unique_ptr<Assets> LoadAssets(const std::vector<std::filesystem::path>& roo
     for (auto& v : moved) v += ReshapeOffset(a->ref, a->refIndex, a->ref.sliders.at(a->refSlider), a->refSign, v, ConvertOptions{}.k);
     a->refSurface = PointIndex(SurfaceSamples(moved, a->ref.tris));
     return a;
+}
+
+std::vector<std::uint16_t> AdoptPartitionSlots(const std::vector<std::uint16_t>& ube, const std::vector<std::uint16_t>& old,
+                                               std::uint16_t main) {
+    std::vector<std::uint16_t> out;
+    for (const auto slot : ube) out.push_back(std::ranges::find(old, slot) != old.end() ? slot : main);
+    return out;
 }
 
 void FollowCounterparts(const std::vector<Vector3>& pos, const std::vector<bool>& only, std::vector<bool>& drop) {

@@ -20,6 +20,7 @@ add_library(ubeconv STATIC
     core/Figure.cpp
     core/HeadFit.cpp
     plugin/Logic.cpp
+    plugin/Pipeline.cpp
 )
 target_include_directories(ubeconv PUBLIC core plugin)
 target_link_libraries(ubeconv PUBLIC nifly PRIVATE nanoflann::nanoflann tinyxml2::tinyxml2)
@@ -33,6 +34,7 @@ add_executable(ubeconv-tests
     tests/test_mesh.cpp
     tests/test_convert.cpp
     tests/test_logic.cpp
+    tests/test_pipeline.cpp
     tests/test_uvmatch.cpp
     tests/test_figure.cpp
     tests/test_headfit.cpp
@@ -40,7 +42,7 @@ add_executable(ubeconv-tests
 target_link_libraries(ubeconv-tests PRIVATE ubeconv)
 add_test(NAME ubeconv-tests COMMAND ubeconv-tests)
 
-add_executable(ubeconv-cli cli/main.cpp cli/dryrun.cpp cli/morphs.cpp)
+add_executable(ubeconv-cli cli/main.cpp cli/dryrun.cpp cli/prebuild.cpp cli/morphs.cpp)
 target_link_libraries(ubeconv-cli PRIVATE ubeconv)
 if (MSVC)
     target_compile_options(ubeconv-cli PRIVATE /permissive- /Zc:preprocessor /utf-8)

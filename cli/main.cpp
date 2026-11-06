@@ -21,6 +21,7 @@
 using namespace ubeconv;
 
 int DryRun(int argc, char** argv);  // dryrun.cpp
+int Prebuild(int argc, char** argv);  // prebuild.cpp
 int Morphs(int argc, char** argv);  // morphs.cpp
 
 namespace {
@@ -83,6 +84,8 @@ namespace {
                      "  ubeconv-cli clip --root <dir> [--root ...] <a.nif> [<b.nif>]\n"
                      "  ubeconv-cli dryrun --mo2 <instance> --profile <name> --data <game Data> --out <dir>"
                      " [--extra <Data-like dir> ...] [--limit N] [--only <path part>]\n"
+                     "  ubeconv-cli prebuild --mo2 <instance> --profile <name> --data <game Data> --out <mod folder>"
+                     " [--list <file>] [--only <project key part>] [--force]\n"
                      "  ubeconv-cli morphs --mo2 <instance> --profile <name> --data <game Data> --out <csv>"
                      " [--extra <dir> ...] [--reg R] [--min L] [--max H] [--preset <xml> [--weight W] [--refit]]\n"
                      "      with --preset: --out gets that preset converted to UBE, for morphclip\n");
@@ -825,6 +828,7 @@ int main(int argc, char** argv) {
         if (cmd == "headfit") return HeadFitCmd(args);
         if (cmd == "expressions") return ExpressionsCmd(args);
         if (cmd == "dryrun") return DryRun(argc, argv);
+        if (cmd == "prebuild") return Prebuild(argc, argv);
         if (cmd == "morphs") return Morphs(argc, argv);
         return Usage();
     } catch (const std::exception& e) {
