@@ -354,28 +354,36 @@ struct FitSolver::Impl {
     }
 
     // The skin point a held point stands on: where its soft target `t`, moved along its reference normal `dir`, reaches
-    // the skin, and the normal it is held along. Sphere tracing: a step of the distance never crosses the skin.
+    // the skin, and the normal it is held along. Sphere tracing, at most kTraceSteps steps: a step of the distance never
+    // crosses the skin.
     // - Outside the skin: in along -dir, held along `dir`. The closest skin point flips between the two walls of a
-    //   crease (the midline, the spine), and the walls' normals pull the points of a thin part apart.
+    //   crease (the midline, the spine), and the walls' normals pull the points of a thin part apart. A trace that does
+    //   not reach the skin (it runs past an open edge, or along a steep skin it closes in too slowly) falls back to the
+    //   closest skin point of `t` and its normal: held from where it stopped, the point would stand off the skin.
     // - Inside: out along dir, held along the skin normal at the foot. From deep under a bump the closest skin point
     //   slides sideways and the held cloth stretches (tripled over a test bump).
+    static constexpr int kTraceSteps = 16;
     static void FootOf(const HeadSurface& surface, const FitSkin& skin, Vector3 t, const Vector3& dir, Vector3& foot,
                        Vector3& normal, std::uint32_t& tri) {
         if (surface.Height(t) > kStepTolerance) {
-            for (int step = 0; step < 16; ++step) {
-                const float h = surface.Height(t);
-                if (!(h > kStepTolerance)) break;  // on the skin, in it, or over an open edge
-                t -= dir * h;
+            auto s = t;
+            float h = surface.Height(s);
+            for (int step = 0; step < kTraceSteps && h > kStepTolerance; ++step) {
+                s -= dir * h;
+                h = surface.Height(s);
             }
-            foot = t;
-            normal = dir;
-            tri = surface.Bind(t, 0.0f, 1.0f).tri;
-            return;
-        }
-        for (int step = 0; step < 16; ++step) {
-            const float h = surface.Height(t);
-            if (!(h < -kStepTolerance)) break;  // out, on the skin, or over an open edge
-            t += dir * -h;
+            if (!std::isnan(h) && !(h > kStepTolerance)) {  // reached the skin
+                foot = s;
+                normal = dir;
+                tri = surface.Bind(s, 0.0f, 1.0f).tri;
+                return;
+            }
+        } else {
+            for (int step = 0; step < kTraceSteps; ++step) {
+                const float h = surface.Height(t);
+                if (!(h < -kStepTolerance)) break;  // out, on the skin, or over an open edge
+                t += dir * -h;
+            }
         }
         surface.Height(t, &normal);
         const auto b = surface.Bind(t, 0.0f, 1.0f);
@@ -734,6 +742,7 @@ std::vector<std::vector<Vector3>> FitSolver::Solve(const std::vector<Vector3>& r
     report = Measure(refUbe, skin, out);
     report.iterations = iterations;
     report.activeRounds = rounds;
+    report.held = static_cast<std::size_t>(std::ranges::count_if(hard, [](const auto& a) { return a.on; }));
     report.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
     return out;
 }

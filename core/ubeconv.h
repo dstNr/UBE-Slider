@@ -185,6 +185,7 @@ struct FitReport {
     // original, over an open skin edge, or whose closest skin triangle is cut (FitSkin::gone) do not count.
     std::size_t inside = 0;
     int iterations = 0, activeRounds = 0;  // local/global steps in all; re-solves for new points in the active set
+    std::size_t held = 0;                  // points in the active set at the end (held hard)
     // Distance from the target along the reference normal (outside zones |h - target h|); |len/len0 - 1|.
     float meanHeightError = 0, meanStretch = 0, maxStretch = 0;
     double ms = 0;

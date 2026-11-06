@@ -403,8 +403,9 @@ TEST(SolveFit_SeamStaysClosed) {
     float widest = 0.0f;
     for (const auto& [i, j] : pairs) widest = std::max(widest, out[0][i].DistanceTo(out[1][j]));
     CHECK(widest < kSeamDistance);
-    // The seam settles at kSolveGap: the outer half rises with its inner partner (a negative drop). The layer rule must
-    // not lift the outer point kLayerGap over its own partner: that ratchets the seam up by kLayerGap each active round.
+    // The seam settles at kSolveGap (measured 0.2500): the outer half rises with its inner partner (a negative drop).
+    // The layer rule must not lift the outer point kLayerGap over its own partner: that ratchets the seam up by
+    // kLayerGap each active round.
     float highest = -INFINITY;
     for (const auto& [i, j] : pairs) highest = std::max(highest, surface.Height(out[1][j]));
     CHECK(highest < kSolveGap + kLayerGap);
@@ -681,6 +682,13 @@ TEST(SolveFit_PinInACreaseDoesNotTear) {
     CHECK(report.activeRounds > 0);
     CHECK(report.inside == 0);
     CHECK(report.maxStretch < 0.5f);
+    // The blade was held: the layer rule holds its bottom row over the plate. The plate alone holds as many of its own
+    // points as with the blade (a higher rank changes nothing beneath it), so the rest of the active set is the blade's.
+    in.shapes.pop_back();
+    FitReport plateOnly;
+    SolveFit(in, plateOnly);
+    CHECK(plateOnly.held > 0);
+    CHECK(report.held >= plateOnly.held + 2 * 17);  // at least the bottom row: both sheets, 17 columns
 }
 
 TEST(SolveFit_RejectsNonFinitePoints) {
@@ -936,6 +944,32 @@ TEST(SolveFit_DenseRegionDoesNotOutweighSparse) {
     };
     const float sparse = follows(1.0f), dense = follows(-1.0f);
     CHECK(sparse >= 0.9f * dense);
+}
+
+TEST(SolveFit_PinOnASteepSkinFallsBackToTheClosestPoint) {
+    // A flat reference (x from -20 to 0, lifted by kUp) and a real skin that is a wall 80 degrees steep, its normal
+    // pointing up and to -x. A loose inner point 0.1 over the reference aims at kSolveGap over it, straight above the
+    // wall by 1 (0.17 from it): it is held. Traced down along the reference normal, each step shrinks the gap by only
+    // cos 80, so 16 steps end 0.05 above the wall: held from there it stood 0.05 from the wall. The pin falls back to
+    // the closest skin point and its normal instead.
+    const auto flat = Shifted(GridMesh(21, 1.0f, [](float, float) { return kUp; }), Vector3(-20.0f, 0.0f, 0.0f));
+    const auto ref = BodyOf(flat);
+    const float slope = std::tan(80.0f * 3.14159265f / 180.0f);
+    auto wall = GridMesh(41, 0.25f, [&](float u, float) { return kUp - 0.75f + slope * (u - 5.0f) * 0.2f; });
+    for (auto& v : wall.verts) v.x = -12.0f + 0.2f * v.x;  // u from 0 to 10 -> x from -12 to -10
+    const FitSkin skin{wall.verts, wall.tris, {}};
+    const Vector3 point(-11.0f, 5.0f, kUp + 0.1f);
+    const HeadSurface surface(skin.base, skin.tris);
+    CHECK_NEAR(surface.Height(point + Vector3(0.0f, 0.0f, 0.15f)), std::cos(80.0f * 3.14159265f / 180.0f), 0.01f);
+    FitInput in;
+    in.shapes = {{"point", {point}, {}}};
+    in.ref = &ref;
+    in.refUbe = flat.verts;
+    in.skin = &skin;
+    FitReport report;
+    const auto out = SolveFit(in, report);
+    CHECK(report.held == 1);
+    CHECK_NEAR(surface.Height(out[0][0]), kSolveGap, 0.01f);
 }
 
 namespace {
