@@ -127,7 +127,7 @@ struct FitSolver::Impl {
     struct ShapeInfo {
         std::size_t offset = 0, count = 0;  // into the concatenated points
         float meanH0 = 0.0f;
-        bool inner = false;  // mean distance to the 3BA reference below kInnerLayer: aims at kSolveGap
+        bool inner = false;  // mean distance to the 3BA reference below kInnerLayer: at least kSolveGap over the skin
         int rank = -1;       // layer by mean h0, ascending, among the shapes with points; -1: no points
     };
     struct Edge {
@@ -168,7 +168,7 @@ struct FitSolver::Impl {
     // never comes into the active set.
     bool Hidden(std::size_t i) const { return points[i].h0 < -kLiftDepth; }
 
-    // Per point: aims at its own height h0, not kSolveGap. Hidden points, and points whose own place over `refUbe`
+    // Per point: aims at its own height h0, even under kSolveGap. Hidden points, and points whose own place over `refUbe`
     // lies over skin the outfit cut away: no skin is shown there to keep them off.
     std::vector<char> OwnHeight(const std::vector<Vector3>& refUbe, const std::vector<Vector3>& normals,
                                 const FitSkin& skin, const HeadSurface& surface) const {
@@ -201,15 +201,17 @@ struct FitSolver::Impl {
         return t;
     }
 
-    // The target height over the skin per point. Points of inner shapes aim at kSolveGap. Points of outer shapes keep
-    // their height over the layer beneath: h0 minus the drop (h0 - target height) of the inner point under them (0
-    // without one), averaged kDropSmooth times over the 1-ring so the drop has no steps. A drop taken from a seam
-    // partner stays as it is and outer seam partners share theirs, so seams are not torn. Points that keep their own
-    // height (`own`) aim at h0 and drop nothing.
+    // The target height over the skin per point. Points of inner shapes keep their height h0, but no less than
+    // kSolveGap. Points of outer shapes keep their height over the layer beneath: h0 minus the drop (h0 - target
+    // height, so 0 or a rise where kSolveGap lifts) of the inner point under them (0 without one), averaged kDropSmooth
+    // times over the 1-ring so the drop has no steps. A drop taken from a seam partner stays as it is and outer seam
+    // partners share theirs, so seams are not torn. Points that keep their own height (`own`) aim at h0 and drop
+    // nothing.
     std::vector<float> TargetHeights(const std::vector<char>& own) const {
         const auto inner = [&](std::size_t i) { return shapes[points[i].shape].inner; };
         std::vector<float> heights(points.size());
-        for (std::size_t i = 0; i < points.size(); ++i) heights[i] = inner(i) && !own[i] ? kSolveGap : points[i].h0;
+        for (std::size_t i = 0; i < points.size(); ++i)
+            heights[i] = inner(i) && !own[i] ? std::max(points[i].h0, kSolveGap) : points[i].h0;
         const auto free = [&](std::size_t i) { return !inner(i) && !own[i] && !underSeam[i]; };
         std::vector<float> drop(points.size(), 0.0f);
         for (std::size_t i = 0; i < points.size(); ++i)

@@ -83,7 +83,8 @@ TEST(SolveFit_InnerLayerSitsAtTheGap) {
     const auto sphere = SphereMesh(10, 24, 48);
     const auto ref = BodyOf(sphere);
     const FitSkin skin{sphere.verts, sphere.tris, {}};
-    const auto cloth = SphereMesh(10.6f, 24, 48);
+    // An inner layer closer to the skin than kSolveGap rises to it. One at 10.6 kept its height (0.6) instead.
+    const auto cloth = SphereMesh(10.1f, 24, 48);
     FitInput in;
     in.shapes = {{"cloth", cloth.verts, cloth.tris}};
     in.ref = &ref;
@@ -92,9 +93,91 @@ TEST(SolveFit_InnerLayerSitsAtTheGap) {
     FitReport report;
     const auto out = SolveFit(in, report);
     const HeadSurface surface(skin.base, skin.tris);
-    float sum = 0.0f;
-    for (const auto& p : out[0]) sum += surface.Height(p);
-    CHECK_NEAR(sum / static_cast<float>(out[0].size()), kSolveGap, 0.05f);
+    float sum = 0.0f, drift = 0.0f;
+    for (std::size_t i = 0; i < cloth.verts.size(); ++i) {
+        Vector3 n;
+        surface.Height(cloth.verts[i], &n);
+        const auto d = out[0][i] - cloth.verts[i];
+        drift = std::max(drift, (d - n * d.dot(n)).length());
+        sum += surface.Height(out[0][i]);
+    }
+    CHECK_NEAR(sum / static_cast<float>(out[0].size()), kSolveGap, 0.01f);
+    // The targets move along the reference normal only (delta form): the points rise without sliding sideways.
+    CHECK(drift <= 0.006f);
+}
+
+TEST(SolveFit_InnerPointUnderTheGapRisesToIt) {
+    const auto sphere = SphereMesh(10, 24, 48);
+    const auto ref = BodyOf(sphere);
+    const FitSkin skin{sphere.verts, sphere.tris, {}};
+    // Loose points (one inner shape, no triangles) 0.1 over skin vertices of three rings: kSolveGap is the least
+    // height, so each rises to it and no further.
+    std::vector<Vector3> points;
+    for (const int ring : {3, 8, 14})
+        for (const int j : {0, 7, 20}) {
+            const auto& v = sphere.verts[2 + (ring - 1) * 48 + j];
+            points.push_back(v * (10.1f / 10.0f));
+        }
+    FitInput in;
+    in.shapes = {{"points", points, {}}};
+    in.ref = &ref;
+    in.refUbe = sphere.verts;
+    in.skin = &skin;
+    FitReport report;
+    const auto out = SolveFit(in, report);
+    const HeadSurface surface(skin.base, skin.tris);
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        CHECK_NEAR(surface.Height(points[i]), 0.1f, 1e-3f);
+        CHECK_NEAR(surface.Height(out[0][i]), kSolveGap, 1e-3f);
+    }
+}
+
+namespace {
+    // The cap z >= 6 of a sphere of radius 10.55, embossed around the pole by up to 0.4 (a cosine bump of radius 5
+    // around the z axis): an inner sheet (mean height about 0.6) with a relief.
+    Mesh Embossed() {
+        auto cap = Keep(SphereMesh(10.55f, 24, 48), [](const Vector3& v) { return v.z >= 6.0f; });
+        for (auto& v : cap.verts) {
+            const float r = std::hypot(v.x, v.y);
+            if (r >= 5.0f) continue;
+            const float bump = 0.2f * (1.0f + std::cos(3.14159265f * r / 5.0f));
+            v = v * ((v.length() + bump) / v.length());
+        }
+        return cap;
+    }
+}  // namespace
+
+TEST(SolveFit_InnerShapeKeepsItsRelief) {
+    const auto sphere = SphereMesh(10, 24, 48);
+    const auto ref = BodyOf(sphere);
+    const FitSkin skin{sphere.verts, sphere.tris, {}};
+    const auto sheet = Embossed();
+    FitInput in;
+    in.shapes = {{"sheet", sheet.verts, sheet.tris}};
+    in.ref = &ref;
+    in.refUbe = sphere.verts;
+    in.skin = &skin;
+    FitReport report;
+    const auto out = SolveFit(in, report);
+    const HeadSurface surface(skin.base, skin.tris);
+    const auto relief = [&](const std::vector<Vector3>& p, float* mean) {
+        float lo = INFINITY, hi = -INFINITY, sum = 0.0f;
+        for (const auto& v : p) {
+            const float h = surface.Height(v);
+            lo = std::min(lo, h);
+            hi = std::max(hi, h);
+            sum += h;
+        }
+        if (mean) *mean = sum / static_cast<float>(p.size());
+        return hi - lo;
+    };
+    float mean = 0.0f;
+    const float before = relief(sheet.verts, &mean);
+    CHECK(before >= 0.3f);
+    CHECK(mean > 0.5f && mean < kInnerLayer);  // an inner shape
+    // Aiming at kSolveGap flattened the relief: the bump sank with the sheet.
+    CHECK_NEAR(relief(out[0], nullptr), before, 0.02f);
+    CHECK(report.maxStretch < 0.05f);
 }
 
 TEST(SolveFit_IsolatedFarPointStays) {
@@ -151,9 +234,9 @@ TEST(SolveFit_KeepsLayerOrder) {
     const auto sphere = SphereMesh(10, 24, 48);
     const auto ref = BodyOf(sphere);
     const FitSkin skin{sphere.verts, sphere.tris, {}};
-    // Both inner, so both aim at kSolveGap: only the layer order keeps them apart.
-    const auto under = SphereMesh(10.3f, 24, 48);
-    const auto over = SphereMesh(10.5f, 24, 48);
+    // Both inner and under kSolveGap, so both rise to it: only the layer order keeps them apart.
+    const auto under = SphereMesh(10.1f, 24, 48);
+    const auto over = SphereMesh(10.2f, 24, 48);
     FitInput in;
     in.shapes = {{"over", over.verts, over.tris}, {"under", under.verts, under.tris}};
     in.ref = &ref;
@@ -175,11 +258,11 @@ TEST(SolveFit_AbuttingPiecesOfOneLayerHaveNoStep) {
     const auto sphere = SphereMesh(10, 24, 48);
     const auto ref = BodyOf(sphere);
     const FitSkin skin{sphere.verts, sphere.tris, {}};
-    // One cap cut along x = 0 into two pieces that share the border column, started 0.03 apart (< kLayerGap): one
-    // layer, so neither piece is lifted over the other.
+    // One cap cut along x = 0 into two pieces that share the border column, started 0.03 apart (< kLayerGap) and both
+    // under kSolveGap, so both rise to it: one layer, so neither piece is lifted over the other.
     const auto cap = [](const Vector3& v) { return v.z >= 5.0f; };
-    const auto left = Keep(SphereMesh(10.3f, 24, 48), [&](const Vector3& v) { return cap(v) && v.x <= 0.01f; });
-    const auto right = Keep(SphereMesh(10.33f, 24, 48), [&](const Vector3& v) { return cap(v) && v.x >= -0.01f; });
+    const auto left = Keep(SphereMesh(10.1f, 24, 48), [&](const Vector3& v) { return cap(v) && v.x <= 0.01f; });
+    const auto right = Keep(SphereMesh(10.13f, 24, 48), [&](const Vector3& v) { return cap(v) && v.x >= -0.01f; });
     FitInput in;
     in.shapes = {{"right", right.verts, right.tris}, {"left", left.verts, left.tris}};
     in.ref = &ref;
@@ -205,11 +288,12 @@ TEST(SolveFit_LayerBesideIsNotBeneath) {
     const auto sphere = SphereMesh(10, 24, 48);
     const auto ref = BodyOf(sphere);
     const FitSkin skin{sphere.verts, sphere.tris, {}};
-    // Two inner pieces side by side on the cap, about 0.7 apart across the pole: the lower one (0.3) lies beside the
-    // higher one (0.6), not under it, so the higher one is not lifted to the lower one's height plus kLayerGap.
+    // Two inner pieces side by side on the cap, about 0.7 apart across the pole, both under kSolveGap, so both rise to
+    // it: the lower one (0.1) lies beside the higher one (0.2), not under it, so the higher one is not lifted to the
+    // lower one's height plus kLayerGap.
     const auto cap = [](const Vector3& v) { return v.z >= 5.0f; };
-    const auto low = Keep(SphereMesh(10.3f, 24, 48), [&](const Vector3& v) { return cap(v) && v.x > 0.3f; });
-    const auto high = Keep(SphereMesh(10.6f, 24, 48), [&](const Vector3& v) { return cap(v) && v.x < -0.3f; });
+    const auto low = Keep(SphereMesh(10.1f, 24, 48), [&](const Vector3& v) { return cap(v) && v.x > 0.3f; });
+    const auto high = Keep(SphereMesh(10.2f, 24, 48), [&](const Vector3& v) { return cap(v) && v.x < -0.3f; });
     FitInput in;
     in.shapes = {{"high", high.verts, high.tris}, {"low", low.verts, low.tris}};
     in.ref = &ref;
@@ -268,20 +352,20 @@ TEST(SolveFit_NoPushOverCutSkin) {
 }
 
 namespace {
-    // A band around a sphere at r = 10.4 (|z| <= 9.7), cut along x = 0 into two halves that both hold the two cut
-    // columns: these points are doubled. Half `a` stays at r = 10.4 (an inner layer); half `b` rises from 10.4 at the
-    // cut to 11.8 on +x, linear in the angle around z (mean height about 1.1: an outer layer).
+    // A band around a sphere at r = 10.1 (|z| <= 9.7), cut along x = 0 into two halves that both hold the two cut
+    // columns: these points are doubled. Half `a` stays at r = 10.1 (an inner layer under kSolveGap); half `b` rises
+    // from 10.1 at the cut to 12.1 on +x, linear in the angle around z (mean height about 1.1: an outer layer).
     struct Halves {
         Mesh a, b;
     };
     Halves SeamHalves() {
-        const auto sphere = SphereMesh(10.4f, 24, 64);
+        const auto sphere = SphereMesh(10.1f, 24, 64);
         const auto band = [](const Vector3& v) { return std::fabs(v.z) <= 9.7f; };
         Halves h{Keep(sphere, [&](const Vector3& v) { return band(v) && v.x <= 0.01f; }),
                  Keep(sphere, [&](const Vector3& v) { return band(v) && v.x >= -0.01f; })};
         for (auto& v : h.b.verts) {
             const float around = std::fabs(std::atan2(v.y, v.x)) / (3.14159265f / 2);  // 0 on +x, 1 at the cut
-            v = v * ((10.4f + 1.4f * std::clamp(1.0f - around, 0.0f, 1.0f)) / 10.4f);
+            v = v * ((10.1f + 2.0f * std::clamp(1.0f - around, 0.0f, 1.0f)) / 10.1f);
         }
         return h;
     }
@@ -300,8 +384,13 @@ TEST(SolveFit_SeamStaysClosed) {
     const auto sphere = SphereMesh(10, 24, 48);
     const auto ref = BodyOf(sphere);
     const FitSkin skin{sphere.verts, sphere.tris, {}};
-    // The inner half aims at kSolveGap, the outer half keeps its height: without the seam the cut opens by 0.15.
+    // The inner half rises from 0.1 to kSolveGap, the outer half keeps its height: without the seam the cut opens by
+    // 0.15.
     const auto [a, b] = SeamHalves();
+    const HeadSurface surface(skin.base, skin.tris);
+    float meanB = 0.0f;
+    for (const auto& v : b.verts) meanB += v.DistanceTo(v * (10.0f / v.length()));
+    CHECK(meanB / static_cast<float>(b.verts.size()) > kInnerLayer);  // `b` is an outer layer
     FitInput in;
     in.shapes = {{"a", a.verts, a.tris}, {"b", b.verts, b.tris}};
     in.ref = &ref;
@@ -314,20 +403,19 @@ TEST(SolveFit_SeamStaysClosed) {
     float widest = 0.0f;
     for (const auto& [i, j] : pairs) widest = std::max(widest, out[0][i].DistanceTo(out[1][j]));
     CHECK(widest < kSeamDistance);
-    // The seam settles between the halves' heights at the cut (0.25 and 0.4). The layer rule must not lift the outer
-    // point kLayerGap over its own partner: that ratchets the seam up by kLayerGap each active round.
-    const HeadSurface surface(skin.base, skin.tris);
+    // The seam settles at kSolveGap: the outer half rises with its inner partner (a negative drop). The layer rule must
+    // not lift the outer point kLayerGap over its own partner: that ratchets the seam up by kLayerGap each active round.
     float highest = -INFINITY;
     for (const auto& [i, j] : pairs) highest = std::max(highest, surface.Height(out[1][j]));
-    CHECK(highest < 0.4f);
+    CHECK(highest < kSolveGap + kLayerGap);
 }
 
 TEST(SolveFit_SeamInsideOneShapeStaysClosed) {
     const auto sphere = SphereMesh(10, 24, 48);
     const auto ref = BodyOf(sphere);
     const FitSkin skin{sphere.verts, sphere.tris, {}};
-    // Both halves as one shape whose cut columns are doubled (a UV seam): an inner layer (mean height about 0.75), so
-    // the flat half and the raised half are both pulled to kSolveGap and squeezed unlike each other.
+    // Both halves as one shape whose cut columns are doubled (a UV seam): an inner layer (mean height about 0.6), so
+    // the flat half rises to kSolveGap while the raised half keeps its height.
     const auto [a, b] = SeamHalves();
     Mesh one = a;
     const auto offset = static_cast<std::uint16_t>(a.verts.size());
@@ -426,7 +514,7 @@ TEST(SolveFit_IdentityKeepsEveryPoint) {
     const FitSkin skin{sphere.verts, sphere.tris, {}};
     // Side by side, neither over the other: an inner cap 0.6 over the south pole, an outer cap 1.5 over the north pole.
     // Near the poles the interpolated normals tilt away from the direction to the closest point: a target of foot
-    // point plus normal times h0 would move a point sideways although the UBE reference is the 3BA one.
+    // point plus normal times h0 would move a point sideways although the UBE reference is the 3BA one (delta form).
     const auto inner = Keep(SphereMesh(10.6f, 24, 48), [](const Vector3& v) { return v.z <= -3.0f; });
     const auto outer = Keep(SphereMesh(11.5f, 24, 48), [](const Vector3& v) { return v.z >= 3.0f; });
     FitInput in;
@@ -436,71 +524,72 @@ TEST(SolveFit_IdentityKeepsEveryPoint) {
     in.skin = &skin;
     FitReport report;
     const auto out = SolveFit(in, report);
-    float outerMove = 0.0f;
+    float innerMove = 0.0f, outerMove = 0.0f;
+    for (std::size_t i = 0; i < inner.verts.size(); ++i) innerMove = std::max(innerMove, out[0][i].DistanceTo(inner.verts[i]));
     for (std::size_t i = 0; i < outer.verts.size(); ++i) outerMove = std::max(outerMove, out[1][i].DistanceTo(outer.verts[i]));
-    // The inner cap sinks to kSolveGap along the reference normal under each point (the normal at its closest point).
-    const HeadSurface surface(skin.base, skin.tris);
-    float drift = 0.0f, sum = 0.0f;
-    for (std::size_t i = 0; i < inner.verts.size(); ++i) {
-        Vector3 n;
-        surface.Height(inner.verts[i], &n);
-        const auto d = out[0][i] - inner.verts[i];
-        drift = std::max(drift, (d - n * d.dot(n)).length());
-        sum += surface.Height(out[0][i]);
-    }
-    const float mean = sum / static_cast<float>(inner.verts.size());
+    // Inner shapes over kSolveGap keep their height as outer ones do. (Sinking to kSolveGap, the targets moved along
+    // the normal only and the cap's points drifted sideways by 0.0039.)
+    CHECK(innerMove <= 1e-4f);
     CHECK(outerMove <= 1e-4f);
-    // The targets move along the normal only; the cap shrinks by 3.3% on its way down and shape keeping lets its points
-    // slide a little (measured 0.0039). Targets at foot point plus normal times kSolveGap drifted 0.013.
-    CHECK(drift <= 0.006f);
-    CHECK_NEAR(mean, kSolveGap, 0.05f);
 }
 
 TEST(SolveFit_AttachmentRidesOnItsPlate) {
     const auto sphere = SphereMesh(10, 24, 48);
     const auto ref = BodyOf(sphere);
-    const FitSkin skin{sphere.verts, sphere.tris, {}};
-    // An inner plate 0.8 over the cap (sinks to kSolveGap) and an outer strip standing on it in the plane y = 0: its
-    // bottom row is the plate's meridian over the pole (rings 4 to 1 on -x, the pole, rings 1 to 4 on +x, seamed to the
-    // plate), its four rows above rise radially to 12.6 (mean height 1.7).
-    const auto full = SphereMesh(10.8f, 24, 48);
-    const auto plate = Keep(full, [](const Vector3& v) { return v.z >= 6.0f; });
-    Mesh strip;
-    constexpr int columns = 9, rows = 5;
-    for (int row = 0; row < rows; ++row)
-        for (int k = -4; k <= 4; ++k) {
-            const auto& bottom = k == 0 ? full.verts[0] : full.verts[2 + (std::abs(k) - 1) * 48 + (k < 0 ? 24 : 0)];
-            strip.verts.push_back(bottom * ((10.8f + 0.45f * static_cast<float>(row)) / 10.8f));
-        }
-    const auto at = [](int row, int col) { return static_cast<std::uint16_t>(row * columns + col); };
-    for (int row = 0; row + 1 < rows; ++row)
-        for (int col = 0; col + 1 < columns; ++col) {
-            strip.tris.emplace_back(at(row, col), at(row, col + 1), at(row + 1, col + 1));
-            strip.tris.emplace_back(at(row, col), at(row + 1, col + 1), at(row + 1, col));
-        }
-    FitInput in;
-    in.shapes = {{"plate", plate.verts, plate.tris}, {"strip", strip.verts, strip.tris}};
-    in.ref = &ref;
-    in.refUbe = sphere.verts;
-    in.skin = &skin;
-    FitReport report;
-    const auto out = SolveFit(in, report);
-    const auto pairs = Doubled(plate.verts, strip.verts);
-    CHECK(pairs.size() == columns);
-    float widest = 0.0f;
-    for (const auto& [i, j] : pairs) widest = std::max(widest, out[0][i].DistanceTo(out[1][j]));
-    CHECK(widest < kSeamDistance);
-    CHECK(report.maxStretch < 0.3f);
-    // The strip's mean height over the plate where it stands, before and after.
+    const HeadSurface was(sphere.verts, sphere.tris);
+    // The UBE reference: the upper half grows, by up to 4 % at the pole, so plate and strip have to move with it.
+    std::vector<Vector3> ube;
+    for (const auto& v : sphere.verts) ube.push_back(v * (1.0f + 0.004f * std::max(0.0f, v.z)));
+    const FitSkin skin{ube, sphere.tris, {}};
     const HeadSurface surface(skin.base, skin.tris);
-    const auto over = [&](const std::vector<Vector3>& p, const std::vector<Vector3>& s) {
-        float onPlate = 0.0f, onStrip = 0.0f;
-        for (const auto& [i, j] : pairs) onPlate += surface.Height(p[i]);
-        for (const auto& v : s) onStrip += surface.Height(v);
-        return onStrip / static_cast<float>(s.size()) - onPlate / static_cast<float>(pairs.size());
-    };
-    const float before = over(plate.verts, strip.verts), after = over(out[0], out[1]);
-    CHECK_NEAR(after, before, 0.05f);  // measured 0.9000 -> 0.8998; aiming at its own height: 1.119, maxStretch 0.563
+    // An inner plate over the cap and an outer strip standing on it in the plane y = 0: its bottom row is the plate's
+    // meridian over the pole (rings 4 to 1 on -x, the pole, rings 1 to 4 on +x, seamed to the plate), its four rows
+    // above rise radially by 0.45 each. At 10.8 the plate keeps its height; at 10.15 it rises to kSolveGap, a drop of
+    // -0.1 that the strip follows. Either way the strip keeps its height over the plate.
+    for (const float radius : {10.8f, 10.15f}) {
+        const auto full = SphereMesh(radius, 24, 48);
+        const auto plate = Keep(full, [](const Vector3& v) { return v.z >= 6.0f; });
+        Mesh strip;
+        constexpr int columns = 9, rows = 5;
+        for (int row = 0; row < rows; ++row)
+            for (int k = -4; k <= 4; ++k) {
+                const auto& bottom = k == 0 ? full.verts[0] : full.verts[2 + (std::abs(k) - 1) * 48 + (k < 0 ? 24 : 0)];
+                strip.verts.push_back(bottom * ((radius + 0.45f * static_cast<float>(row)) / radius));
+            }
+        const auto at = [](int row, int col) { return static_cast<std::uint16_t>(row * columns + col); };
+        for (int row = 0; row + 1 < rows; ++row)
+            for (int col = 0; col + 1 < columns; ++col) {
+                strip.tris.emplace_back(at(row, col), at(row, col + 1), at(row + 1, col + 1));
+                strip.tris.emplace_back(at(row, col), at(row + 1, col + 1), at(row + 1, col));
+            }
+        FitInput in;
+        in.shapes = {{"plate", plate.verts, plate.tris}, {"strip", strip.verts, strip.tris}};
+        in.ref = &ref;
+        in.refUbe = ube;
+        in.skin = &skin;
+        FitReport report;
+        const auto out = SolveFit(in, report);
+        const auto pairs = Doubled(plate.verts, strip.verts);
+        CHECK(pairs.size() == columns);
+        float widest = 0.0f;
+        for (const auto& [i, j] : pairs) widest = std::max(widest, out[0][i].DistanceTo(out[1][j]));
+        CHECK(widest < kSeamDistance);
+        CHECK(report.maxStretch < 0.1f);  // measured 0.041 (10.8) and 0.052 (10.15)
+        // The plate's mean height over the skin, and the strip's mean height over the plate where it stands, before
+        // (over the 3BA reference) and after (over the UBE skin).
+        const auto mean = [](const HeadSurface& s, const std::vector<Vector3>& p) {
+            float sum = 0.0f;
+            for (const auto& v : p) sum += s.Height(v);
+            return sum / static_cast<float>(p.size());
+        };
+        const auto over = [&](const HeadSurface& s, const std::vector<Vector3>& p, const std::vector<Vector3>& q) {
+            float onPlate = 0.0f;
+            for (const auto& [i, j] : pairs) onPlate += s.Height(p[i]);
+            return mean(s, q) - onPlate / static_cast<float>(pairs.size());
+        };
+        CHECK_NEAR(mean(surface, out[0]), std::max(mean(was, plate.verts), kSolveGap), 0.02f);
+        CHECK_NEAR(over(surface, out[0], out[1]), over(was, plate.verts, strip.verts), 0.05f);  // measured 0.900 both
+    }
 }
 
 TEST(SolveFit_LevelPartsDoNotLiftEachOther) {
@@ -631,13 +720,13 @@ TEST(SmoothSkin_KeepsOpenEdgesAndFlattensASpike) {
 }
 
 TEST(SolveFit_BridgesAGrooveInAZone) {
-    // A wide shallow groove, depth 1 for |x - 10| < 3, across a 20 x 20 grid; the same surface as 3BA and UBE
-    // reference and as skin. A flat inner layer 0.25 over the grid. All lifted by `up`: the solver and HeadSurface
-    // orient normals by the sign of the volume to the origin, and at z = 0 the groove makes this open grid's volume
-    // negative (normals down, the cloth inside).
+    // A wide shallow groove, depth 1 for |x - 10| < 3, across a 20 x 20 grid: the UBE reference and the skin. The 3BA
+    // reference is the flat grid, and a flat inner layer lies 0.25 over it: keeping its height, it follows the groove
+    // down. All lifted by `up`: the solver and HeadSurface orient normals by the sign of the volume to the origin, and
+    // at z = 0 the groove makes this open grid's volume negative (normals down, the cloth inside).
     constexpr float up = 10.0f;
     const auto grooved = GridMesh(41, 0.5f, [](float x, float) { return up + (std::fabs(x - 10.0f) < 3.0f ? -1.0f : 0.0f); });
-    const auto ref = BodyOf(grooved);
+    const auto ref = BodyOf(GridMesh(41, 0.5f, [](float, float) { return up; }));
     const FitSkin skin{grooved.verts, grooved.tris, {}};
     CHECK(HeadSurface(skin.base, skin.tris).Height(Vector3(2, 10, up + 1)) > 0.0f);  // normals up
     const auto cloth = GridMesh(41, 0.5f, [](float, float) { return up + 0.25f; });

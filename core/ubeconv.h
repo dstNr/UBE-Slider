@@ -505,9 +505,9 @@ float UVLayoutIoU(const UVLayout& a, const UVLayout& b, int res = 128);
 
 // ---- Fit Solve ----
 // Armor fit by solving: all shapes of one outfit move from the 3BA reference body onto the UBE body in one system.
-// Every point aims at its height over the skin (inner layers: kSolveGap), every shape keeps its form (ARAP). The choice
-// (Fit) and the report (FitReport) stand before ConvertOptions.
-inline constexpr float kSolveGap = 0.25f;         // target height of inner layers over the skin (as kLiftGap)
+// Every point aims at its height over the skin (inner layers: at least kSolveGap), every shape keeps its form (ARAP).
+// The choice (Fit) and the report (FitReport) stand before ConvertOptions.
+inline constexpr float kSolveGap = 0.25f;         // minimum height of inner layers over the skin (as kLiftGap)
 inline constexpr float kInnerLayer = 1.0f;        // a shape whose mean distance to the skin is below this is inner
 inline constexpr float kBindFull = 1.0f;          // a point binds fully to the skin up to this distance
 inline constexpr float kBindReach = 6.0f;         // and not at all from this distance on: shape keeping carries it
@@ -568,8 +568,8 @@ class FitSolver {
 public:
     // Every point binds to its closest point on the 3BA reference: its height along the normal there changes, its
     // offset across the normal stays (a target in delta form); a point whose closest point lies on an open edge is not
-    // bound. Inner shapes aim at kSolveGap; outer shapes keep their height over the inner layer beneath them (they drop
-    // with it). Points closer than kSeamDistance (across shapes, or doubled inside one) are joined by a seam spring.
+    // bound. Inner shapes keep their height, but no less than kSolveGap; outer shapes keep their height over the inner
+    // layer beneath them (they rise with it). Points closer than kSeamDistance (across shapes, or doubled inside one) are joined by a seam spring.
     // Keeps a copy of the zones (indices into the skin given to Solve; those beyond it are dropped). Throws
     // std::invalid_argument without a reference, reference triangles, with a triangle index out of range or a point
     // that is not finite.
