@@ -3,6 +3,7 @@
 #include "ArmorSelect.h"
 #include "BodySwap.h"
 #include "Logic.h"
+#include "Pipeline.h"
 #include "Seh.h"
 #include "State.h"
 
@@ -40,15 +41,11 @@ namespace UBEComp::AutoConvert {
         fs::path g_data;  // Data folder; set before the worker starts
 
         // Worker thread only.
-        struct Project {
-            fs::path source;  // ShapeData nif
-            bool evidence = false;
-            std::vector<std::string> shapes;
-        };
         bool g_prepared = false;
         std::unique_ptr<const ubeconv::Assets> g_assets;
-        std::unordered_map<std::string, std::vector<Project>> g_projects;  // Logic::ProjectKey -> slider sets
+        Pipeline::ProjectIndex g_projects;
         std::vector<Logic::ManifestEntry> g_manifest;
+        std::vector<Logic::ManifestEntry> g_prebuild;  // UBEComp.prebuild.manifest of ubeconv-cli prebuild; read only
 
         fs::path Utf8Path(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
         fs::path MeshesDir() { return g_data / "meshes"; }
@@ -108,42 +105,23 @@ namespace UBEComp::AutoConvert {
 
         void IndexProjects(const fs::path& bodySlide) {
             std::size_t sets = 0, bad = 0;
-            std::error_code ec;
-            for (fs::directory_iterator it(bodySlide / "SliderSets", ec), end; !ec && it != end; it.increment(ec)) {
-                auto ext = it->path().extension().wstring();
-                std::ranges::transform(ext, ext.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
-                if (ext != L".osp") continue;
-                try {
-                    for (const auto& s : ubeconv::ReadOsp(it->path())) {
-                        std::vector<Logic::ShapeInfo> shapes;
-                        std::vector<std::string> names;
-                        for (const auto& sh : s.shapes) {
-                            shapes.push_back({sh.name, 0});
-                            names.push_back(sh.name);
-                        }
-                        std::vector<std::string> sliders;
-                        for (const auto& sl : s.sliders) sliders.push_back(sl.name);
-                        g_projects[Logic::ProjectKey(s.outputPath, s.outputFile)].push_back(
-                            {bodySlide / "ShapeData" / Utf8Path(s.dataFolder) / Utf8Path(s.sourceFile),
-                             Logic::Has3BAEvidence(shapes, sliders), std::move(names)});
-                        ++sets;
-                    }
-                } catch (...) {
-                    ++bad;
-                    logger::warn("AutoConvert: unreadable slider set skipped: {}", PathText(it->path()));
-                }
-            }
-            if (ec) logger::warn("AutoConvert: listing slider sets failed: {}", ec.message());
+            g_projects = Pipeline::IndexProjects({bodySlide}, sets, bad);
             logger::info("AutoConvert: {} slider sets indexed ({} projects), {} files unreadable", sets, g_projects.size(), bad);
         }
 
-        void LoadManifest() {
-            std::ifstream in(GenDir() / "UBEComp.manifest", std::ios::binary);
-            if (!in) return;
+        std::vector<Logic::ManifestEntry> ReadManifest(const fs::path& file) {
+            std::ifstream in(file, std::ios::binary);
+            if (!in) return {};
             std::stringstream text;
             text << in.rdbuf();
-            g_manifest = Logic::ParseManifest(text.str());
+            return Logic::ParseManifest(text.str());
+        }
+
+        void LoadManifest() {
+            g_manifest = ReadManifest(GenDir() / "UBEComp.manifest");
             logger::info("AutoConvert: manifest has {} entries", g_manifest.size());
+            g_prebuild = ReadManifest(GenDir() / "UBEComp.prebuild.manifest");
+            logger::info("AutoConvert: prebuild manifest has {} entries", g_prebuild.size());
         }
 
         void SaveManifest() {
@@ -231,37 +209,6 @@ namespace UBEComp::AutoConvert {
             LoadManifest();
             CheckZeroed();
             return true;
-        }
-
-        // The shapes of a loose nif; empty if missing or unreadable.
-        std::vector<Logic::ShapeInfo> LooseShapes(const fs::path& file) {
-            std::error_code ec;
-            if (!fs::is_regular_file(file, ec)) return {};
-            std::vector<Logic::ShapeInfo> shapes;
-            std::string error;
-            const bool read = Guarded(
-                [&] {
-                    nifly::NifFile nif;
-                    if (nif.Load(file) != 0) throw std::runtime_error("cannot load");
-                    for (auto* s : nif.GetShapes()) shapes.push_back({s->name.get(), s->GetNumVertices()});
-                },
-                error);
-            return read ? shapes : std::vector<Logic::ShapeInfo>{};
-        }
-
-        // The slider set that built this mesh (Logic::PickProject against the game mesh `built`).
-        const Project* PickProject(const std::string& key, const std::vector<Logic::ShapeInfo>& built) {
-            const auto it = g_projects.find(key);
-            if (it == g_projects.end()) return nullptr;
-            std::vector<Logic::ProjectCandidate> candidates;
-            for (const auto& p : it->second) {
-                std::error_code ec;
-                candidates.push_back({fs::is_regular_file(p.source, ec), p.evidence, p.shapes});
-            }
-            std::vector<std::string> names;
-            for (const auto& s : built) names.push_back(s.name);
-            const auto pick = Logic::PickProject(candidates, names);
-            return pick ? &it->second[*pick] : nullptr;
         }
 
         std::string LoadText(RE::BSResource::ErrorCode rc, bool model) {
@@ -396,138 +343,66 @@ namespace UBEComp::AutoConvert {
                 logger::warn("AutoConvert: unsupported mesh path, skipped: {}", meshText);
                 return;
             }
-            const auto gameShapes = LooseShapes(MeshesDir() / fs::path(mesh));
-            const auto* project = PickProject(Logic::ProjectKeyForMesh(Logic::StripPgDups(mesh)), gameShapes);
-            // Only projects for another body (CBBE) found, but the game mesh has a 3BA body: the 3BA project is hidden,
-            // e.g. by another mod's slider set file of the same name. Convert what the game shows.
-            if (project && !project->evidence && Logic::Has3BAEvidence(gameShapes, {})) {
-                logger::info("AutoConvert: {}: no 3BA BodySlide project found, converting the 3BA game mesh", meshText);
-                project = nullptr;
-            }
-            const auto source = project ? project->source : MeshesDir() / fs::path(mesh);
-            std::error_code ec;
-            if (!fs::is_regular_file(source, ec)) {
-                // Not recorded: the file may become loose later (v1 limit: no BSA reading).
-                logger::info("AutoConvert: source not loose: {} ({})", meshText, PathText(source));
-                return;
-            }
-            // Relative to Data: the manifest travels with a shared !UBEGen and must not carry the install path.
-            const auto relSource = source.lexically_relative(g_data);
-            Logic::ManifestEntry entry{outs->meshes.front(), PathText(relSource.empty() ? source : relSource), fs::file_size(source),
-                                       static_cast<std::uint64_t>(fs::last_write_time(source).time_since_epoch().count()),
-                                       kConverterVersion, false};
-            // From ShapeData the material comes from the game mesh, which a patcher (PGPatcher TruePBR) may have
-            // changed; a rebuild in BodySlide changes it too, and with it the zapped shapes.
-            fs::path material;
-            if (project) {
-                const auto game = MeshesDir() / fs::path(mesh);
-                if (fs::is_regular_file(game, ec)) {
-                    material = game;
-                    entry.materialSize = fs::file_size(game);
-                    entry.materialMtime = static_cast<std::uint64_t>(fs::last_write_time(game).time_since_epoch().count());
-                }
-            }
-            const auto it = std::ranges::find(g_manifest, entry.output, &Logic::ManifestEntry::output);
-            const bool outputsThere = std::ranges::all_of(outs->meshes, [](const std::string& m) { return CurrentFile(m).has_value(); });
-            const Logic::ManifestEntry* known = it == g_manifest.end() || (it->ok && !outputsThere) ? nullptr : &*it;
-            if (!Logic::NeedsConversion(known, entry)) {
-                logger::info("AutoConvert: {} up to date ({}), skipped", meshText, known->ok ? "ok" : "failed before");
-                return;
-            }
-
-            // Shapes for the "already UBE" and 3BA-evidence checks.
-            std::vector<Logic::ShapeInfo> shapes;
-            bool alreadyUbe = false;
-            std::string error;
-            const bool read = Guarded(
-                [&] {
-                    nifly::NifFile nif;
-                    if (nif.Load(source) != 0) throw std::runtime_error("cannot load " + PathText(source));
-                    for (auto* s : nif.GetShapes()) {
-                        shapes.push_back({s->name.get(), s->GetNumVertices()});
-                        std::string tex;
-                        nif.GetTextureSlot(s, tex, 0);
-                        // A body texture that is no built-in 3BA part is a UBE body (centroid irrelevant here).
-                        if (ubeconv::IsBodyTexture(tex) && ubeconv::ClassifyTexture(tex, 0.0f) == ubeconv::PartKind::Armor)
-                            alreadyUbe = true;
+            Pipeline::Env env;
+            env.resolve = [](const fs::path& rel) {
+                std::error_code ec;
+                return fs::is_regular_file(g_data / rel, ec) ? g_data / rel : fs::path();
+            };
+            env.list = [](const fs::path& relDir) {
+                std::vector<std::string> out;
+                std::error_code ec;
+                for (fs::directory_iterator it(g_data / relDir, ec), end; !ec && it != end; it.increment(ec)) {
+                    try {
+                        out.push_back(it->path().filename().string());
+                    } catch (...) {
                     }
-                },
-                error);
-            if (!read) {
-                logger::error("AutoConvert: {}: {}", meshText, error);
-                return Record(entry);
-            }
-            if (alreadyUbe) {
-                logger::info("AutoConvert: already UBE: {}", meshText);
-                return Record(entry);
-            }
-            if (!Logic::Has3BAEvidence(shapes, {}) && !(project && project->evidence)) {
-                if (!State::GetSettings().convertUnknown) {
-                    // Not recorded, so switching bConvertUnknown on later converts it.
-                    logger::info("AutoConvert: body unknown, not converted: {}", meshText);
-                    return;
                 }
-                logger::info("AutoConvert: no 3BA evidence, assumed 3BA: {}", meshText);
-            }
-
-            // The armor shapes the user's build kept; a zapped bra stays in the ShapeData.
-            std::vector<std::string> built;
-            if (!material.empty()) {
-                std::string ignored;
-                Guarded(
-                    [&] {
-                        nifly::NifFile nif;
-                        if (nif.Load(material) != 0) return;
-                        for (auto* s : nif.GetShapes()) built.push_back(s->name.get());
-                    },
-                    ignored);
-            }
-
-            // Fresh file names per conversion (Logic::StampedName): the engine keeps models and SKEE tri files by path
-            // for the session. An old tri on the rebuilt mesh, or a held old weight variant blended with the new one,
-            // stretches it into spikes.
-            const auto stamp = static_cast<std::uint64_t>(fs::file_time_type::clock::now().time_since_epoch().count());
-            std::vector<std::string> files;
-            for (const auto& m : outs->meshes) files.push_back(Logic::StampedName(m, stamp));
-            const auto triRel = Logic::StampedName(outs->tri, stamp);
-            const auto tri = MeshesDir() / triRel;
-            const auto first = MeshesDir() / files.front();
+                return out;
+            };
+            env.writeMeshes = MeshesDir();
+            env.assets = g_assets.get();
+            env.projects = &g_projects;
+            env.convertUnknown = State::GetSettings().convertUnknown;
+            const auto find = [&](const std::vector<Logic::ManifestEntry>& list) -> const Logic::ManifestEntry* {
+                const auto it = std::ranges::find(list, outs->meshes.front(), &Logic::ManifestEntry::output);
+                return it == list.end() ? nullptr : &*it;
+            };
+            const Logic::ManifestEntry* known[]{find(g_manifest), find(g_prebuild)};
             // The files of an earlier conversion, there since the game started (each project converts once per
             // session): the engine sees them, and keeps them if it cannot see the new ones.
             std::vector<std::optional<std::string>> before;
             for (const auto& m : outs->meshes) before.push_back(CurrentFile(m));
             const auto triBefore = CurrentFile(outs->tri);
-            ubeconv::ConvertReport report;
-            const auto removeTemps = [&] {
-                for (const auto& f : files) fs::remove(Tmp(MeshesDir() / f), ec);
-                fs::remove(Tmp(tri), ec);
-            };
-            // One conversion per weight variant: the spliced torso is the user's built one of that weight, so the neck
-            // seam meets the head. The .tri is the same for all.
-            for (std::size_t i = 0; i < files.size(); ++i) {
-                ubeconv::ConvertOptions options;
-                options.bodyTriPath = triRel;
-                options.builtTorso = BuiltTorso(outs->meshes[i].ends_with("_0.nif") ? 0 : 1);
-                options.armorShapes = built;
-                options.materialSource = material;
-                if (!Guarded([&] { report = ubeconv::Convert(*g_assets, source, Tmp(MeshesDir() / files[i]), Tmp(tri), options); }, error)) {
-                    removeTemps();
-                    logger::error("AutoConvert: {}: {}", meshText, error);
-                    return Record(entry);
-                }
+
+            auto r = Pipeline::ConvertMesh(env, mesh, known, false);
+            if (Pipeline::Recorded(r.outcome)) Record(r.entry);
+            switch (r.outcome) {
+                case Pipeline::Outcome::Converted: break;
+                case Pipeline::Outcome::UpToDate:
+                    logger::info("AutoConvert: {} up to date ({}), skipped", meshText, r.detail);
+                    return;
+                case Pipeline::Outcome::NotLoose:
+                    logger::info("AutoConvert: source not loose: {} ({})", meshText, r.detail);
+                    return;
+                case Pipeline::Outcome::AlreadyUbe:
+                    logger::info("AutoConvert: already UBE: {}", meshText);
+                    return;
+                case Pipeline::Outcome::Unknown3BA:
+                    logger::info("AutoConvert: body unknown, not converted: {}", meshText);
+                    return;
+                case Pipeline::Outcome::PublishFailed:
+                    logger::error("AutoConvert: {}: publishing failed: {}", meshText, r.detail);
+                    return;
+                default:
+                    logger::error("AutoConvert: {}: {}", meshText, r.detail);
+                    return;
             }
-            try {
-                fs::rename(Tmp(tri), tri);
-                for (std::size_t i = 1; i < files.size(); ++i) fs::rename(Tmp(MeshesDir() / files[i]), MeshesDir() / files[i]);
-                fs::rename(Tmp(first), first);
-            } catch (const std::exception& e) {
-                // Environmental (locked file, disk full): not recorded, retried next session.
-                removeTemps();
-                logger::error("AutoConvert: {}: publishing failed: {}", meshText, e.what());
-                return;
-            }
-            entry.ok = true;
-            Record(entry);
+            const auto& files = r.files;
+            const auto& triRel = r.tri;
+            const auto tri = MeshesDir() / triRel;
+            const auto first = MeshesDir() / files.front();
+            const auto& report = r.report;
+            if (!r.detail.empty()) logger::info("AutoConvert: {}: {}", meshText, r.detail);
             logger::info("AutoConvert: converted {} ({} shapes, {} with UBE body weights, {} body parts replaced, {} left out as in the "
                          "built mesh, {} with the material of the game mesh, {} without breast physics under a rigid armor) -> {}",
                          meshText, report.converted.size(), report.weighted.size(), report.replacedBody.size(), report.left.size(),
