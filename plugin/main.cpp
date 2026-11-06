@@ -85,12 +85,12 @@ namespace {
                 UBEComp::TintSwap::RegenerateFace();
             }
         } else if (m->type == SKSE::MessagingInterface::kSaveGame) {
-            UBEComp::Eyes::BeforeSave();  // catches its own exceptions
+            // Eyes needs no save window (STATUS.md item 39): the save stores the worn records' FormIDs, not their paths.
             UBEComp::TintSwap::BeforeSave();
         } else if (m->type == SKSE::MessagingInterface::kPreLoadGame) {
             UBEComp::TintSwap::RestoreMenuSwap();
             UBEComp::TintSwap::BeforeLoad();
-            // The save holds the original eye and brow parts; ReapplySkin gives the player the copies again.
+            // Records that carry UBE paths get their own back; ReapplySkin writes them again for the loaded player.
             try {
                 UBEComp::Eyes::Reset();
             } catch (...) {

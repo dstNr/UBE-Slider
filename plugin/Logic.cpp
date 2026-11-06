@@ -472,11 +472,16 @@ namespace UBEComp::Logic {
         return out;
     }
 
-    std::vector<PartChange> PlayerPartChanges(std::span<const WornPart> worn, bool useCopies) {
+    std::vector<PartChange> PlayerPartChanges(std::span<const PartState> parts) {
         std::vector<PartChange> out;
-        const auto from = useCopies ? WornPart::kCompatible : WornPart::kCopy;
-        for (std::size_t i = 0; i < worn.size(); ++i) {
-            if (worn[i] == from) out.push_back({i, useCopies ? PartSwap::kToCopy : PartSwap::kToOriginal});
+        for (std::size_t i = 0; i < parts.size(); ++i) {
+            const auto& p = parts[i];
+            const bool ube = p.worn && p.compatible && p.target;
+            if (ube && !(p.written && p.current)) {
+                out.push_back({i, PartPaths::kWrite});
+            } else if (!ube && p.written) {
+                out.push_back({i, PartPaths::kRestore});
+            }
         }
         return out;
     }

@@ -218,7 +218,8 @@ namespace UBEComp::BodySwap {
                 // so "lists the vanilla race" would accept the vanilla defaults RaceMenu installs on a race change.
                 const auto type = part->type.get();
                 const bool ubeOnly = type == RE::BGSHeadPart::HeadPartType::kFace || type == RE::BGSHeadPart::HeadPartType::kEyes;
-                // Compatible foreign eyes (Spec C) stay too, but only if valid for the new (vanilla) race.
+                // Compatible foreign and base-game eyes (Spec C, STATUS.md item 39) stay too, but only if valid for
+                // the new (vanilla) race.
                 const bool usable = !valid || valid->HasForm(ube) || (!ubeOnly && valid->HasForm(race)) ||
                                     (type == RE::BGSHeadPart::HeadPartType::kEyes && Eyes::UbeCompatible(part) &&
                                      valid && valid->HasForm(race));

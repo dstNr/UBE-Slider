@@ -813,14 +813,30 @@ TEST(UbeFaceTexture_UbeSetsStay) {
     CHECK(!IsUbeFaceTexture<int>(nullptr, true, u, ubeDefault));  // none is not a UBE set
 }
 
-TEST(PlayerPartChanges_CopiesOnlyWithTheUbeHead) {
-    using enum WornPart;
-    const std::array<WornPart, 4> worn{kOther, kCompatible, kCopy, kCompatible};
-    CHECK(PlayerPartChanges(worn, true) ==
-          (std::vector<PartChange>{{1, PartSwap::kToCopy}, {3, PartSwap::kToCopy}}));
-    CHECK(PlayerPartChanges(worn, false) == (std::vector<PartChange>{{2, PartSwap::kToOriginal}}));
-    const std::array<WornPart, 1> none{kOther};
-    CHECK(PlayerPartChanges(none, true).empty());
+// STATUS.md item 39: the worn compatible record carries the UBE paths itself (a CharGen preset stores it).
+TEST(PlayerPartChanges_WornCompatibleRecordsTakeTheUbePaths) {
+    using enum PartPaths;
+    // {worn, compatible, target, written, current}
+    const std::array<PartState, 5> parts{{
+        {true, true, true, false, false},   // chosen in RaceMenu or by a preset: write
+        {true, false, true, false, false},  // incompatible: stays
+        {true, true, true, true, true},     // already on the current target: nothing
+        {true, true, true, true, false},    // written for another target (race or sex change): write again
+        {false, true, true, false, false},  // compatible but not worn: stays
+    }};
+    CHECK(PlayerPartChanges(parts) == (std::vector<PartChange>{{0, kWrite}, {3, kWrite}}));
+}
+
+TEST(PlayerPartChanges_OwnPathsBackWhenNoLongerWornOrUbeOff) {
+    using enum PartPaths;
+    const std::array<PartState, 4> parts{{
+        {false, true, true, true, true},   // another part chosen: restore
+        {true, true, false, true, true},   // UBE off, male or beast form: restore
+        {true, true, false, false, false}, // never written: nothing to restore
+        {true, false, true, true, true},   // no longer compatible (not expected): restore
+    }};
+    CHECK(PlayerPartChanges(parts) == (std::vector<PartChange>{{0, kRestore}, {1, kRestore}, {3, kRestore}}));
+    CHECK(PlayerPartChanges({}).empty());
 }
 
 TEST(HideInRaceMenu_OnlyTheActiveHeadInTheLists) {

@@ -279,18 +279,26 @@ namespace UBEComp::Logic {
     // part the first default of its type. An invalid part without a default of its type stays.
     std::vector<std::size_t> HeadPartsToReplace(std::span<const HeadPartRef> current, std::span<const std::uint32_t> defaultTypes);
 
-    // STATUS.md item 32: the player wears copies of compatible foreign eyes and brows that use the UBE mesh; the
-    // records themselves stay untouched, so NPC heads keep mesh and TRI together.
-    enum class WornPart : std::uint8_t { kOther, kCompatible, kCopy };
-    enum class PartSwap : std::uint8_t { kToCopy, kToOriginal };
+    // STATUS.md item 39, replacing the runtime copies of item 32: while the player wears a compatible eye or brow record
+    // with the UBE head, the record itself carries the UBE target's model and TRI paths. The worn part then has a plugin
+    // FormID, so a CharGen preset stores the chosen part. Its own paths come back once she no longer wears it, UBE goes
+    // off or a save loads. NPCs without FaceGen wearing the same record see it on the UBE mesh meanwhile.
+    struct PartState {
+        bool worn = false;        // the player wears it
+        bool compatible = false;  // classified UBE-compatible (foreign, or base-game eyes for the player)
+        bool target = false;      // its kind has a UBE target now (UBE head, female, not in beast form)
+        bool written = false;     // it carries UBE paths now
+        bool current = false;     // written with the current target's paths
+    };
+    enum class PartPaths : std::uint8_t { kWrite, kRestore };
     struct PartChange {
         std::size_t pos = 0;
-        PartSwap swap = PartSwap::kToCopy;
+        PartPaths paths = PartPaths::kWrite;
         bool operator==(const PartChange&) const = default;
     };
-    // With the UBE head, compatible originals become copies; without (UBE off, male, beast form, or a save being
-    // written: saves keep only real records), copies become their originals.
-    std::vector<PartChange> PlayerPartChanges(std::span<const WornPart> worn, bool useCopies);
+    // Worn, compatible and with a target: the target's paths are written unless it has them already. Written but not
+    // all three: its own paths are restored. Everything else stays.
+    std::vector<PartChange> PlayerPartChanges(std::span<const PartState> parts);
 
     // ArmorSelect's model-copy cache: ARMAs sharing a mesh can have different alternate textures, so the
     // copy belongs to the source model and the new path together.

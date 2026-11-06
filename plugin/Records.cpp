@@ -37,6 +37,19 @@ namespace UBEComp::Records {
             return file && file->GetFilename() == kUbePlugin;
         }
 
+        // Defined in Skyrim.esm, Update.esm or a DLC.
+        bool BaseGame(const RE::TESForm* f) {
+            static constexpr std::array kFiles{"Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm"};
+            const auto* file = f ? f->GetFile(0) : nullptr;
+            return file && std::ranges::any_of(kFiles, [&](const char* name) { return _stricmp(file->fileName, name) == 0; });
+        }
+
+        // The part may be worn by a mapped race (vanilla or custom).
+        bool ValidForMappedRace(const RE::BGSHeadPart* part) {
+            return part->validRaces &&
+                   std::ranges::any_of(g_map, [&](const auto& m) { return part->validRaces->HasForm(m.first); });
+        }
+
         // Playable head parts with their origin, recorded before PatchHeadParts widens the UBE lists.
         struct MenuPart {
             RE::BGSHeadPart* part;
@@ -232,8 +245,9 @@ namespace UBEComp::Records {
     void FilterRaceMenu(bool ube) {
         std::size_t hidden = 0;
         for (const auto& [part, ubeMade] : g_menuParts) {
-            const bool hide = Logic::HideInRaceMenu(ube, part->type.underlying(), ubeMade, Eyes::UbeCompatible(part),
-                                                    HeadFit::Active());
+            // Base-game eyes are compatible for the player only (STATUS.md item 39); the lists show them as before.
+            const bool compatible = Eyes::UbeCompatible(part) && !BaseGame(part);
+            const bool hide = Logic::HideInRaceMenu(ube, part->type.underlying(), ubeMade, compatible, HeadFit::Active());
             if (hide) {
                 part->flags.reset(RE::BGSHeadPart::Flag::kPlayable);
                 ++hidden;
@@ -288,15 +302,19 @@ namespace UBEComp::Records {
     std::vector<RE::BGSHeadPart*> ForeignParts(RE::BGSHeadPart::HeadPartType type) {
         std::vector<RE::BGSHeadPart*> out;
         for (const auto& [part, ubeMade] : g_menuParts) {
-            if (ubeMade || part->type.get() != type || !part->validRaces) continue;
+            if (ubeMade || part->type.get() != type) continue;
             // Base-game parts are excluded: UBE has its own versions, and they would hit every NPC without FaceGen.
-            const auto* file = part->GetFile(0);
-            if (file) {
-                static constexpr std::array baseGame{"Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm"};
-                if (std::ranges::any_of(baseGame, [&](const char* f) { return _stricmp(file->fileName, f) == 0; })) continue;
-            }
-            const bool vanilla = std::ranges::any_of(g_map, [&](const auto& m) { return part->validRaces->HasForm(m.first); });
-            if (vanilla) out.push_back(part);
+            if (BaseGame(part)) continue;
+            if (ValidForMappedRace(part)) out.push_back(part);
+        }
+        return out;
+    }
+
+    std::vector<RE::BGSHeadPart*> BaseGameParts(RE::BGSHeadPart::HeadPartType type) {
+        std::vector<RE::BGSHeadPart*> out;
+        for (auto* part : RE::TESDataHandler::GetSingleton()->GetFormArray<RE::BGSHeadPart>()) {
+            if (part && part->type.get() == type && !FromUbePlugin(part) && BaseGame(part) && ValidForMappedRace(part))
+                out.push_back(part);
         }
         return out;
     }
