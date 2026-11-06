@@ -99,7 +99,7 @@ namespace UBEComp::TintSwap {
         // Diagnostics (engine notes §4, RaceMenu aliasing): the tint asset paths of every race TintSwap maps (vanilla
         // and UBE, both sexes) as loaded. SetNthTintMaskTexturePath writes through a player mask into whichever asset
         // it points at. Written at kDataLoaded; the dumps run on the UI, main and VM threads, so one lock. Lock order:
-        // MoveMasks' own lock, then g_privLock, then g_diagLock, then g_lock (RealFace), never the reverse.
+        // g_moveLock, then g_privLock, then g_diagLock, then g_lock (RealFace), never the reverse.
         struct RecordedAssets {
             RE::TESRace* race = nullptr;
             RE::SEX sex = RE::SEX::kMale;
@@ -113,13 +113,21 @@ namespace UBEComp::TintSwap {
         // T4 (STATUS.md item 38): the player's tint masks point at player-owned copies of the race tint assets
         // (Logic::PrivateTextures), so RaceMenu's SetNthTintMaskTexturePath (`mask->texture->str = path`) writes
         // there and not into data every actor of the race shares. The masks are touched from the UI thread (menu
-        // sink), the VM (BodySwap) and main-thread tasks (load, close remap, save window): the pool, the saved save
-        // window and every privatize step run under g_privLock. Lock order: MoveMasks' own lock, then g_privLock,
-        // then g_diagLock, then g_lock (RealFace), never the reverse; DumpMasks is never called with g_privLock held.
+        // sink), the VM (BodySwap) and main-thread tasks (load, close remap, save window).
+        // - g_moveLock: every writer of mask->texture (MoveMasks plus PrivatizeMasks in RebuildPlayerLayers and
+        //   RemapAfterLoad, the save window) holds it, so a privatize pass never writes back a pointer MoveMasks
+        //   changed under it.
+        // - g_privLock: the pool, the save window, the keep-alive list and every privatize step.
+        // Lock order: g_moveLock, then g_privLock, then g_diagLock, then g_lock (RealFace), never the reverse;
+        // DumpMasks is never called with g_privLock held.
+        std::mutex g_moveLock;
         std::mutex g_privLock;
         Logic::PrivateTextures g_pool;
-        std::vector<std::vector<const void*>> g_saved;  // per tint list: the private texture each mask had before
-                                                       // the save (OriginsForSave); empty: no save window open
+        Logic::SaveWindow g_window;
+        // Engine notes §10.3: a path read on other threads (face builds, RaceMenu on the VM) keeps its old pool entry
+        // alive when it is replaced, so a reader holding the old pointer never sees it freed. One reference per
+        // distinct string, so it stays small (one per path the player's masks or the restored assets ever had).
+        std::vector<RE::BSFixedString> g_keepAlive;
 
         // FaceRelatedData::TintAsset::TintLayer::SkinTone (TINP), same numbering as TintMask::Type.
         constexpr std::array<std::string_view, 15> kTintTypes{"none",  "lips",       "cheeks",      "eyeliner", "upper socket",
@@ -454,11 +462,9 @@ namespace UBEComp::TintSwap {
         // (ordinary layers) or the same TintLayer index and type (Paint, Dirt, none); visible Paint and none-type
         // layers stay (Logic::PlanTintMoves). Unexpected data leaves every mask untouched.
         void MoveMasks(RE::TESRace* from, RE::TESRace* to, RE::SEX sex, bool clearNonSkin) {
-            // Callers run on the main thread (load, menu close) and the VM (race switch, toggle): one move at a
-            // time. Lock order: this, then g_privLock (Resolve, Owner), then g_diagLock (DumpMasks), then g_lock
-            // (RealFace).
-            static std::mutex moveLock;
-            std::scoped_lock moving(moveLock);
+            // Callers run on the main thread (load, menu close) and the VM (race switch, toggle) and hold g_moveLock:
+            // one move at a time, never beside a privatize pass or the save window. Lock order: g_moveLock, then
+            // g_privLock (Resolve, Owner), then g_diagLock (DumpMasks), then g_lock (RealFace).
             auto* player = RE::PlayerCharacter::GetSingleton();
             const auto lists = player ? TintLists(player) : std::vector<RE::BSTArray<RE::TintMask*>*>{};
             auto* fromFace = RealFace(from, sex);
@@ -567,10 +573,46 @@ namespace UBEComp::TintSwap {
             }
         }
 
+        using TintListPtrs = std::vector<RE::BSTArray<RE::TintMask*>*>;
+
+        TintListPtrs PlayerTintLists() {
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            return player ? TintLists(player) : TintListPtrs{};
+        }
+
+        std::vector<std::vector<const void*>> AllTextures(const TintListPtrs& lists) {
+            std::vector<std::vector<const void*>> out;
+            for (auto* list : lists) out.push_back(Textures(*list));
+            return out;
+        }
+
+        void WriteBackAll(const TintListPtrs& lists, const std::vector<std::vector<const void*>>& textures) {
+            for (std::size_t l = 0; l < lists.size() && l < textures.size(); ++l) WriteBack(*lists[l], textures[l]);
+        }
+
+        // g_moveLock and g_privLock held. Closes an open save window (masks back on their private textures, paths
+        // untouched); returns how many masks came back.
+        std::size_t CloseSaveWindow() {
+            if (!g_window.IsOpen()) return 0;
+            const auto lists = PlayerTintLists();
+            auto textures = AllTextures(lists);
+            const auto back = g_window.Close(g_pool, textures);
+            WriteBackAll(lists, textures);
+            return back;
+        }
+
+        // g_privLock held. Replaces a path that other threads may be reading; the old pool entry stays referenced.
+        template <class T>
+        void SetPath(RE::BSFixedString& field, const T& path) {
+            if (!field.empty() && std::ranges::find(g_keepAlive, field) == g_keepAlive.end()) g_keepAlive.push_back(field);
+            field = path;
+        }
+
         // T4: every player mask on a race asset moves to its private texture of (list, index), with the asset's
         // current path (that may be RaceMenu's makeup) and the asset as origin; masks already private keep path and
         // origin. Then every recorded race asset gets its data-load path back. Not while RaceSexMenu is open: an
         // in-menu race change rebuilds the list on race assets and RaceMenu writes into them until the close remap.
+        // The caller holds g_moveLock (together with its MoveMasks call).
         void PrivatizeMasks(const char* when) {
             if (!g_active) return;
             Logic::PrivatizeCounts counts;
@@ -578,6 +620,13 @@ namespace UBEComp::TintSwap {
             bool menuOpen = false;
             {
                 std::scoped_lock privatizing(g_privLock);
+                // A toggle or race change between kSaveGame and the after-save task: the masks get their private
+                // textures back first, else this pass would adopt the origins' data-load paths and lose the makeup.
+                if (const auto back = CloseSaveWindow()) {
+                    logger::info("TintSwap: save window closed before privatize, {} tint masks back on their private "
+                                 "textures",
+                                 back);
+                }
                 {
                     std::scoped_lock lock(g_lock);
                     menuOpen = g_menuOpen;
@@ -586,8 +635,7 @@ namespace UBEComp::TintSwap {
                     logger::info("TintSwap: RaceMenu open, tint masks not privatized ({})", when);
                     return;
                 }
-                auto* player = RE::PlayerCharacter::GetSingleton();
-                const auto tintLists = player ? TintLists(player) : std::vector<RE::BSTArray<RE::TintMask*>*>{};
+                const auto tintLists = PlayerTintLists();
                 lists = tintLists.size();
                 std::scoped_lock diag(g_diagLock);
                 std::vector<const void*> raceAssets;
@@ -600,7 +648,7 @@ namespace UBEComp::TintSwap {
                     return MakePrivate(static_cast<const RE::TESTexture*>(origin));
                 };
                 const auto copyPath = [](const void* slot, const void* origin) {
-                    Mutable(slot)->textureName = static_cast<const RE::TESTexture*>(origin)->textureName;
+                    SetPath(Mutable(slot)->textureName, static_cast<const RE::TESTexture*>(origin)->textureName);
                 };
                 for (std::size_t l = 0; l < tintLists.size(); ++l) {
                     auto textures = Textures(*tintLists[l]);
@@ -619,7 +667,7 @@ namespace UBEComp::TintSwap {
                     for (auto* file : rec.files) live.emplace_back(file ? file->textureName.c_str() : "");
                     for (const auto& r : Logic::AssetsToRestore(Views(rec.paths), Views(live))) {
                         if (!rec.files[r.pos]) continue;
-                        rec.files[r.pos]->textureName = rec.paths[r.pos].c_str();
+                        SetPath(rec.files[r.pos]->textureName, rec.paths[r.pos].c_str());
                         rec.reported[r.pos].clear();  // a later rewrite is logged again
                         ++restored;
                     }
@@ -665,8 +713,11 @@ namespace UBEComp::TintSwap {
                 return;
             }
             const bool on = target == ube;
-            MoveMasks(on ? vanilla : ube, target, npc->GetSex(), true);
-            PrivatizeMasks(on ? "after UBE on" : "after UBE off");
+            {
+                std::scoped_lock moving(g_moveLock);
+                MoveMasks(on ? vanilla : ube, target, npc->GetSex(), true);
+                PrivatizeMasks(on ? "after UBE on" : "after UBE off");
+            }
             // Match the menu swap to the new state; SwapForMenu does nothing while the menu is closed.
             if (on) {
                 SwapForMenu();
@@ -690,9 +741,12 @@ namespace UBEComp::TintSwap {
                 logger::info("TintSwap: {} has no UBE race, tints not remapped", Name(vanilla));
                 return;
             }
-            DumpMasks("before remap");
-            MoveMasks(vanilla, ube, npc->GetSex(), false);
-            PrivatizeMasks("after remap");  // load, race change and the close remap
+            {
+                std::scoped_lock moving(g_moveLock);
+                DumpMasks("before remap");
+                MoveMasks(vanilla, ube, npc->GetSex(), false);
+                PrivatizeMasks("after remap");  // load, race change and the close remap
+            }
             // A race switch inside RaceMenu: the swap follows the new race. No-op while the menu is closed.
             SwapForMenu();
         } catch (const std::exception& e) {
@@ -750,26 +804,26 @@ namespace UBEComp::TintSwap {
 
     void BeforeSave() {
         if (!g_active) return;
-        std::size_t onOrigin = 0;
+        Logic::SaveWindow::BeginResult begun;
         try {
+            std::scoped_lock moving(g_moveLock);
             std::scoped_lock lock(g_privLock);
-            g_saved.clear();
-            auto* player = RE::PlayerCharacter::GetSingleton();
-            for (auto* list : player ? TintLists(player) : std::vector<RE::BSTArray<RE::TintMask*>*>{}) {
-                auto textures = Textures(*list);
-                auto saved = Logic::OriginsForSave(g_pool, textures);
-                WriteBack(*list, textures);
-                onOrigin += static_cast<std::size_t>(std::ranges::count_if(saved, [](const void* t) { return t != nullptr; }));
-                g_saved.push_back(std::move(saved));
-            }
-            if (!onOrigin) {
-                g_saved.clear();
-                return;
-            }
+            const auto lists = PlayerTintLists();
+            auto textures = AllTextures(lists);
+            begun = g_window.Begin(g_pool, textures);
+            if (begun.state == Logic::SaveWindow::Begun::kOpened) WriteBackAll(lists, textures);
         } catch (...) {
             logger::error("TintSwap: exception before the save");
             return;
         }
+        if (begun.state == Logic::SaveWindow::Begun::kAlreadyOpen) {
+            // A second save before the after-save task: the masks are still on their race assets, and the task already
+            // queued brings them back.
+            logger::info("TintSwap: save window already open, its after-save task is queued");
+            return;
+        }
+        if (begun.state != Logic::SaveWindow::Begun::kOpened) return;
+        const auto onOrigin = begun.onOrigin;
         // Whether the save looks a mask's asset up by pointer is unverified: it gets the race assets it knows. Their
         // paths are the data-load paths in the window; RaceMenu re-applies its own paths on reload.
         logger::info("TintSwap: {} tint masks on their race assets for the save", onOrigin);
@@ -782,16 +836,12 @@ namespace UBEComp::TintSwap {
                 try {
                     std::size_t back = 0;
                     {
+                        std::scoped_lock moving(g_moveLock);
                         std::scoped_lock lock(g_privLock);
-                        if (g_saved.empty()) return;  // a load in between: RemapAfterLoad privatizes the new masks
-                        auto* player = RE::PlayerCharacter::GetSingleton();
-                        const auto lists = player ? TintLists(player) : std::vector<RE::BSTArray<RE::TintMask*>*>{};
-                        for (std::size_t l = 0; l < lists.size() && l < g_saved.size(); ++l) {
-                            auto textures = Textures(*lists[l]);
-                            back += Logic::PrivateAfterSave(g_pool, textures, g_saved[l]);
-                            WriteBack(*lists[l], textures);
-                        }
-                        g_saved.clear();
+                        // Closed already: a load in between (BeforeLoad; RemapAfterLoad privatizes the new masks) or
+                        // a privatize pass that closed it first.
+                        if (!g_window.IsOpen()) return;
+                        back = CloseSaveWindow();
                     }
                     logger::info("TintSwap: {} tint masks back on their private textures after the save ({} ms)", back,
                                  std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start)
@@ -809,7 +859,7 @@ namespace UBEComp::TintSwap {
     void BeforeLoad() {
         try {
             std::scoped_lock lock(g_privLock);
-            g_saved.clear();
+            g_window.Drop();
         } catch (...) {
             logger::error("TintSwap: exception in BeforeLoad");
         }
