@@ -365,9 +365,9 @@ struct FitSolver::Impl {
     static constexpr int kTraceSteps = 16;
     static void FootOf(const HeadSurface& surface, const FitSkin& skin, Vector3 t, const Vector3& dir, Vector3& foot,
                        Vector3& normal, std::uint32_t& tri) {
-        if (surface.Height(t) > kStepTolerance) {
+        float h = surface.Height(t);
+        if (h > kStepTolerance) {
             auto s = t;
-            float h = surface.Height(s);
             for (int step = 0; step < kTraceSteps && h > kStepTolerance; ++step) {
                 s -= dir * h;
                 h = surface.Height(s);
@@ -379,10 +379,10 @@ struct FitSolver::Impl {
                 return;
             }
         } else {
-            for (int step = 0; step < kTraceSteps; ++step) {
-                const float h = surface.Height(t);
-                if (!(h < -kStepTolerance)) break;  // out, on the skin, or over an open edge
+            // Stops out, on the skin, or over an open edge (no height).
+            for (int step = 0; step < kTraceSteps && h < -kStepTolerance; ++step) {
                 t += dir * -h;
+                h = surface.Height(t);
             }
         }
         surface.Height(t, &normal);
