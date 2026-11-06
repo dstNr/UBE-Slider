@@ -110,6 +110,18 @@ Settings live in `Data\SKSE\Plugins\UBEComp.ini` (delete any line to restore its
 | `[HeadFit]` | `bEnabled` / `fFadeStart` / `fFadeEnd` | `1` / `2` / `6` | Fit foreign hair and head parts to the UBE head with distance fade-out |
 | `[Races]` | `<RaceEditorID>` | *(auto)* | Map a custom race to a UBE race (`MyCustomRace = 00UBE_DarkElfRace`) or exclude it (`= none`) |
 
+**Converting before the game (prebuild):** `ubeconv-cli prebuild` converts, outside the game, every armour the game converted before (its `UBEComp.manifest`) plus any you list, into a mod folder of its own. In game those armours are then up to date and skipped, so they need no slot and no rebuild. Add it as an MO2 executable (Program `ubeconv-cli.exe`) with these arguments and run it from MO2 after BodySlide:
+
+```
+prebuild --mo2 "<instance>" --profile "<profile>" --data "<Game Root>\Data" --out "<instance>\mods\UBEComp - Umwandlungen"
+```
+
+- `--list <file>`: also convert these meshes (one game path per line, e.g. `armor\foo\cuirass_1.nif`; `#` starts a comment).
+- `--only <text>`: also convert every 3BA BodySlide project whose output path contains the text.
+- `--force`: convert again even when up to date.
+- The `--out` folder must be an enabled mod in the profile, else the game does not see the results (the command warns).
+- Writes only below `--out`: the stamped meshes, `meshes\!UBEGen\UBEComp.prebuild.manifest` and `prebuild.csv` (one row per armour). Exit code `0` (also when single armours fail, see the CSV), `2` when Skyrim is running (nothing written) or an option is missing.
+
 **Converted-mesh cache & uninstall:** Generated meshes live in `meshes\!UBEGen` (MO2 Overwrite or the game's `Data` folder). Delete that folder at any time to force a fresh conversion; a hand-made UBE conversion always wins over a generated one. Before uninstalling the mod, set the `"UBE Body"` slider to `0` and save.
 
 <details>

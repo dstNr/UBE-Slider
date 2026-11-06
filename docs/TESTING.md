@@ -25,6 +25,23 @@ Result on 2026-10-07, NYA list with UBE 2.0 added via `--extra`, 800 projects sp
 - UBE 2.0 itself is not yet installed in the NYA list: install it (and build the UBE body with Zeroed Sliders +
   Build Morphs) before the in-game test.
 
+## Offline prebuild (no game needed)
+
+`ubeconv-cli prebuild` converts the game's known armors into a mod folder (README, "Converting before the game"). Check
+with a scratch `--out` first:
+
+```
+build\ubeconv-cli.exe prebuild --mo2 <MO2 instance> --profile "<profile>" --data "<game root>\Data" --out "<scratch>\UBEComp - Umwandlungen" --only crudesteel
+```
+
+| Do | Expected |
+|---|---|
+| First run. | Warning `not an enabled mod`; one `converted` row per armor of the game manifest and per Crude Steel project (unless `source not loose`); exit 0. Size and mtime of each prebuild manifest entry equal the game manifest's row. |
+| Same command again. | Every armor `up to date`; file list unchanged. |
+| An empty `meshes\!UBEGen\armor\x.nif.tmp`, then `--force --only crudesteel`. | The `.tmp` is gone, Crude Steel `converted`, one stamp per name left. |
+| Run while Skyrim is running. | `Skyrim is running, nothing written`, exit 2, `--out` not created. |
+| `compare` a prebuild output with the `dryrun` output of the same armor. | 0.0000 on all shapes. |
+
 ## Offline figure calibration (no game needed)
 
 `ubeconv-cli morphs` converts every 3BA/CBBE BodySlide preset of an MO2 profile with the figure table and writes one
@@ -285,6 +302,7 @@ Outfit Studio.
 | Remove the UBE BodySlide references. | Exactly one HUD message, auto conversion off, no crash. | | |
 | Under MO2: converted file in Overwrite. | Visible right after conversion; manifest rewrite works (see above). | | |
 | A 3BA outfit whose 3BA slider set file is replaced by another mod's file of the same name (only the CBBE project is left), e.g. vanilla clothes. | Log `no 3BA BodySlide project found, converting the 3BA game mesh`; no extra `Bra` shape, the outfit moves with body physics. | | |
+| After a prebuild run (mod folder enabled), start the game and equip a prebuilt armor. | Log `prebuild manifest has N entries` and `<mesh> up to date (ok), skipped`; no `converted` line, no rebuild; DIAG shows the stamp from the prebuild folder. | | |
 
 ## 6. Figure on the UBE body
 

@@ -686,6 +686,26 @@ bestätigt markiert ist.
 - Prüfpunkte: Gotha an Lydia, Hüften ohne Dreiecke. Eine umgewandelte Rüstung mit offenem Becken (Bikini, Tanga):
   keine Löcher. Cavaro und Shudad unverändert. Log `converted …` mit v20 beim ersten Anlegen.
 
+### 35. Rüstungen vor dem Spiel umwandeln: `ubeconv-cli prebuild` (gebaut 2026-11-06, Plugin-Teil nicht eingebaut)
+
+- `prebuild` wandelt außerhalb des Spiels um: jede Rüstung aus der Spiel-Liste (`UBEComp.manifest`), dazu `--list` und
+  `--only`. Ergebnis in einem eigenen Mod-Ordner (`--out`): Stempel-Dateien unter `meshes\!UBEGen`,
+  `UBEComp.prebuild.manifest`, `prebuild.csv`. Eine Umwandlung ist dieselbe wie im Spiel (`Pipeline::ConvertMesh`,
+  von Plugin, `dryrun` und `prebuild` gemeinsam genutzt). Skyrim läuft: Exit 2, nichts geschrieben. README, Abschnitt
+  „Converting before the game“.
+- Das Plugin liest zusätzlich `UBEComp.prebuild.manifest` (Log `prebuild manifest has N entries`). Eine Rüstung, die dort
+  aktuell steht und deren Dateien da sind, wird übersprungen: kein Slot, kein Neuaufbau.
+- Offline (NYA, Scratch-Ordner, Wandler v19): erster Lauf 146 umgewandelt, 29 aktuell (vom Spiel schon mit v19
+  umgewandelt), 1 Fehler (`sosskeleton.nif`, keine Form für BODYTRI). Größe und Zeitstempel der Vorab-Einträge gleich der
+  Spiel-Liste. Zweiter Lauf: alle 176 aktuell, keine Datei geändert. `--force` mit liegengebliebener `.tmp`: `.tmp` weg,
+  je Name ein Stempel. `prebuild` gegen `dryrun` (Crude Steel Extra `_1`): 0,0000 auf allen Formen.
+- Einrichtung (Projektleitung): Ordner `mods\UBEComp - Umwandlungen` anlegen und aktivieren, MO2-Programm
+  „UBEComp vorab umwandeln“ mit den Argumenten aus dem README. Der erste echte Lauf und das Aufräumen alter Dateien in
+  `overwrite` brauchen jeweils das Ja des Nutzers. Die neue DLL (liest die Vorab-Liste) wird erst nach dem Review
+  eingebaut.
+- Prüfpunkte im Spiel: Nach einem Vorab-Lauf steht bei diesen Rüstungen `up to date (ok), skipped`, keine
+  `converted`-Zeile, kein Neuaufbau. DIAG zeigt den Stempel aus dem Vorab-Ordner.
+
 ## Nützliche Befehle
 
 ```
