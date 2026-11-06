@@ -334,3 +334,26 @@ TEST(Counterpart_SameIndexElseFallback) {
     CHECK(Counterpart<int>(from, to, &x, &d) == &d);  // not in `from`
     CHECK(Counterpart<int>(from, to, nullptr, &d) == &d);
 }
+
+TEST(RequestedMesh_MapsOutputsBackToTheGameMesh) {
+    CHECK(RequestedMesh("!UBEGen\\armor\\iron\\f\\cuirassheavy_0.nif") == "armor\\iron\\f\\cuirassheavy_1.nif");
+    CHECK(RequestedMesh("!ubegen\\armor\\iron\\f\\cuirassheavy_1.nif") == "armor\\iron\\f\\cuirassheavy_1.nif");
+    CHECK(RequestedMesh("!UBEGen\\armor\\iron\\shield.nif") == "armor\\iron\\shield.nif");
+    CHECK(!RequestedMesh("armor\\iron\\shield.nif"));
+    CHECK(!RequestedMesh("!UBEGen\\armor\\x.tri"));
+    const auto outs = GeneratedOutputs(*RequestedMesh("!UBEGen\\a\\b_0.nif"));
+    CHECK(outs && outs->meshes.front() == "!UBEGen\\a\\b_0.nif");
+}
+
+TEST(UpToDate_AnyMatchingEntryCounts) {
+    ManifestEntry now{"!UBEGen\\a_0.nif", "s", 10, 20, 19, false, 0, 0};
+    auto old = now;
+    old.converterVersion = 18;
+    auto same = now;
+    same.ok = true;
+    const ManifestEntry* none[]{nullptr, &old};
+    const ManifestEntry* one[]{&old, &same};
+    CHECK(!UpToDate(none, now));
+    CHECK(UpToDate(one, now));
+    CHECK(!UpToDate({}, now));
+}

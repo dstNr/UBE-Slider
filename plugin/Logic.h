@@ -51,6 +51,11 @@ namespace UBEComp::Logic {
     std::string FormatManifest(const std::vector<ManifestEntry>& entries);
     // `current`: the entry a conversion now would write (ok ignored).
     bool NeedsConversion(const ManifestEntry* existing, const ManifestEntry& current);
+    // Up to date when any of the known entries (game list, prebuild list; null = none) needs no conversion.
+    bool UpToDate(std::span<const ManifestEntry* const> known, const ManifestEntry& current);
+    // The mesh the game requests for a manifest output: "!UBEGen\x\y_0.nif" -> "x\y_1.nif", "!UBEGen\x\s.nif" ->
+    // "x\s.nif". nullopt for anything else.
+    std::optional<std::string> RequestedMesh(std::string_view output);
 
     // BodySlide output "meshes\armor\x" + "cuirass" and game mesh "armor\x\cuirass_1.nif" map to the same key.
     std::string ProjectKey(std::string_view outputPath, std::string_view outputFile);
