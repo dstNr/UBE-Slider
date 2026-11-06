@@ -263,6 +263,88 @@ TEST(SolveFit_NoPushOverCutSkin) {
     CHECK(out[0][0].length() <= 10.0f);
 }
 
+namespace {
+    // A band around a sphere at r = 10.4 (|z| <= 9.7), cut along x = 0 into two halves that both hold the two cut
+    // columns: these points are doubled. Half `a` stays at r = 10.4 (an inner layer); half `b` rises from 10.4 at the
+    // cut to 11.8 on +x, linear in the angle around z (mean height about 1.1: an outer layer).
+    struct Halves {
+        Mesh a, b;
+    };
+    Halves SeamHalves() {
+        const auto sphere = SphereMesh(10.4f, 24, 64);
+        const auto band = [](const Vector3& v) { return std::fabs(v.z) <= 9.7f; };
+        Halves h{Keep(sphere, [&](const Vector3& v) { return band(v) && v.x <= 0.01f; }),
+                 Keep(sphere, [&](const Vector3& v) { return band(v) && v.x >= -0.01f; })};
+        for (auto& v : h.b.verts) {
+            const float around = std::fabs(std::atan2(v.y, v.x)) / (3.14159265f / 2);  // 0 on +x, 1 at the cut
+            v = v * ((10.4f + 1.4f * std::clamp(1.0f - around, 0.0f, 1.0f)) / 10.4f);
+        }
+        return h;
+    }
+
+    // Index pairs (i in `p`, j in `q`, i < j if p and q are the same) closer than kSeamDistance.
+    std::vector<std::pair<std::size_t, std::size_t>> Doubled(const std::vector<Vector3>& p, const std::vector<Vector3>& q) {
+        std::vector<std::pair<std::size_t, std::size_t>> pairs;
+        for (std::size_t i = 0; i < p.size(); ++i)
+            for (std::size_t j = &p == &q ? i + 1 : 0; j < q.size(); ++j)
+                if (p[i].DistanceTo(q[j]) < kSeamDistance) pairs.emplace_back(i, j);
+        return pairs;
+    }
+}  // namespace
+
+TEST(SolveFit_SeamStaysClosed) {
+    const auto sphere = SphereMesh(10, 24, 48);
+    const auto ref = BodyOf(sphere);
+    const FitSkin skin{sphere.verts, sphere.tris, {}};
+    // The inner half aims at kSolveGap, the outer half keeps its height: without the seam the cut opens by 0.15.
+    const auto [a, b] = SeamHalves();
+    FitInput in;
+    in.shapes = {{"a", a.verts, a.tris}, {"b", b.verts, b.tris}};
+    in.ref = &ref;
+    in.refUbe = sphere.verts;
+    in.skin = &skin;
+    FitReport report;
+    const auto out = SolveFit(in, report);
+    const auto pairs = Doubled(a.verts, b.verts);
+    CHECK(pairs.size() == 38);  // two cut columns of 19 rings
+    float widest = 0.0f;
+    for (const auto& [i, j] : pairs) widest = std::max(widest, out[0][i].DistanceTo(out[1][j]));
+    CHECK(widest < kSeamDistance);
+    // The seam settles between the halves' heights at the cut (0.25 and 0.4). The layer rule must not lift the outer
+    // point kLayerGap over its own partner: that ratchets the seam up by kLayerGap each active round.
+    const HeadSurface surface(skin.base, skin.tris);
+    float highest = -INFINITY;
+    for (const auto& [i, j] : pairs) highest = std::max(highest, surface.Height(out[1][j]));
+    CHECK(highest < 0.4f);
+}
+
+TEST(SolveFit_SeamInsideOneShapeStaysClosed) {
+    const auto sphere = SphereMesh(10, 24, 48);
+    const auto ref = BodyOf(sphere);
+    const FitSkin skin{sphere.verts, sphere.tris, {}};
+    // Both halves as one shape whose cut columns are doubled (a UV seam): an inner layer (mean height about 0.75), so
+    // the flat half and the raised half are both pulled to kSolveGap and squeezed unlike each other.
+    const auto [a, b] = SeamHalves();
+    Mesh one = a;
+    const auto offset = static_cast<std::uint16_t>(a.verts.size());
+    one.verts.insert(one.verts.end(), b.verts.begin(), b.verts.end());
+    for (const auto& t : b.tris)
+        one.tris.emplace_back(static_cast<std::uint16_t>(t.p1 + offset), static_cast<std::uint16_t>(t.p2 + offset),
+                              static_cast<std::uint16_t>(t.p3 + offset));
+    FitInput in;
+    in.shapes = {{"one", one.verts, one.tris}};
+    in.ref = &ref;
+    in.refUbe = sphere.verts;
+    in.skin = &skin;
+    FitReport report;
+    const auto out = SolveFit(in, report);
+    const auto pairs = Doubled(one.verts, one.verts);
+    CHECK(pairs.size() == 38);
+    float widest = 0.0f;
+    for (const auto& [i, j] : pairs) widest = std::max(widest, out[0][i].DistanceTo(out[0][j]));
+    CHECK(widest < kSeamDistance);
+}
+
 TEST(SolveFit_PointBeyondAnOpenEdgeIsFinite) {
     const auto sphere = SphereMesh(10, 24, 48, false, true);
     const auto ref = BodyOf(sphere);

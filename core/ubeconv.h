@@ -498,6 +498,8 @@ inline constexpr int kMaxActive = 20;             // re-solves while points come
 inline constexpr double kHardStiffness = 1e4;     // pull of an active point to its place kSolveGap over the skin
 inline constexpr float kLayerGap = 0.05f;         // least height of a layer over the nearest point of the one below
 inline constexpr float kActiveTolerance = 0.01f;  // an inner point is held once it lies this much under kSolveGap
+inline constexpr float kSeamDistance = 0.001f;    // points closer than this in the 3BA original are one seam point
+inline constexpr double kSeamStiffness = 1e4;     // spring between the points of a seam (rest length zero)
 
 struct FitShape {
     std::string name;
@@ -537,7 +539,8 @@ struct FitReport {
 // factorization is kept across solves while its diagonal stays the same.
 class FitSolver {
 public:
-    // Throws std::invalid_argument without a reference, reference triangles, or with a triangle index out of range.
+    // Points closer than kSeamDistance (across shapes, or doubled inside one) are joined by a seam spring. Throws
+    // std::invalid_argument without a reference, reference triangles, or with a triangle index out of range.
     explicit FitSolver(const FitInput& in);
     ~FitSolver();
     FitSolver(FitSolver&&) noexcept;

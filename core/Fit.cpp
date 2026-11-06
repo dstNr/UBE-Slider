@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <map>
+#include <span>
 #include <stdexcept>
 
 namespace ubeconv {
@@ -102,7 +103,10 @@ struct FitSolver::Impl {
     std::vector<std::uint32_t> layers;                               // the shapes with points, rank ascending
     std::vector<Edge> edges;                                         // ARAP edges, cotangent weights
     std::vector<std::vector<std::pair<std::uint32_t, double>>> ring;  // per point: neighbour, edge weight
-    Eigen::SparseMatrix<double> laplace;
+    // Per point: one of its seam partners lies in a lower rank. Such a point is no subject of the layer rule: it would
+    // lift the point kLayerGap over its own partner while the seam spring holds both together.
+    std::vector<char> seamBelow;
+    Eigen::SparseMatrix<double> laplace;  // cotangent Laplacian plus the seam springs
     Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> ldlt;
     Eigen::VectorXd factored;  // the diagonal of the current factorization; empty: none yet
 
@@ -241,7 +245,9 @@ struct FitSolver::Impl {
                 float need = -INFINITY;
                 if (h < 0.0f || (info.inner && h < kSolveGap - kActiveTolerance)) need = kSolveGap;
                 float nearest = kLayerReach, lower = NAN;  // the height of the nearest lower point beneath
-                for (const auto& b : below) {
+                // A point seamed to a lower rank is no subject (seamBelow). Any other point's partners share its rank
+                // or lie higher, so its own partner never serves as the point beneath.
+                for (const auto& b : seamBelow[i] ? std::span<const Rank>() : std::span<const Rank>(below)) {
                     for (const auto j : b.index.Nearest(p, kLayerAround)) {  // nearest first
                         const auto d = p - b.index.Points()[j];
                         const float dist = d.length();
@@ -360,10 +366,32 @@ FitSolver::FitSolver(const FitInput& in) : impl_(std::make_unique<Impl>()) {
         }
     }
 
+    // Seams: points closer than kSeamDistance in the 3BA original, across shapes or doubled inside one (a UV seam).
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> seams;
+    m.seamBelow.assign(m.rest.size(), 0);
+    if (!m.rest.empty()) {
+        const PointIndex index(m.rest);
+        const auto rankOf = [&](std::uint32_t i) { return m.shapes[m.points[i].shape].rank; };
+        for (std::uint32_t i = 0; i < m.rest.size(); ++i) {
+            std::vector<std::uint32_t> near;
+            for (std::size_t k = 8;; k *= 2) {  // more coincident points than k: ask for more
+                near = index.Nearest(m.rest[i], k);
+                if (near.size() < k || m.rest[i].DistanceTo(m.rest[near.back()]) >= kSeamDistance) break;
+            }
+            for (const auto j : near) {
+                if (m.rest[i].DistanceTo(m.rest[j]) >= kSeamDistance) break;  // nearest first
+                if (j <= i) continue;  // itself, or the pair was found from j
+                seams.emplace_back(i, j);
+                if (rankOf(j) < rankOf(i)) m.seamBelow[i] = 1;
+                if (rankOf(i) < rankOf(j)) m.seamBelow[j] = 1;
+            }
+        }
+    }
+
     const auto n = static_cast<Eigen::Index>(m.rest.size());
     m.ring.resize(m.rest.size());
     std::vector<Eigen::Triplet<double>> triplets;
-    triplets.reserve(cot.size() * 4);
+    triplets.reserve(cot.size() * 4 + seams.size() * 4 + m.rest.size());
     for (const auto& [e, c] : cot) {
         const double w = std::max(c, kMinEdgeWeight);
         m.edges.push_back({e.first, e.second, w});
@@ -373,6 +401,13 @@ FitSolver::FitSolver(const FitInput& in) : impl_(std::make_unique<Impl>()) {
         triplets.emplace_back(e.second, e.second, w);
         triplets.emplace_back(e.first, e.second, -w);
         triplets.emplace_back(e.second, e.first, -w);
+    }
+    // A seam is a spring of rest length zero: no term on the right side, so it lives in the constant matrix.
+    for (const auto& [a, b] : seams) {
+        triplets.emplace_back(a, a, kSeamStiffness);
+        triplets.emplace_back(b, b, kSeamStiffness);
+        triplets.emplace_back(a, b, -kSeamStiffness);
+        triplets.emplace_back(b, a, -kSeamStiffness);
     }
     for (int i = 0; i < static_cast<int>(n); ++i) triplets.emplace_back(i, i, 0.0);  // every diagonal entry exists
     m.laplace.resize(n, n);
