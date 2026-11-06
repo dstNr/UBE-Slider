@@ -856,8 +856,11 @@ bestätigt markiert ist.
   - Threads: Jeder Schreiber von `mask->texture` hält `g_moveLock` (`MoveMasks` mit dem Privatisieren danach, das
     Speicherfenster). Pool, Speicherfenster, Behalte-Liste und Privatisieren laufen unter `g_privLock`. Reihenfolge:
     `g_moveLock`, dann `g_privLock`, dann `g_diagLock`, dann `g_lock`.
-  - Außerhalb dieser Reihenfolge (Punkt 39): `Eyes`' `g_mutex` wird allein genommen, unter ihr keine andere
-    UBEComp-Sperre und keine von TintSwap aus. `BodySwap::PollFaceTexture` nimmt keine Sperre (nur Hauptthread).
+  - Punkt 39: `BodySwap`s `g_faceLock` steht vor allen diesen Sperren. `Apply` hält sie von `SetUBE` bis
+    `SyncFaceTexture` und nimmt darunter `Eyes`' `g_mutex` (`FilterRaceMenu`) und TintSwap-Sperren
+    (`ReleaseMenuHold`; `RealFaceData` nimmt `g_lock`, das letzte der Reihenfolge), nie über `RebuildPlayerLayers`.
+    Reihenfolge also: `g_faceLock`, dann `Eyes`' `g_mutex` oder `g_moveLock` … `g_lock`. `Eyes`' `g_mutex` nimmt
+    darunter keine andere UBEComp-Sperre; TintSwap und Eyes nehmen `g_faceLock` nie.
 - Tests: `PrivateTextures_SameListAndIndexReuseTheSlot`, `PrivateTextures_ResolveLeavesUnknownPointersUnchanged`,
   `Privatize_AdoptsRaceAssetsLeavesNullAndForeign`, `Privatize_UnmovedMaskKeepsRaceMenuMakeup`,
   `Privatize_MovedMaskTakesTheNewOriginsPath`, `Privatize_PlanOnResolvedSlotsMovesPrivateMasksOnToggle`,
@@ -900,15 +903,24 @@ bestätigt markiert ist.
     Overlay-Knoten `Face [Ovl0]`. Das Korrigieren von `faceDetails` reicht also.
 - Fehler 2, Augen: Die Spielerin trug eine Laufzeit-Kopie (FF-FormID, Punkt 32), die ein Preset nicht speichern kann.
   Beide Presets hatten `Skyrim.esm|0401A7` FemaleEyesHumanDemon (nicht spielbar, Basisspiel), das `ForeignParts`
-  ausschließt; es blieb auf dem Vanilla-Mesh.
+  ausschließt; es blieb auf dem Vanilla-Mesh. Herkunft: `ApplyPresetData` setzt zuerst die Standardteile der Rasse.
+  Die weiblichen Standardteile von `DaedraSeducerRace` (eigene Rasse, über MorphRace auf `00UBE_NordRace`) sind
+  FemaleEyesHumanDemon und FemaleBrowsHuman01; das Preset-Teil (die Kopie) ließ sich nicht auflösen, also blieb der
+  Standard. Ihr Gesichts-Set `DaedraSeducer_SkinHead_Female` (FE798D6B) ist Eintrag 0 ihrer Liste.
 - Änderungen:
   - Kopftextur (`BodySwap::PollFaceTexture`, `Logic::UbeFaceTexture`, `Logic::IsUbeFaceTexture`): Im HeadFit-Tick,
     höchstens einmal je Sekunde, mit UBE-Kopf: Ein Nicht-UBE-Set (aus der Vanilla-Liste, einer anderen Rasse, keins)
     bekommt sein UBE-Gegenstück nach Index in der Liste der eigenen Rasse (`TintSwap::RealFaceData`), sonst den
-    UBE-Standard. Das DS-Set liegt in keiner Liste der zugeordneten Rasse oder an einem eigenen Index: Gegenstück
-    oder Standard von `00UBE_NordRace`. Ein Set aus `UBE_AllRace.esp` gilt als UBE (auch im Aus-Pfad von
+    UBE-Standard. Das DS-Set ist Eintrag 0 der Liste von `DaedraSeducerRace`, bekommt also Eintrag 0 der Liste von
+    `00UBE_NordRace` (sonst deren Standard). Ein Set aus `UBE_AllRace.esp` gilt als UBE (auch im Aus-Pfad von
     `SyncFaceTexture`), z. B. `UBE_AllRace.esp|011D49` des DaedraForm-Presets. Danach `kFace` und ein Neuaufbau,
-    gemeinsam mit `Eyes::Poll`. Log: `BodySwap: face texture … replaced by … after an outside change`.
+    gemeinsam mit `Eyes::Poll`. Log: `BodySwap: face texture … on the UBE head replaced by … after an outside change`.
+  - Kopftextur bei UBE aus (Korrekturrunde 1, gewählt statt nur dokumentiert): Für eine Spielerin einer zugeordneten
+    Rasse mit UBE aus bekommt ein UBE-Set (DaedraForm-Preset bei UBE aus geladen) im selben Tick sein
+    Vanilla-Gegenstück, wie beim Umschalten. Log: `… on the vanilla head replaced by …`. Männer bleiben unberührt.
+  - `g_faceLock` (`BodySwap`): Der Tick prüft den UBE-Zustand und korrigiert das Set unter derselben Sperre, unter der
+    `Apply` (Papyrus-VM) Zustand, Kopfteile und Set umschaltet und `ReapplyForRace` Teile und Set setzt. So korrigiert
+    der Tick nie mit einem halb umgeschalteten Zustand.
   - Augen und Brauen (`plugin/Eyes.cpp`, `Logic::PlayerPartChanges` neu): Statt Kopien trägt der Record, den die
     Spielerin mit UBE-Kopf trägt, selbst Modell und TRI-Pfade des UBE-Standardteils. Seine eigenen Pfade kommen
     zurück, sobald sie ihn nicht mehr trägt, bei UBE aus und vor dem Laden eines Spielstands (`Eyes::Reset`). Der
@@ -917,19 +929,36 @@ bestätigt markiert ist.
   - Speichern: nichts mehr nötig. Der Spielstand speichert die FormIDs der Kopfteile, nie ihre Pfade.
     `Eyes::BeforeSave`, `MakeCopy` und der Kopien-Weg sind entfernt. `OnUbeMesh` heißt weiter „dieser getragene Teil
     sitzt auf dem UBE-Mesh“ (HeadFit lässt solche Brauen aus).
-  - Basisspiel-Augen (`Records::BaseGameParts`, spielbar oder nicht): gleiche IoU-Regel, eigene Log-Zeile
-    `… base-game eye head parts usable in UBE mode`, nur für die Spielerin. Die RaceMenu-Listen bleiben wie bisher
-    (`FilterRaceMenu` lässt Basisspiel-Teile aus; `ForeignParts` unverändert).
-  - Brauen: Umfang unverändert. Das HumanForm-Preset trägt `FemaleBrowsHuman01` (Skyrim.esm); die bleibt wie
-    bisher bei HeadFit (Ruheform angepasst, Mimik aus der Vanilla-TRI, Punkt 26).
+  - Basisspiel-Augen (`Records::BaseGameParts`, `Logic::CandidateSet`, spielbar oder nicht): gleiche IoU-Regel in
+    einer eigenen Menge, eigene Log-Zeile `… base-game eye head parts usable in UBE mode`. Nur die getragenen Teile
+    der Spielerin (`Eyes::Update`) lesen sie. `UbeCompatible` (RaceMenu-Listen, `ReapplyForRace`) liest nur die
+    fremden Teile: Listen und Rassenwechsel verhalten sich wie vor diesem Branch (ein Basisspiel-Auge bekommt beim
+    Rassenwechsel das UBE-Standardauge).
+  - Die Standardaugen der Vanilla-Rassen (nach Namen, beide Geschlechter) sind ausgenommen und werden nie
+    beschrieben; Log je Teil `… is a vanilla race default, never written`. In der aktuellen Ladereihenfolge:
+    FemaleEyesHumanHazelBrown, FemaleEyesDarkElfRed, FemaleEyesHighElfOrange, FemaleEyesOrcYellow,
+    FemaleEyesWoodElfBrown, FemaleEyesHumanVampire, FemaleEyesHumanVampire01 (Dawnguard), MaleEyesHumanBrown,
+    MaleEyesHumanLightBlue, MaleEyesDarkElfRed, MaleEyesHighElfYellow, MaleEyesOrcYellow, MaleEyesWoodElfBrown,
+    MaleEyesHumanVampire, MaleEyesHumanVampire01 (Dawnguard). Trägt ein Preset eins davon, bleibt es auf dem
+    Vanilla-Mesh (die Kopftextur wird trotzdem korrigiert). FemaleEyesHumanDemon ist Standard nur der eigenen Rasse
+    `DaedraSeducerRace`, keiner Vanilla-Rasse: Es bleibt Kandidat und kommt auf das UBE-Mesh.
+  - Brauen: Umfang unverändert (nur fremde Brauen, wie Punkt 26). Das HumanForm-Preset trägt `FemaleBrowsHuman01`
+    (Skyrim.esm, Standardbraue von Nord, Hochelf, Ork, Rothwardon und DS); die bleibt wie bisher bei HeadFit
+    (Ruheform angepasst, Mimik aus der Vanilla-TRI, Punkt 26). Der Nutzer hat am 2026-11-06 entschieden: Die
+    Record-Methode bleibt für Augen und Brauen, eingefrorene Brauen oder Augen bei NPCs mit demselben Record nimmt er
+    in Kauf (wie v18).
 - Tests: `UbeFaceTexture_VanillaOrForeignSetTakesItsUbeCounterpart`, `UbeFaceTexture_UbeSetsStay`,
   `PlayerPartChanges_WornCompatibleRecordsTakeTheUbePaths`, `PlayerPartChanges_OwnPathsBackWhenNoLongerWornOrUbeOff`
-  (ersetzt `PlayerPartChanges_CopiesOnlyWithTheUbeHead`).
-- Threads: keine neue Sperre (siehe Punkt 38). `Eyes::Sync` läuft wie bisher auch aus der Papyrus-VM (`Apply`).
+  (ersetzt `PlayerPartChanges_CopiesOnlyWithTheUbeHead`), `CandidateSet_ForeignAndBaseGameApart`.
+- Threads: neue Sperre `g_faceLock` in `BodySwap`, vor allen anderen (Reihenfolge bei Punkt 38). `Eyes::Sync` läuft
+  wie bisher auch aus der Papyrus-VM (`Apply`).
 - Offen:
-  - In Kauf genommen (dem Nutzer gesagt): NPCs ohne FaceGen mit demselben Record sehen ihn auf dem UBE-Mesh, solange
-    die Spielerin ihn trägt. Bei Basisspiel-Augen trifft das mehr NPCs als bei Mod-Augen. Ob NPCs mit FaceGen dabei
-    die UBE-TRI laden (Punkt 32, Augen starr), ist weiter offen.
+  - In Kauf genommen (vom Nutzer am 2026-11-06 bestätigt): NPCs ohne FaceGen mit demselben Record sehen ihn auf dem
+    UBE-Mesh, solange die Spielerin ihn trägt. NPCs mit FaceGen und demselben Record bekommen vielleicht starre
+    Brauen oder Augen (UBE-TRI zu ihrem Mesh, wie v18, Punkt 32). Die Standardaugen der Vanilla-Rassen sind
+    ausgenommen.
+  - DaedraForm-Preset bei UBE aus geladen: wird jetzt im Tick korrigiert (siehe Änderungen); ohne HeadFit-Tick bleiben
+    die UBE-UV-Texturen bis zum nächsten Laden oder Umschalten auf dem Vanilla-Kopf.
   - Der Tick läuft nur, wenn HeadFit eingebaut ist (`[HeadFit] bEnabled=1` und ein lesbares Kopf-Paar); sonst greifen
     weder `Eyes::Poll` noch die Kopftextur-Korrektur.
   - Zwischen `LoadPreset` und der Korrektur (bis 1 s) zeigt der Kopf das Preset-Set bzw. das Vanilla-Augen-Mesh, dann
@@ -944,6 +973,16 @@ bestätigt markiert ist.
      (DIAG face: Modell `!UBE\Eyes\eyesfemale.nif`, FormID 000401A7).
   4. UBE aus: Augen und Kopftextur wieder Vanilla; kein Absturz.
   5. Speichern und laden: Augen unverändert.
+  6. UBE an, die Spielerin trägt fremde Brauen aus der Liste von Punkt 32 (NYA-Bericht
+     `berichte/2026-11-01-ube-brauen-augen-npc*`): Mit einem NPC mit denselben Brauen sprechen. `DIAG face speaker`
+     muss für die Brauen dieselbe Vertexzahl bei Modell, TRI und FOD zeigen und `live` > 0. Sonst sind sie starr
+     (in Kauf genommen, aber zu notieren).
+  7. Ein NPC ohne FaceGen (z. B. ein Bandit aus einer Vorlage) mit dem Augen-Record der Spielerin: Aussehen der Augen
+     prüfen (in Kauf genommen, dokumentieren: sitzen sie verschoben?).
+  8. Rassenwechsel bei UBE an (z. B. Vampir werden) mit einem Basisspiel-Auge: Es wird wie vor diesem Branch durch das
+     UBE-Standardauge ersetzt.
+  9. DaedraForm laden bei UBE aus: Der Vanilla-Kopf zeigt höchstens 1 s UBE-Texturen; Log `… on the vanilla head
+     replaced by …`.
 
 ## Nützliche Befehle
 

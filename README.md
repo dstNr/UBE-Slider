@@ -68,11 +68,11 @@ Mods authored for the vanilla head normally clip into or vanish on the UBE head.
 
 | Head Part Type | How UBE Unbound handles it |
 |---|---|
-| **Eyes (`[Eyes]`)** | Eye mods whose UV layout overlaps the vanilla eyes (`fUVIoU >= 0.6`) are listed in RaceMenu and wear player-only runtime head-part copies combining the **UBE eye mesh & TRIs** with the mod's textures |
-| **Brows (`[Brows]`)** | Brow mods whose texture layout fits the UBE default brows (`fUVIoU >= 0.6`, e.g. vanilla/HPH layouts) wear player-only runtime copies with the **UBE brow mesh & TRIs** so they move with the UBE face during expressions |
+| **Eyes (`[Eyes]`)** | Eye mods whose UV layout overlaps the vanilla eyes (`fUVIoU >= 0.6`) are listed in RaceMenu. While the player wears one, its record carries the **UBE eye mesh & TRIs** and keeps the mod's textures. Base-game eyes the player wears (e.g. from a CharGen preset) get the same treatment, except the vanilla races' default eyes |
+| **Brows (`[Brows]`)** | Brow mods whose texture layout fits the UBE default brows (`fUVIoU >= 0.6`, e.g. vanilla/HPH layouts): while the player wears one, its record carries the **UBE brow mesh & TRIs** so it moves with the UBE face during expressions |
 | **Hair, scars & other parts (`[HeadFit]`)** | Hair, hairlines, non-swapped brows, scars and extra parts (such as lashes) are fitted onto the UBE head within ~0.5 s; parts close to the skull follow it fully while fading out from `fFadeStart` (`2`) to `fFadeEnd` (`6`) so long hair keeps its natural fall |
 
-**Save-safe & NPC-safe.** Runtime eye and brow copies are swapped back to the original records on `kSaveGame` and restored one frame later, so save files only ever store real form IDs and NPCs keep their own FaceGen geometry.
+**Save- and preset-safe.** The player keeps wearing the mod's own eye and brow records, so saves and RaceMenu CharGen presets store their real form IDs; nothing is swapped on save. A record gets its own mesh back as soon as the player stops wearing it or leaves UBE mode. Side effect: NPCs that share the worn record show the UBE mesh meanwhile (NPCs without a FaceGen file), or may get stiff brows or eyes in expressions (NPCs with one).
 
 ### Custom races
 

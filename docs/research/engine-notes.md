@@ -509,7 +509,7 @@ Which thread runs QueuedHead vfunc 01/09 (and so the save-load build) was not es
 
 If the swap writes to the shared `BGSHeadPart`, a second thread reading the same part during the wrap can therefore:
 - queue the UBE mesh instead of the original (harmless), or
-- give an NPC without a FaceGen file the UBE eye mesh (cosmetic, only for NPCs that share the foreign eye record).
+- give an NPC without a FaceGen file the UBE eye or brow mesh (cosmetic, only for NPCs that share the eye or brow record the player wears; since STATUS.md item 39 that includes base-game eyes other than the vanilla races' defaults).
 
 The record swap writes the model and the three TRI paths one after another (not atomically): a concurrent from-parts NPC build can see a mixed pair (accepted, see `Eyes.cpp`).
 
