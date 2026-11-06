@@ -1105,3 +1105,29 @@ TEST(LoadZones_BadNameWarnsAndDoesNotThrow) {
     CHECK(warnings.size() == 1);
     std::filesystem::remove_all(dir);
 }
+
+// fitcheck measures a conversion's output against the 3BA original: shapes by name (repeated names in order), points by
+// vertex index. Shapes of the output the original lacks (the spliced body) are ignored.
+TEST(MatchShapes_ByNameAndOrder) {
+    const std::vector<FitShape> shapes{{"Cape", {Vector3(0, 0, 0), Vector3(1, 0, 0)}, {}},
+                                       {"Strap", {Vector3(2, 0, 0)}, {}},
+                                       {"Strap", {Vector3(3, 0, 0), Vector3(4, 0, 0)}, {}}};
+    const std::vector<FitShape> out{{"BaseShape", {Vector3(9, 9, 9)}, {}},
+                                    {"Strap", {Vector3(2, 0, 1)}, {}},
+                                    {"Cape", {Vector3(0, 0, 1), Vector3(1, 0, 1)}, {}},
+                                    {"Strap", {Vector3(3, 0, 1), Vector3(4, 0, 1)}, {}}};
+    CHECK(MatchShapes(shapes, out) == std::vector<std::size_t>({2, 1, 3}));
+
+    const auto throws = [&](const std::vector<FitShape>& o) {
+        try {
+            MatchShapes(shapes, o);
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+        return false;
+    };
+    CHECK(throws({out[0], out[1], out[2]}));  // the second Strap is missing
+    auto shorter = out;
+    shorter[2].verts.pop_back();  // Cape lost a vertex
+    CHECK(throws(shorter));
+}

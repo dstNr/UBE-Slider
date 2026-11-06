@@ -277,6 +277,13 @@ std::unique_ptr<Assets> LoadAssets(const std::vector<std::filesystem::path>& roo
     return a;
 }
 
+std::vector<Vector3> RefOnUbe(const Assets& a) {
+    auto out = a.ref.base;
+    for (const auto& [i, d] : a.ref.sliders.at(a.refSlider))
+        if (i < out.size()) out[i] += d * a.refSign;
+    return out;
+}
+
 std::vector<std::uint16_t> AdoptPartitionSlots(const std::vector<std::uint16_t>& ube, const std::vector<std::uint16_t>& old,
                                                std::uint16_t main) {
     std::vector<std::uint16_t> out;
@@ -516,17 +523,22 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
 
     // Step 1b, Solve: all armor shapes solved together onto the real UBE skin, cut like the body copy. On failure this
     // armor takes the Fast way below.
+    // The skin for the solver, kept in the report for measuring.
+    std::string skinError;
+    try {
+        report.skin = SolverSkin(a, skin.base, gone);
+    } catch (const std::exception& e) {
+        skinError = e.what();
+    }
     bool solved = false;
     if (opt.fit == Fit::Solve) {
         try {
             if (a.ref.tris.empty()) throw std::runtime_error("reference without triangles");
-            const auto fitSkin = SolverSkin(a, skin.base, gone);
+            if (!skinError.empty()) throw std::runtime_error(skinError);
             FitInput in;
             in.ref = &a.ref;
-            in.refUbe = a.ref.base;
-            for (const auto& [i, d] : refOffsets)
-                if (i < in.refUbe.size()) in.refUbe[i] += d * a.refSign;
-            in.skin = &fitSkin;
+            in.refUbe = RefOnUbe(a);
+            in.skin = &report.skin;
             in.zones = opt.zones;
             for (std::size_t s = 0; s < armorShapes.size(); ++s) {
                 FitShape fs{armorShapes[s]->name.get(), armorVerts[s], {}};

@@ -1,6 +1,7 @@
 #include "ubeconv.h"
 
 #include <algorithm>
+#include <map>
 #include <stdexcept>
 
 namespace ubeconv {
@@ -60,6 +61,22 @@ std::vector<ShapeClearance> Clearance(const std::filesystem::path& path, const S
         out.push_back({s->name.get(), SignedDistances(GlobalVerts(nif, s), body.base, body.normals)});
     }
     return out;
+}
+
+std::vector<std::size_t> MatchShapes(const std::vector<FitShape>& shapes, const std::vector<FitShape>& out) {
+    std::map<std::string, std::size_t> seen;  // name -> shapes of that name matched so far
+    std::vector<std::size_t> match;
+    for (const auto& shape : shapes) {
+        auto n = seen[shape.name]++;
+        std::size_t at = 0;
+        while (at < out.size() && !(out[at].name == shape.name && n-- == 0)) ++at;
+        if (at == out.size()) throw std::runtime_error("output lacks shape " + shape.name);
+        if (out[at].verts.size() != shape.verts.size())
+            throw std::runtime_error("shape " + shape.name + " has " + std::to_string(out[at].verts.size()) +
+                                     " vertices in the output, " + std::to_string(shape.verts.size()) + " in the original");
+        match.push_back(at);
+    }
+    return match;
 }
 
 }  // namespace ubeconv

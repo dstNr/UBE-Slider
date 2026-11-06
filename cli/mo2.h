@@ -11,6 +11,8 @@
 // The game's view of Data under MO2, highest priority first: overwrite, enabled mods, the game's own Data folder.
 std::vector<std::filesystem::path> Mo2Roots(const std::filesystem::path& mo2, const std::string& profile,
                                             const std::filesystem::path& gameData);
+// The game's Data folder of an MO2 instance: gamePath in ModOrganizer.ini plus Data; throws without gamePath.
+std::filesystem::path Mo2GameData(const std::filesystem::path& mo2);
 // Files resolve over `data` (first root wins), folders list all roots merged; outputs go below `outMeshes`.
 UBEComp::Pipeline::Env MakeEnv(const std::vector<std::filesystem::path>& data, const std::filesystem::path& outMeshes,
                                const ubeconv::Assets& assets, const UBEComp::Pipeline::ProjectIndex& projects);

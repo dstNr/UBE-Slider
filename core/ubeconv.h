@@ -190,6 +190,11 @@ struct FitReport {
     float meanHeightError = 0, meanStretch = 0, maxStretch = 0;
     double ms = 0;
 };
+struct FitSkin {
+    std::vector<Vector3> base;  // global
+    std::vector<nifly::Triangle> tris;
+    std::vector<bool> gone;  // per base vertex: cut away by the outfit; empty: nothing cut
+};
 
 struct Assets {
     SliderBody ref;  // "3BA to UBE" with its single slider
@@ -204,6 +209,8 @@ struct Assets {
     PointIndex refSurface{std::vector<Vector3>{}};
 };
 std::unique_ptr<Assets> LoadAssets(const std::vector<std::filesystem::path>& roots);
+// The 3BA reference moved onto UBE by its single slider (ref.base + refSign * slider): FitInput::refUbe.
+std::vector<Vector3> RefOnUbe(const Assets& assets);
 
 struct ConvertOptions {
     std::size_t k = 8;
@@ -239,6 +246,9 @@ struct ConvertReport {
     float refSign = 1.0f;
     std::string fit = "fast";  // "fast", "solve" or "fast (solve failed: <reason>)"
     FitReport fitReport;       // of the solve (zero unless fit is "solve")
+    // The UBE skin the armor shapes were fitted to, for measuring (fitcheck): the built torso when it fit, the parts'
+    // triangles, what the outfit cuts away. Empty when the parts have more vertices than a triangle can index.
+    FitSkin skin;
 };
 ConvertReport Convert(const Assets& assets, const std::filesystem::path& inNif, const std::filesystem::path& outNif,
                       const std::filesystem::path& outTri, const ConvertOptions& options);
@@ -507,7 +517,7 @@ float UVLayoutIoU(const UVLayout& a, const UVLayout& b, int res = 128);
 // ---- Fit Solve ----
 // Armor fit by solving: all shapes of one outfit move from the 3BA reference body onto the UBE body in one system.
 // Every point aims at its height over the skin (inner layers: at least kSolveGap), every shape keeps its form (ARAP).
-// The choice (Fit) and the report (FitReport) stand before ConvertOptions.
+// The choice (Fit), the report (FitReport) and the skin (FitSkin) stand before ConvertOptions.
 inline constexpr float kSolveGap = 0.25f;         // minimum height of inner layers over the skin (as kLiftGap)
 inline constexpr float kInnerLayer = 1.0f;        // a shape whose mean distance to the skin is below this is inner
 inline constexpr float kBindFull = 1.0f;          // a point binds fully to the skin up to this distance
@@ -530,11 +540,6 @@ struct FitShape {
     std::string name;
     std::vector<Vector3> verts;
     std::vector<nifly::Triangle> tris;
-};
-struct FitSkin {
-    std::vector<Vector3> base;  // global
-    std::vector<nifly::Triangle> tris;
-    std::vector<bool> gone;  // per base vertex: cut away by the outfit; empty: nothing cut
 };
 // A fixed body zone: a soft mask (0 to 1) on the skin's vertices. In a zone an inner layer aims at the smoothed skin
 // (Bridge: kSmoothBridge steps, spans folds; Cover: kSmoothCover steps, smooths over bulges) plus kSolveGap, and every
@@ -605,5 +610,10 @@ private:
 std::vector<std::vector<Vector3>> SolveFit(const FitInput& in, FitReport& report);
 // The report for `result` (per shape) without ms and iterations; throws std::invalid_argument without a skin.
 FitReport MeasureFit(const FitInput& in, const std::vector<std::vector<Vector3>>& result);
+// Per shape of `shapes` (the 3BA original's armor shapes) the index of the same shape in a conversion's output `out`,
+// found by name; its points correspond by vertex index, since neither fit cuts anything from armor shapes. The n-th
+// shape of a name in `shapes` takes the n-th shape of that name in `out`. Throws std::runtime_error when one is missing
+// or its vertex count differs.
+std::vector<std::size_t> MatchShapes(const std::vector<FitShape>& shapes, const std::vector<FitShape>& out);
 
 }  // namespace ubeconv

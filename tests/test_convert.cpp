@@ -558,6 +558,9 @@ TEST(Integration_SolveCuirassHasNoPointInside) {
                 r.fit.c_str(), f.inside, f.iterations, f.activeRounds, f.meanHeightError, f.meanStretch, f.maxStretch, f.ms);
     CHECK(r.fit == "solve");
     CHECK(r.fitReport.inside == 0);
+    // The skin it was solved on, for fitcheck: the UBE parts, cut under the cuirass.
+    CHECK(r.skin.base.size() == assets->ube.base.size() && !r.skin.tris.empty());
+    CHECK(r.skin.gone.size() == r.skin.base.size() && std::ranges::count(r.skin.gone, true) > 0);
     CHECK(!r.replacedBody.empty());
     CHECK(std::ranges::find(r.converted, "Cuirass") != r.converted.end());
     const auto tri = ReadTri(outTri);

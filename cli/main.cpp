@@ -23,6 +23,7 @@ using namespace ubeconv;
 int DryRun(int argc, char** argv);  // dryrun.cpp
 int Prebuild(int argc, char** argv);  // prebuild.cpp
 int Morphs(int argc, char** argv);  // morphs.cpp
+int FitCheck(int argc, char** argv);  // fitcheck.cpp
 
 namespace {
     const char* KindName(PartKind k) {
@@ -90,7 +91,11 @@ namespace {
                      " SKSE\\Plugins\\UBEComp\\zones; fast reshapes and lifts it like the game\n"
                      "  ubeconv-cli morphs --mo2 <instance> --profile <name> --data <game Data> --out <csv>"
                      " [--extra <dir> ...] [--reg R] [--min L] [--max H] [--preset <xml> [--weight W] [--refit]]\n"
-                     "      with --preset: --out gets that preset converted to UBE, for morphclip\n");
+                     "      with --preset: --out gets that preset converted to UBE, for morphclip\n"
+                     "  ubeconv-cli fitcheck <3BA nif> (--mo2 <instance> --profile <name> | --data <dir> [--data ...])"
+                     " [--fit fast|solve|both] [--preset <xml> [--name <preset>]]\n"
+                     "      converts into the temp folder and prints per fit: points in the skin, height error, stretch, ms;"
+                     " with --preset also points in the skin under it and per slider at 1\n");
         return 2;
     }
 
@@ -832,6 +837,7 @@ int main(int argc, char** argv) {
         if (cmd == "dryrun") return DryRun(argc, argv);
         if (cmd == "prebuild") return Prebuild(argc, argv);
         if (cmd == "morphs") return Morphs(argc, argv);
+        if (cmd == "fitcheck") return FitCheck(argc, argv);
         return Usage();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "error: %s\n", e.what());
