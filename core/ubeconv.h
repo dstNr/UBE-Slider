@@ -494,9 +494,10 @@ inline constexpr int kMaxSteps = 50;              // local/global steps per solv
 inline constexpr float kStepTolerance = 0.001f;   // done when no point moved farther in one step
 inline constexpr double kAnchor = 1e-6;           // pull of every point to its 3BA position: keeps the system regular
 inline constexpr double kTargetStiffness = 10.0;  // pull of a fully bound point to its target over the skin
-inline constexpr int kMaxActive = 20;             // re-solves while points still come into the active set
+inline constexpr int kMaxActive = 20;             // re-solves while points come into the active set or held ones move
 inline constexpr double kHardStiffness = 1e4;     // pull of an active point to its place kSolveGap over the skin
 inline constexpr float kLayerGap = 0.05f;         // least height of a layer over the nearest point of the one below
+inline constexpr float kActiveTolerance = 0.01f;  // an inner point is held once it lies this much under kSolveGap
 
 struct FitShape {
     std::string name;
@@ -542,9 +543,10 @@ public:
     FitSolver(FitSolver&&) noexcept;
     FitSolver& operator=(FitSolver&&) noexcept;
     // `refUbe` parallel to the reference base; `start` (null: the 3BA points pulled toward their targets) per shape.
-    // Points that end up in the skin, inner layers closer than kSolveGap to it, and layers lower than the layer below
-    // plus kLayerGap are held hard at that height over the skin and solved again (active set, at most kMaxActive
-    // times). Points over cut skin keep their own height. Returns the solved points per shape. Throws
+    // Points that end up in the skin, inner layers more than kActiveTolerance under kSolveGap, and points lower than
+    // the layer beneath them plus kLayerGap are held hard at that height over the skin and solved again (active set,
+    // at most kMaxActive times). Shapes less than kLayerGap apart in mean height are one layer. Points over cut skin
+    // keep their own height. Returns the solved points per shape. Throws
     // std::invalid_argument on a size mismatch, or (with points to solve) for a skin without vertices or triangles.
     std::vector<std::vector<Vector3>> Solve(const std::vector<Vector3>& refUbe, const FitSkin& skin,
                                             const std::vector<std::vector<Vector3>>* start, FitReport& report);

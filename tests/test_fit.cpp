@@ -139,6 +139,8 @@ TEST(SolveFit_NoPointInsideTheSkin) {
     float lowest = INFINITY;
     for (const auto& p : out[0]) lowest = std::min(lowest, surface.Height(p));
     CHECK(lowest >= kSolveGap - 0.02f);
+    // Over the bump the cloth must stretch about 0.16 (pole to first ring); held points sliding sideways stretch more.
+    CHECK(report.maxStretch < 0.25f);
 }
 
 TEST(SolveFit_KeepsLayerOrder) {
@@ -163,6 +165,59 @@ TEST(SolveFit_KeepsLayerOrder) {
         worst = std::min(worst, surface.Height(p) - surface.Height(*nearest) - kLayerGap);
     }
     CHECK(worst >= -0.01f);
+}
+
+TEST(SolveFit_AbuttingPiecesOfOneLayerHaveNoStep) {
+    const auto sphere = SphereMesh(10, 24, 48);
+    const auto ref = BodyOf(sphere);
+    const FitSkin skin{sphere.verts, sphere.tris, {}};
+    // One cap cut along x = 0 into two pieces that share the border column, started 0.03 apart (< kLayerGap): one
+    // layer, so neither piece is lifted over the other.
+    const auto cap = [](const Vector3& v) { return v.z >= 5.0f; };
+    const auto left = Keep(SphereMesh(10.3f, 24, 48), [&](const Vector3& v) { return cap(v) && v.x <= 0.01f; });
+    const auto right = Keep(SphereMesh(10.33f, 24, 48), [&](const Vector3& v) { return cap(v) && v.x >= -0.01f; });
+    FitInput in;
+    in.shapes = {{"right", right.verts, right.tris}, {"left", left.verts, left.tris}};
+    in.ref = &ref;
+    in.refUbe = sphere.verts;
+    in.skin = &skin;
+    FitReport report;
+    const auto out = SolveFit(in, report);
+    const HeadSurface surface(skin.base, skin.tris);
+    float step = 0.0f;  // largest height difference between a right border point and the nearest left point
+    std::size_t border = 0;
+    for (std::size_t i = 0; i < right.verts.size(); ++i) {
+        if (std::fabs(right.verts[i].x) > 0.01f) continue;
+        ++border;
+        const auto& p = out[0][i];
+        const auto nearest = std::ranges::min_element(out[1], {}, [&](const Vector3& q) { return q.DistanceTo(p); });
+        step = std::max(step, std::fabs(surface.Height(p) - surface.Height(*nearest)));
+    }
+    CHECK(border > 0);
+    CHECK(step < 0.01f);
+}
+
+TEST(SolveFit_LayerBesideIsNotBeneath) {
+    const auto sphere = SphereMesh(10, 24, 48);
+    const auto ref = BodyOf(sphere);
+    const FitSkin skin{sphere.verts, sphere.tris, {}};
+    // Two inner pieces side by side on the cap, about 0.7 apart across the pole: the lower one (0.3) lies beside the
+    // higher one (0.6), not under it, so the higher one is not lifted to the lower one's height plus kLayerGap.
+    const auto cap = [](const Vector3& v) { return v.z >= 5.0f; };
+    const auto low = Keep(SphereMesh(10.3f, 24, 48), [&](const Vector3& v) { return cap(v) && v.x > 0.3f; });
+    const auto high = Keep(SphereMesh(10.6f, 24, 48), [&](const Vector3& v) { return cap(v) && v.x < -0.3f; });
+    FitInput in;
+    in.shapes = {{"high", high.verts, high.tris}, {"low", low.verts, low.tris}};
+    in.ref = &ref;
+    in.refUbe = sphere.verts;
+    in.skin = &skin;
+    FitReport report;
+    const auto out = SolveFit(in, report);
+    const HeadSurface surface(skin.base, skin.tris);
+    float highest = -INFINITY, lowLowest = INFINITY;
+    for (const auto& p : out[0]) highest = std::max(highest, surface.Height(p));
+    for (const auto& p : out[1]) lowLowest = std::min(lowLowest, surface.Height(p));
+    CHECK(highest < kSolveGap + kLayerGap / 2);
 }
 
 TEST(SolveFit_DeepHiddenPointsStayInside) {

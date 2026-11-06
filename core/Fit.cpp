@@ -14,6 +14,8 @@ namespace ubeconv {
 namespace {
     constexpr double kMinEdgeWeight = 1e-4;  // cotangent weights are bounded below: bad triangles must not tip the system
     constexpr float kLayerReach = 2.0f;      // the layer below a point is searched this far around it
+    constexpr float kLayerBeneath = kLayerReach / 4;  // a lower point lies beneath when this close across the normal
+    constexpr std::size_t kLayerAround = 16;          // nearest lower points tried for one beneath
 
     // True if a corner of skin triangle `t` is cut away by the outfit.
     bool OverGone(const FitSkin& skin, std::uint32_t t) {
@@ -78,17 +80,17 @@ struct FitSolver::Impl {
         std::size_t offset = 0, count = 0;  // into the concatenated points
         float meanH0 = 0.0f;
         bool inner = false;  // mean |h0| below kInnerLayer: aims at kSolveGap
-        int rank = -1;       // position by mean h0, ascending, among the shapes with points; -1: no points
+        int rank = -1;       // layer by mean h0, ascending, among the shapes with points; -1: no points
     };
     struct Edge {
         std::uint32_t a, b;
         double w;
     };
-    // A point of the active set: held hard at `at`, `height` over the skin (its foot point plus the normal there).
+    // A point of the active set: held hard at `at`, `height` over the skin along `normal` from `foot`.
     struct Hard {
         bool on = false;
         float height = 0.0f;
-        Vector3 at;
+        Vector3 foot, normal, at;
     };
 
     std::vector<Vector3> refBase;
@@ -125,15 +127,16 @@ struct FitSolver::Impl {
         return own;
     }
 
-    // Targets over `refUbe` per point.
+    // Targets over `refUbe` per point; `dirs` receives the reference normal under each.
     std::vector<Vector3> Targets(const std::vector<Vector3>& refUbe, const std::vector<Vector3>& normals,
-                                 const std::vector<char>& own) const {
+                                 const std::vector<char>& own, std::vector<Vector3>& dirs) const {
         std::vector<Vector3> t(points.size());
+        dirs.resize(points.size());
         for (std::size_t i = 0; i < points.size(); ++i) {
             const auto& p = points[i];
-            Vector3 at, n;
-            Frame(refUbe, normals, refTris[p.tri], p.w, sign, at, n);
-            t[i] = at + n * TargetHeight(i, own[i]);
+            Vector3 at;
+            Frame(refUbe, normals, refTris[p.tri], p.w, sign, at, dirs[i]);
+            t[i] = at + dirs[i] * TargetHeight(i, own[i]);
         }
         return t;
     }
@@ -183,64 +186,100 @@ struct FitSolver::Impl {
         return steps;
     }
 
-    // The active set after a solve to `x`, layer by layer from the innermost: a point comes in when it lies in the
-    // skin, when it belongs to an inner shape and lies closer than kSolveGap to it, or when it lies lower than the
-    // nearest point of a lower layer (within kLayerReach) plus kLayerGap. It is then held at the larger of these
-    // heights over its foot point. Hidden points, points over an open skin edge (no height) and points whose closest
-    // skin triangle is cut stay out. Points in the set stay in; their foot point follows them, their height only
-    // grows. Returns the number of points that came in.
+    // The skin point a held point stands on: where its soft target `t`, moved out along its reference normal `dir`,
+    // reaches the skin. From deep under a bump the closest skin point slides sideways and the held cloth stretches
+    // (tripled over a test bump). Sphere tracing: a step of the depth never crosses the skin. `normal`: the skin
+    // normal at the foot.
+    static void FootOf(const HeadSurface& surface, const FitSkin& skin, Vector3 t, const Vector3& dir, Vector3& foot,
+                       Vector3& normal, std::uint32_t& tri) {
+        for (int step = 0; step < 16; ++step) {
+            const float h = surface.Height(t);
+            if (!(h < -kStepTolerance)) break;  // out, on the skin, or over an open edge
+            t += dir * -h;
+        }
+        surface.Height(t, &normal);
+        const auto b = surface.Bind(t, 0.0f, 1.0f);
+        const auto& f = skin.tris[b.tri];
+        foot = skin.base[f.p1] * b.w[0] + skin.base[f.p2] * b.w[1] + skin.base[f.p3] * b.w[2];
+        tri = b.tri;
+    }
+
+    // The active set after a solve to `x`, rank by rank from the innermost: a point comes in when it lies in the skin,
+    // when it belongs to an inner shape and lies more than kActiveTolerance under kSolveGap, or when it lies lower than
+    // the nearest point of a lower rank beneath it (within kLayerReach, less than kLayerBeneath across the skin normal)
+    // plus kLayerGap. It is then held at the larger of these heights over the foot point of its soft target
+    // (`targets`, reference normals `dirs`, see FootOf). Hidden points and points over an open skin edge (no height)
+    // stay out, also out of the layer search; points over cut skin are not held. Points in the set stay in, their
+    // height only grows. Returns the number of points that came in or whose held place moved farther than
+    // kStepTolerance.
     std::size_t Activate(const HeadSurface& surface, const FitSkin& skin, const Eigen::MatrixX3d& x,
+                         const std::vector<Vector3>& targets, const std::vector<Vector3>& dirs,
                          std::vector<Hard>& hard) const {
-        std::vector<float> planned(points.size());  // the height each point will have: the floor for the next layer
-        std::vector<PointIndex> below;               // per lower layer: its points
-        std::vector<std::uint32_t> belowShape;
-        std::size_t added = 0;
-        for (const auto s : layers) {
-            const auto& info = shapes[s];
-            std::vector<Vector3> pts;
-            pts.reserve(info.count);
+        struct Rank {
+            PointIndex index;
+            std::vector<std::size_t> ids;  // per index point: the point
+        };
+        std::vector<float> planned(points.size());  // the height each point will have: the floor for the next rank
+        std::vector<Rank> below;                     // per lower rank: its points with a height
+        std::vector<Vector3> pts;                    // the current rank's, joining `below` after it
+        std::vector<std::size_t> ids;
+        std::size_t changed = 0;
+        for (std::size_t l = 0; l < layers.size(); ++l) {
+            const auto& info = shapes[layers[l]];
             for (std::size_t k = 0; k < info.count; ++k) {
                 const auto i = info.offset + k;
                 const auto r = static_cast<Eigen::Index>(i);
                 const Vector3 p(static_cast<float>(x(r, 0)), static_cast<float>(x(r, 1)), static_cast<float>(x(r, 2)));
-                pts.push_back(p);
                 Vector3 normal;
                 const float h = surface.Height(p, &normal);
-                planned[i] = hard[i].on ? hard[i].height : h;
+                auto& a = hard[i];
+                planned[i] = a.on ? a.height : h;
                 if (Hidden(i) || std::isnan(h)) continue;
+                pts.push_back(p);
+                ids.push_back(i);
 
                 float need = -INFINITY;
-                if (h < 0.0f || (info.inner && h < kSolveGap)) need = kSolveGap;
-                float nearest = kLayerReach, lower = NAN;  // the nearest lower point's height
-                for (std::size_t b = 0; b < below.size(); ++b) {
-                    const auto j = below[b].Nearest(p, 1);
-                    if (j.empty()) continue;
-                    const float d = below[b].Points()[j[0]].DistanceTo(p);
-                    if (d > nearest) continue;
-                    nearest = d;
-                    lower = planned[shapes[belowShape[b]].offset + j[0]];
+                if (h < 0.0f || (info.inner && h < kSolveGap - kActiveTolerance)) need = kSolveGap;
+                float nearest = kLayerReach, lower = NAN;  // the height of the nearest lower point beneath
+                for (const auto& b : below) {
+                    for (const auto j : b.index.Nearest(p, kLayerAround)) {  // nearest first
+                        const auto d = p - b.index.Points()[j];
+                        const float dist = d.length();
+                        if (dist > nearest) break;
+                        if ((d - normal * d.dot(normal)).length() >= kLayerBeneath) continue;  // beside, not beneath
+                        nearest = dist;
+                        lower = planned[b.ids[j]];
+                        break;
+                    }
                 }
                 if (!std::isnan(lower) && h < lower + kLayerGap) need = std::max(need, lower + kLayerGap);
 
-                auto& a = hard[i];
-                if (!a.on && !(h < need)) continue;
-                const auto foot = surface.Bind(p, 0.0f, 1.0f);
-                if (OverGone(skin, foot.tri)) continue;  // no hard condition over cut skin; an active point keeps its place
-                if (!a.on) {
+                if (a.on) {
+                    if (!(need > a.height)) continue;
+                    const auto at = a.foot + a.normal * need;
+                    if (at.DistanceTo(a.at) > kStepTolerance) ++changed;
+                    a.height = need;
+                    a.at = at;
+                } else {
+                    if (!(h < need)) continue;
+                    std::uint32_t tri = 0;
+                    FootOf(surface, skin, targets[i], dirs[i], a.foot, a.normal, tri);
+                    // No hard condition over cut skin, under the target or under the point.
+                    if (OverGone(skin, tri) || OverGone(skin, surface.Bind(p, 0.0f, 1.0f).tri)) continue;
                     a.on = true;
                     a.height = need;
-                    ++added;
-                } else {
-                    a.height = std::max(a.height, need);
+                    a.at = a.foot + a.normal * need;
+                    ++changed;
                 }
-                const auto& t = skin.tris[foot.tri];
-                a.at = skin.base[t.p1] * foot.w[0] + skin.base[t.p2] * foot.w[1] + skin.base[t.p3] * foot.w[2] + normal * a.height;
                 planned[i] = a.height;
             }
-            below.emplace_back(std::move(pts));
-            belowShape.push_back(s);
+            if (l + 1 == layers.size() || shapes[layers[l + 1]].rank != info.rank) {
+                below.push_back({PointIndex(std::move(pts)), std::move(ids)});
+                pts = {};
+                ids = {};
+            }
         }
-        return added;
+        return changed;
     }
 
     // Factorizes L + diag(d) unless the current factorization has this diagonal already.
@@ -310,7 +349,16 @@ FitSolver::FitSolver(const FitInput& in) : impl_(std::make_unique<Impl>()) {
     for (std::uint32_t s = 0; s < m.shapes.size(); ++s)
         if (m.shapes[s].count > 0) m.layers.push_back(s);
     std::ranges::stable_sort(m.layers, {}, [&](auto s) { return m.shapes[s].meanH0; });
-    for (std::size_t r = 0; r < m.layers.size(); ++r) m.shapes[m.layers[r]].rank = static_cast<int>(r);
+    // Shapes less than kLayerGap apart in mean height are pieces of one layer (cut along a seam): they share a rank,
+    // so no piece is lifted over its neighbour. Chained: each next shape compares with the one before it.
+    for (std::size_t l = 0; l < m.layers.size(); ++l) {
+        auto& info = m.shapes[m.layers[l]];
+        if (l == 0) info.rank = 0;
+        else {
+            const auto& prev = m.shapes[m.layers[l - 1]];
+            info.rank = info.meanH0 - prev.meanH0 < kLayerGap ? prev.rank : prev.rank + 1;
+        }
+    }
 
     const auto n = static_cast<Eigen::Index>(m.rest.size());
     m.ring.resize(m.rest.size());
@@ -354,7 +402,8 @@ std::vector<std::vector<Vector3>> FitSolver::Solve(const std::vector<Vector3>& r
     }
     const HeadSurface surface(skin.base, skin.tris);
     const auto normals = VertexNormals(refUbe, m.refTris, m.sign);
-    const auto targets = m.Targets(refUbe, normals, m.OwnHeight(refUbe, normals, skin, surface));
+    std::vector<Vector3> dirs;
+    const auto targets = m.Targets(refUbe, normals, m.OwnHeight(refUbe, normals, skin, surface), dirs);
 
     // Constant part of the right side and the diagonal: targets and the anchor at the 3BA position.
     Eigen::VectorXd soft(n);
@@ -371,7 +420,8 @@ std::vector<std::vector<Vector3>> FitSolver::Solve(const std::vector<Vector3>& r
         x.row(i) << s.x, s.y, s.z;
     }
 
-    // Solve, then hold the points that sank too low and solve again, while points come into the active set.
+    // Solve, then hold the points that sank too low and solve again, while points come into the active set or held
+    // places move.
     std::vector<Impl::Hard> hard(m.points.size());
     int iterations = 0, rounds = 0;
     for (;;) {
@@ -385,7 +435,7 @@ std::vector<std::vector<Vector3>> FitSolver::Solve(const std::vector<Vector3>& r
         }
         m.Factor(diag);
         iterations += m.Iterate(pull, x);
-        if (rounds == kMaxActive || m.Activate(surface, skin, x, hard) == 0) break;
+        if (rounds == kMaxActive || m.Activate(surface, skin, x, targets, dirs, hard) == 0) break;
         ++rounds;
     }
 
