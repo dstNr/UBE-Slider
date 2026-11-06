@@ -9,6 +9,7 @@
 #include "TintSwap.h"
 
 #include <algorithm>
+#include <chrono>
 #include <span>
 #include <vector>
 
@@ -28,7 +29,9 @@ namespace UBEComp::BodySwap {
         }
 
         // The face texture set (RaceMenu "Complexion") is mapped by its index in the race's list: vanilla textures
-        // on the UBE head (own UV layout) look glossy and deformed. Returns true if it changed.
+        // on the UBE head (own UV layout) look glossy and deformed. On: any non-UBE set, also another race's (a CharGen
+        // preset's, STATUS.md item 39), takes its UBE counterpart or the UBE default (Logic::UbeFaceTexture). Off: a
+        // UBE set (also one of another UBE race) takes its vanilla counterpart. Returns true if it changed.
         bool SyncFaceTexture(RE::TESNPC* npc, bool on) {
             const auto sex = npc->GetSex();
             auto* ube = Records::UbeFor(npc->race);
@@ -38,20 +41,23 @@ namespace UBEComp::BodySwap {
             if (!vanilla || !ubeFace) return false;
             auto* current = npc->headRelatedData ? npc->headRelatedData->faceDetails : nullptr;
             const auto ubeSets = FaceTextures(ubeFace);
-            const bool isUbe = current && (current == ubeFace->defaultFaceDetailsTextureSet ||
-                                           std::ranges::find(ubeSets, current) != ubeSets.end());
-            if (on == isUbe) return false;
-            auto* next = on ? Logic::Counterpart(FaceTextures(vanilla), ubeSets, current, ubeFace->defaultFaceDetailsTextureSet)
-                            : Logic::Counterpart(ubeSets, FaceTextures(vanilla), current, vanilla->defaultFaceDetailsTextureSet);
-            if (next) {
+            const bool ubeMade = Records::UbeDefined(current);
+            if (on) {
+                auto* next = Logic::UbeFaceTexture(current, ubeMade, FaceTextures(vanilla), ubeSets, ubeFace->defaultFaceDetailsTextureSet);
+                if (!next) return false;
                 npc->SetFaceTexture(next);
-            } else if (on) {
-                return false;
+                return true;
+            }
+            if (!Logic::IsUbeFaceTexture(current, ubeMade, ubeSets, ubeFace->defaultFaceDetailsTextureSet)) return false;
+            if (auto* next = Logic::Counterpart(ubeSets, FaceTextures(vanilla), current, vanilla->defaultFaceDetailsTextureSet)) {
+                npc->SetFaceTexture(next);
             } else {
                 npc->headRelatedData->faceDetails = nullptr;  // vanilla race without a default: the engine's default
             }
             return true;
         }
+
+        std::chrono::steady_clock::time_point g_lastFaceCheck;  // main thread (PollFaceTexture)
 
         // The RaceMenu slider callback: the full reset only on a real toggle (RaceMenu re-sends the value).
         bool SetUBE(RE::StaticFunctionTag*, bool on) { return on == State::IsUBE() || Apply(on); }
@@ -90,6 +96,29 @@ namespace UBEComp::BodySwap {
         auto* player = RE::PlayerCharacter::GetSingleton();
         auto* npc = player ? player->GetActorBase() : nullptr;
         return State::IsUBE() && npc && npc->GetSex() == RE::SEX::kFemale;
+    }
+
+    bool PollFaceTexture() {
+        try {
+            const auto now = std::chrono::steady_clock::now();
+            if (now - g_lastFaceCheck < std::chrono::seconds(1)) return false;
+            g_lastFaceCheck = now;
+            if (!Records::Enabled() || !UbeHead()) return false;
+            auto* npc = RE::PlayerCharacter::GetSingleton()->GetActorBase();  // UbeHead: player and base exist
+            const auto* before = npc->headRelatedData ? npc->headRelatedData->faceDetails : nullptr;
+            if (!SyncFaceTexture(npc, true)) return false;
+            const auto* after = npc->headRelatedData ? npc->headRelatedData->faceDetails : nullptr;
+            npc->AddChange(RE::TESNPC::ChangeFlags::kFace);  // as Apply: the save keeps the UBE set
+            logger::info("BodySwap: face texture {} ({:08X}) on the UBE head replaced by {} ({:08X}) after an outside change",
+                         before ? before->GetFormEditorID() : "none", before ? before->GetFormID() : 0,
+                         after ? after->GetFormEditorID() : "none", after ? after->GetFormID() : 0);
+            return true;
+        } catch (const std::exception& e) {
+            logger::error("BodySwap: exception in PollFaceTexture: {}", e.what());
+        } catch (...) {
+            logger::error("BodySwap: unknown exception in PollFaceTexture");
+        }
+        return false;
     }
 
     void Rebuild3D() {

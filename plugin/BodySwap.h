@@ -10,6 +10,10 @@ namespace UBEComp::BodySwap {
     void ReapplyForRace();
     // After loading a save: put the UBE skin back if the flag is set (idempotent).
     void ReapplySkin();
+    // STATUS.md item 39. Main thread, each HeadFit tick, at most one check per second: with the UBE head, a face texture
+    // set someone else put on the player (RaceMenu's CharGen.LoadPreset writes the preset's set into the NPC's head
+    // data) is replaced by its UBE counterpart. True if it changed (the head needs a rebuild).
+    bool PollFaceTexture();
     void RegisterPapyrus();
     // Full body and head rebuild of the player, queued to the main thread. Also used by AutoConvert.
     void Rebuild3D();

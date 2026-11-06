@@ -405,7 +405,9 @@ namespace UBEComp::HeadFit {
             g_queued = false;
             try {
                 DiagFaces();  // DIAG
-                if (Eyes::Poll()) BodySwap::Rebuild3D();  // a part chosen in RaceMenu takes its UBE-mesh copy
+                // A part chosen in RaceMenu goes on the UBE mesh; a CharGen preset's face texture set takes its UBE
+                // counterpart (STATUS.md item 39). One rebuild for both (no short-circuit).
+                if (Eyes::Poll() | BodySwap::PollFaceTexture()) BodySwap::Rebuild3D();
                 auto* ui = RE::UI::GetSingleton();
                 const bool wasMenu = g_raceMenu;  // DIAG
                 g_raceMenu = ui && ui->IsMenuOpen(RE::RaceSexMenu::MENU_NAME);

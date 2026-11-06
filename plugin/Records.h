@@ -24,6 +24,8 @@ namespace UBEComp::Records {
     const char* DefaultFaceModel(const RE::TESRace* race, RE::SEX sex);
     // Defined in UBE_AllRace.esp.
     bool UbeMade(const RE::BGSHeadPart* part);
+    // Any form defined in UBE_AllRace.esp (face texture sets, STATUS.md item 39).
+    bool UbeDefined(const RE::TESForm* form);
     // The UBE race's default head part of `type` for `sex`, else another UBE race's default of that type valid for it.
     RE::BGSHeadPart* UbeDefaultPart(RE::TESRace* ube, RE::SEX sex, RE::BGSHeadPart::HeadPartType type);
     RE::BGSHeadPart* UbeDefaultEyes(RE::TESRace* ube, RE::SEX sex);

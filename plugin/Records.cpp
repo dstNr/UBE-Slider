@@ -246,6 +246,8 @@ namespace UBEComp::Records {
 
     bool UbeMade(const RE::BGSHeadPart* part) { return FromUbePlugin(part); }
 
+    bool UbeDefined(const RE::TESForm* form) { return FromUbePlugin(form); }
+
     RE::BGSHeadPart* UbeDefaultPart(RE::TESRace* ube, RE::SEX sex, RE::BGSHeadPart::HeadPartType type) {
         if (!ube || sex >= RE::SEX::kTotal) return nullptr;
         const auto partOf = [sex, type](const RE::TESRace* race) -> RE::BGSHeadPart* {
