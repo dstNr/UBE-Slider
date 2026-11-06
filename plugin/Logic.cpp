@@ -297,19 +297,63 @@ namespace UBEComp::Logic {
         return !listSizes.empty() && std::ranges::all_of(listSizes, [&](std::size_t n) { return n >= ubeAssets; });
     }
 
-    std::vector<TintMove> PlanTintMoves(std::span<const TintMaskRef> masks, std::span<const std::uint16_t> fromIndices,
-                                        std::span<const std::uint16_t> toIndices, bool clearNonSkin) {
+    std::optional<std::size_t> TintSlot(const void* texture, std::span<const void* const> assetTextures) {
+        if (!texture) return std::nullopt;
+        const auto it = std::ranges::find(assetTextures, texture);
+        return it != assetTextures.end() ? std::optional(static_cast<std::size_t>(it - assetTextures.begin())) : std::nullopt;
+    }
+
+    std::vector<TintMove> PlanTintMoves(std::span<const TintMaskRef> masks, std::span<const TintAssetRef> from,
+                                        std::span<const TintAssetRef> to, bool clearNonSkin) {
         std::vector<TintMove> plan(masks.size());
         for (std::size_t i = 0; i < masks.size(); ++i) {
             const auto& mask = masks[i];
-            if (!mask.slot || *mask.slot >= fromIndices.size()) continue;
-            const auto index = fromIndices[*mask.slot];
-            if (std::ranges::count(toIndices, index) == 1) {
-                plan[i].to = static_cast<std::size_t>(std::ranges::find(toIndices, index) - toIndices.begin());
+            if (!mask.slot || *mask.slot >= from.size()) continue;
+            const auto& source = from[*mask.slot];
+            const auto same = [&](const TintAssetRef& a) { return a.index == source.index; };
+            const bool design = source.type == TintType::kPaint || source.type == TintType::kNone;
+            if (!design && source.type != TintType::kDirt) {
+                // One layer of this type per race: the races number them differently (Breton lips 23, Nord
+                // and UBE 31), so the type decides; the index only breaks a tie.
+                std::vector<std::size_t> candidates;
+                for (std::size_t k = 0; k < to.size(); ++k) {
+                    if (to[k].type == source.type) candidates.push_back(k);
+                }
+                if (candidates.size() > 1) {
+                    std::erase_if(candidates, [&](std::size_t k) { return to[k].index != source.index; });
+                }
+                if (candidates.size() == 1) {
+                    plan[i].to = candidates.front();
+                } else {
+                    plan[i].kept = TintKeep::kNoCounterpart;
+                }
+            } else if (design && mask.alpha > 0.0f) {
+                plan[i].kept = TintKeep::kVisibleDesign;
+            } else if (std::ranges::count_if(to, same) != 1) {
+                plan[i].kept = TintKeep::kNoCounterpart;
+            } else {
+                const auto pos = static_cast<std::size_t>(std::ranges::find_if(to, same) - to.begin());
+                if (to[pos].type == source.type) {
+                    plan[i].to = pos;
+                } else {
+                    plan[i].kept = TintKeep::kOtherType;
+                }
             }
-            plan[i].clear = clearNonSkin && !mask.skinTone;
+            plan[i].clear = clearNonSkin && mask.type != TintType::kSkinTone;
         }
         return plan;
+    }
+
+    std::vector<std::size_t> RewrittenAssets(std::span<const std::string_view> recorded, std::span<const std::string_view> live) {
+        const auto same = [](char a, char b) {
+            const auto norm = [](char c) { return c == '/' ? '\\' : static_cast<char>(std::tolower(static_cast<unsigned char>(c))); };
+            return norm(a) == norm(b);
+        };
+        std::vector<std::size_t> out;
+        for (std::size_t i = 0; i < std::min(recorded.size(), live.size()); ++i) {
+            if (!std::ranges::equal(recorded[i], live[i], same)) out.push_back(i);
+        }
+        return out;
     }
 
     std::vector<std::size_t> HeadPartsToReplace(std::span<const HeadPartRef> current, std::span<const std::uint32_t> defaultTypes) {

@@ -7,8 +7,11 @@
 #include "State.h"
 
 #include <algorithm>
+#include <format>
 #include <mutex>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace UBEComp::TintSwap {
@@ -88,6 +91,136 @@ namespace UBEComp::TintSwap {
                                                                                       0xB28, 0xB30);
             if (overlay && overlay != lists.front()) lists.push_back(overlay);
             return lists;
+        }
+
+        // Diagnostics (engine notes §4, RaceMenu aliasing): the tint asset paths of every race TintSwap maps (vanilla
+        // and UBE, both sexes) as loaded. SetNthTintMaskTexturePath writes through a player mask into whichever asset
+        // it points at. Written at kDataLoaded; the dumps run on the UI, main and VM threads, so one lock. Lock order:
+        // MoveMasks' own lock, then g_diagLock, then g_lock (RealFace), never the reverse.
+        struct RecordedAssets {
+            RE::TESRace* race = nullptr;
+            RE::SEX sex = RE::SEX::kMale;
+            std::vector<std::string> paths;
+            std::vector<std::string> reported;  // live path last logged as rewritten; empty: none
+        };
+        std::mutex g_diagLock;
+        std::vector<RecordedAssets> g_recorded;
+
+        // FaceRelatedData::TintAsset::TintLayer::SkinTone (TINP), same numbering as TintMask::Type.
+        constexpr std::array<std::string_view, 15> kTintTypes{"none",  "lips",       "cheeks",      "eyeliner", "upper socket",
+                                                              "lower socket", "skin tone", "paint", "laugh lines",
+                                                              "lower cheeks", "nose",      "chin",  "neck",
+                                                              "forehead",     "dirt"};
+        std::string_view TintTypeName(std::uint32_t type) { return type < kTintTypes.size() ? kTintTypes[type] : "?"; }
+
+        const char* SexName(RE::SEX sex) { return sex == RE::SEX::kFemale ? "female" : "male"; }
+
+        // Copies: the engine's strings change under us when a path is rewritten.
+        std::vector<std::string> AssetPaths(const FaceData* face) {
+            std::vector<std::string> out;
+            if (!face || !face->tintMasks) return out;
+            for (auto* asset : *face->tintMasks) out.emplace_back(asset ? asset->texture.file.textureName.c_str() : "");
+            return out;
+        }
+
+        std::vector<std::string_view> Views(const std::vector<std::string>& strings) {
+            return {strings.begin(), strings.end()};
+        }
+
+        void RecordAssets() {
+            std::vector<RE::TESRace*> races;
+            for (auto* race : Records::MappedRaces()) {
+                for (auto* r : {race, Records::UbeFor(race)}) {
+                    if (r && std::ranges::find(races, r) == races.end()) races.push_back(r);
+                }
+            }
+            std::scoped_lock lock(g_diagLock);
+            g_recorded.clear();
+            for (auto* race : races) {
+                for (const auto sex : {RE::SEX::kMale, RE::SEX::kFemale}) {
+                    const auto paths = AssetPaths(RealFace(race, sex));
+                    if (paths.empty()) continue;
+                    g_recorded.push_back({race, sex, paths, std::vector<std::string>(paths.size())});
+                }
+            }
+            logger::info("TintSwap: tint asset paths recorded for {} races ({} lists)", races.size(), g_recorded.size());
+        }
+
+        // Logs each race tint asset whose path differs from the one recorded at data load, once per new path.
+        void CheckAssetPaths() {
+            std::scoped_lock lock(g_diagLock);
+            for (auto& rec : g_recorded) {
+                auto* face = RealFace(rec.race, rec.sex);
+                const auto live = AssetPaths(face);
+                const auto rewritten = Logic::RewrittenAssets(Views(rec.paths), Views(live));
+                for (std::size_t k = 0; k < rec.reported.size(); ++k) {
+                    if (std::ranges::find(rewritten, k) == rewritten.end()) {
+                        rec.reported[k].clear();  // back to the recorded path: a later rewrite is logged again
+                    } else if (rec.reported[k] != live[k]) {
+                        rec.reported[k] = live[k];
+                        const auto* asset = (*face->tintMasks)[static_cast<std::uint32_t>(k)];
+                        logger::warn("TintSwap: asset path rewritten: {} idx {} {} -> {} ({}, slot {})", Name(rec.race),
+                                     asset ? asset->texture.index : 0, rec.paths[k], live[k], SexName(rec.sex), k);
+                    }
+                }
+            }
+        }
+
+        // "vanilla[k] tini N paint", "ube[k] ..." or "foreign": the asset of the player's race or its UBE race the
+        // mask points at.
+        std::string Owner(const RE::TESTexture* texture, const FaceData* vanilla, const FaceData* ube) {
+            for (const auto& [face, label] : {std::pair{vanilla, "vanilla"}, std::pair{ube, "ube"}}) {
+                if (!face || !face->tintMasks) continue;
+                for (std::uint32_t k = 0; k < face->tintMasks->size(); ++k) {
+                    const auto* asset = (*face->tintMasks)[k];
+                    if (asset && texture == &asset->texture.file) {
+                        return std::format("{}[{}] tini {} {}", label, k, asset->texture.index,
+                                           TintTypeName(asset->texture.skinTone.underlying()));
+                    }
+                }
+            }
+            return "foreign";
+        }
+
+        // One line per player tint mask (alpha > 0 at info, the rest at debug), then the race asset check.
+        void DumpMasks(const char* when) {
+            try {
+                auto* player = RE::PlayerCharacter::GetSingleton();
+                auto* npc = PlayerBase();
+                if (!player || !npc || npc->GetSex() >= RE::SEX::kTotal) return;
+                const auto sex = npc->GetSex();
+                auto* ubeRace = Records::UbeFor(npc->race);
+                auto* vanilla = npc->race ? RealFace(npc->race, sex) : nullptr;
+                auto* ube = ubeRace ? RealFace(ubeRace, sex) : nullptr;
+                const auto lists = TintLists(player);
+                logger::info("TintSwap: tint masks {} ({}, {} lists; alpha 0 at debug level)", when, Name(npc->race),
+                             lists.size());
+                for (std::size_t l = 0; l < lists.size(); ++l) {
+                    const auto& list = *lists[l];
+                    for (std::uint32_t i = 0; i < list.size(); ++i) {
+                        const auto* mask = list[i];
+                        if (!mask) {
+                            logger::debug("TintSwap:   list {} mask {}: null", l, i);
+                            continue;
+                        }
+                        const auto line = std::format(
+                            "TintSwap:   list {} mask {}: type {} alpha {:.2f} colour #{:02X}{:02X}{:02X} {} {}", l, i,
+                            TintTypeName(mask->type.underlying()), mask->alpha, mask->color.red, mask->color.green,
+                            mask->color.blue, mask->texture ? mask->texture->textureName.c_str() : "<no texture>",
+                            Owner(mask->texture, vanilla, ube));
+                        if (mask->alpha > 0.0f) {
+                            logger::info("{}", line);
+                        } else {
+                            logger::debug("{}", line);
+                        }
+                    }
+                }
+                CheckAssetPaths();
+            } catch (const std::exception& e) {
+                logger::error("TintSwap: exception in DumpMasks: {}", e.what());
+            } catch (...) {
+                logger::error("TintSwap: unknown exception in DumpMasks");
+            }
         }
 
         // Site 1 (RaceSwapper's GetFaceRelatedDataHook): the engine computes
@@ -251,12 +384,32 @@ namespace UBEComp::TintSwap {
                     if (e && e->menuName == RE::RaceSexMenu::MENU_NAME) {
                         if (!e->opening) {
                             RestoreMenuSwap();  // also clears g_menuOpen
+                            if (BodySwap::UbeHead()) {
+                                DumpMasks("at RaceMenu close");
+                                // The menu shows the vanilla assets whenever the player's list was built for
+                                // the vanilla race (SwapForMenu "unfit"); a tint edit then puts a vanilla asset on
+                                // the UBE head. Masks on vanilla assets move back, masks on UBE assets stay. On the
+                                // main thread, like the load remap; UbeHead is checked again there.
+                                SKSE::GetTaskInterface()->AddTask([] {
+                                    try {
+                                        if (!BodySwap::UbeHead()) return;
+                                        logger::info("TintSwap: remap after RaceMenu close");
+                                        RemapAfterLoad();
+                                        RegenerateFace();
+                                    } catch (...) {
+                                        logger::error("TintSwap: exception in the remap after RaceMenu close");
+                                    }
+                                });
+                            }
                         } else {
                             {
                                 std::scoped_lock lock(g_lock);
                                 g_menuOpen = true;
                             }
-                            if (BodySwap::UbeHead()) SwapForMenu();
+                            if (BodySwap::UbeHead()) {
+                                SwapForMenu();
+                                DumpMasks("at RaceMenu open");
+                            }
                         }
                     }
                 } catch (const std::exception& ex) {
@@ -268,9 +421,14 @@ namespace UBEComp::TintSwap {
             }
         };
 
-        // Rules 3/4: each player tint mask on an asset of `from` moves to the asset of `to` with the same
-        // TintLayer index. Unexpected data leaves every mask untouched.
+        // Rules 3/4: each player tint mask on an asset of `from` moves to the asset of `to` of the same mask type
+        // (ordinary layers) or the same TintLayer index and type (Paint, Dirt, none); visible Paint and none-type
+        // layers stay (Logic::PlanTintMoves). Unexpected data leaves every mask untouched.
         void MoveMasks(RE::TESRace* from, RE::TESRace* to, RE::SEX sex, bool clearNonSkin) {
+            // Callers run on the main thread (load, menu close) and the VM (race switch, toggle): one move at a
+            // time. Lock order: this, then g_diagLock (DumpMasks), then g_lock (RealFace).
+            static std::mutex moveLock;
+            std::scoped_lock moving(moveLock);
             auto* player = RE::PlayerCharacter::GetSingleton();
             const auto lists = player ? TintLists(player) : std::vector<RE::BSTArray<RE::TintMask*>*>{};
             auto* fromFace = RealFace(from, sex);
@@ -281,57 +439,69 @@ namespace UBEComp::TintSwap {
             }
             const auto& fromAssets = *fromFace->tintMasks;
             const auto& toAssets = *toFace->tintMasks;
-            std::vector<std::uint16_t> fromIndices, toIndices;
-            for (auto* asset : fromAssets) {
-                if (!asset) {
-                    logger::warn("TintSwap: null tint asset in {}, tints untouched", Name(from));
-                    return;
+            // Index and mask type (TINP) per asset.
+            const auto keys = [](const RE::BSTArray<FaceData::TintAsset*>& assets) {
+                std::vector<Logic::TintAssetRef> out;
+                for (auto* asset : assets) {
+                    if (!asset) return std::optional<std::vector<Logic::TintAssetRef>>{};
+                    out.push_back({asset->texture.index, static_cast<Logic::TintType>(asset->texture.skinTone.underlying())});
                 }
-                fromIndices.push_back(asset->texture.index);
-            }
-            for (auto* asset : toAssets) {
-                if (!asset) {
-                    logger::warn("TintSwap: null tint asset in {}, tints untouched", Name(to));
-                    return;
-                }
-                toIndices.push_back(asset->texture.index);
+                return std::optional(std::move(out));
+            };
+            const auto fromKeys = keys(fromAssets);
+            const auto toKeys = keys(toAssets);
+            if (!fromKeys || !toKeys) {
+                logger::warn("TintSwap: null tint asset in {}, tints untouched", Name(fromKeys ? to : from));
+                return;
             }
 
-            int moved = 0, kept = 0, foreign = 0;
+            std::vector<const void*> fromTextures;
+            for (auto* asset : fromAssets) fromTextures.push_back(&asset->texture.file);
+
+            int moved = 0, kept = 0, otherType = 0, designs = 0, foreign = 0;
             for (auto* list : lists) {
                 std::vector<Logic::TintMaskRef> refs(list->size());
                 for (std::uint32_t i = 0; i < list->size(); ++i) {
                     auto* mask = (*list)[i];
                     if (!mask) continue;
-                    refs[i].skinTone = mask->type == RE::TintMask::Type::kSkinTone;
-                    for (std::uint32_t k = 0; k < fromAssets.size(); ++k) {
-                        if (mask->texture == &fromAssets[k]->texture.file) {
-                            refs[i].slot = k;
-                            break;
-                        }
-                    }
+                    refs[i] = {Logic::TintSlot(mask->texture, fromTextures),
+                               static_cast<Logic::TintType>(mask->type.underlying()), mask->alpha};
                 }
 
-                const auto plan = Logic::PlanTintMoves(refs, fromIndices, toIndices, clearNonSkin);
+                const auto plan = Logic::PlanTintMoves(refs, *fromKeys, *toKeys, clearNonSkin);
                 for (std::uint32_t i = 0; i < list->size(); ++i) {
                     auto* mask = (*list)[i];
                     if (!refs[i].slot) {
                         ++foreign;
                         continue;
                     }
+                    const auto& source = (*fromKeys)[*refs[i].slot];
+                    const auto type = TintTypeName(static_cast<std::uint32_t>(source.type));
                     if (plan[i].to) {
                         mask->texture = &toAssets[static_cast<std::uint32_t>(*plan[i].to)]->texture.file;
                         ++moved;
+                    } else if (plan[i].kept == Logic::TintKeep::kVisibleDesign) {
+                        ++designs;
+                        // Index is not content: the target race may hold another design at this index.
+                        logger::info("TintSwap: tint index {} ({}, alpha {:.2f}) {} in {}: visible design, not moved",
+                                     source.index, type, mask->alpha, plan[i].clear ? "cleared" : "keeps its asset",
+                                     Name(from));
+                    } else if (plan[i].kept == Logic::TintKeep::kOtherType) {
+                        ++otherType;
+                        logger::debug("TintSwap: tint index {} ({}) has another mask type in {}", source.index, type,
+                                      Name(to));
                     } else {
                         ++kept;
-                        logger::debug("TintSwap: tint index {} has no counterpart in {}", fromIndices[*refs[i].slot],
+                        logger::debug("TintSwap: tint index {} ({}) has no counterpart in {}", source.index, type,
                                       Name(to));
                     }
                     if (plan[i].clear) mask->alpha = 0.0f;
                 }
             }
-            logger::info("TintSwap: {} -> {} ({} lists): {} masks moved, {} without counterpart, {} not from {}",
-                         Name(from), Name(to), lists.size(), moved, kept, foreign, Name(from));
+            logger::info("TintSwap: {} -> {} ({} lists): {} masks moved, {} without counterpart, {} of another type, {} "
+                         "visible designs not moved, {} not from {}",
+                         Name(from), Name(to), lists.size(), moved, kept, otherType, designs, foreign, Name(from));
+            DumpMasks(std::format("after {} -> {}", Name(from), Name(to)).c_str());
         }
     }  // namespace
 
@@ -342,6 +512,11 @@ namespace UBEComp::TintSwap {
             return;
         }
         g_active = true;
+        try {
+            RecordAssets();  // diagnostics only: a failure must not cost the hooks
+        } catch (...) {
+            logger::error("TintSwap: exception while recording tint asset paths");
+        }
         if (!InstallSite2()) logger::error("TintSwap: face data hook site 2 not installed");
         if (auto* ui = RE::UI::GetSingleton()) {
             static MenuSink sink;
@@ -387,6 +562,7 @@ namespace UBEComp::TintSwap {
                 logger::info("TintSwap: {} has no UBE race, tints not remapped", Name(vanilla));
                 return;
             }
+            DumpMasks("before remap");
             MoveMasks(vanilla, ube, npc->GetSex(), false);
             // A race switch inside RaceMenu: the swap follows the new race. No-op while the menu is closed.
             SwapForMenu();
