@@ -10,6 +10,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace ubeconv {
@@ -480,5 +481,78 @@ UVLayout ShapeLayout(nifly::NifFile& nif);
 // tessellation: a finer mesh of the same layout scores ~1. Triangles thinner than a cell may vanish
 // (fine for eye meshes). 0 if either side has no triangles.
 float UVLayoutIoU(const UVLayout& a, const UVLayout& b, int res = 128);
+
+// ---- Fit Solve ----
+// Armor fit by solving: all shapes of one outfit move from the 3BA reference body onto the UBE body in one system.
+// Every point aims at its height over the skin (inner layers: kSolveGap), every shape keeps its form (ARAP).
+enum class Fit : std::uint8_t { Fast, Solve };
+inline constexpr float kSolveGap = 0.25f;         // target height of inner layers over the skin (as kLiftGap)
+inline constexpr float kInnerLayer = 1.0f;        // a shape whose mean |height| over the skin is below this is inner
+inline constexpr float kBindFull = 1.0f;          // a point binds fully to the skin up to this distance
+inline constexpr float kBindReach = 6.0f;         // and not at all from this distance on: shape keeping carries it
+inline constexpr int kMaxSteps = 50;              // local/global steps per solve
+inline constexpr float kStepTolerance = 0.001f;   // done when no point moved farther in one step
+inline constexpr double kAnchor = 1e-6;           // pull of every point to its 3BA position: keeps the system regular
+inline constexpr double kTargetStiffness = 10.0;  // pull of a fully bound point to its target over the skin
+
+struct FitShape {
+    std::string name;
+    std::vector<Vector3> verts;
+    std::vector<nifly::Triangle> tris;
+};
+struct FitSkin {
+    std::vector<Vector3> base;  // global
+    std::vector<nifly::Triangle> tris;
+    std::vector<bool> gone;  // per base vertex: cut away by the outfit; empty: nothing cut
+};
+enum class ZoneRule : std::uint8_t { Bridge, Cover };
+struct Zone {
+    std::string name;
+    ZoneRule rule;
+    std::vector<std::pair<std::uint32_t, float>> mask;  // skin vertex, weight
+};
+struct ZoneSet {
+    std::vector<Zone> zones;
+};
+struct FitInput {
+    std::vector<FitShape> shapes;     // global, as in the 3BA original
+    const SliderBody* ref = nullptr;  // Assets::ref, base = 3BA, needs tris
+    std::vector<Vector3> refUbe;      // ref.base + refSign * ref slider: the same topology on UBE
+    const FitSkin* skin = nullptr;    // the real UBE skin (built torso, hands, feet)
+    const ZoneSet* zones = nullptr;   // may be null
+};
+struct FitReport {
+    std::size_t inside = 0;  // points under the skin after solving (hard condition left unmet)
+    int iterations = 0, activeRounds = 0;
+    float meanHeightError = 0, meanStretch = 0, maxStretch = 0;  // |h - target h|; |len/len0 - 1|
+    double ms = 0;
+};
+// Binds every point to the 3BA reference once; Solve then fits to any UBE reference of the same topology. The matrix
+// factorization is kept across solves while its diagonal stays the same.
+class FitSolver {
+public:
+    // Throws std::invalid_argument without a reference, reference triangles, or with a triangle index out of range.
+    explicit FitSolver(const FitInput& in);
+    ~FitSolver();
+    FitSolver(FitSolver&&) noexcept;
+    FitSolver& operator=(FitSolver&&) noexcept;
+    // `refUbe` parallel to the reference base; `start` (null: the 3BA points pulled toward their targets) per shape.
+    // Returns the solved points per shape. Throws std::invalid_argument on a size mismatch.
+    std::vector<std::vector<Vector3>> Solve(const std::vector<Vector3>& refUbe, const FitSkin& skin,
+                                            const std::vector<std::vector<Vector3>>* start, FitReport& report);
+
+private:
+    friend FitReport MeasureFit(const FitInput& in, const std::vector<std::vector<Vector3>>& result);
+    // The report for `result` (per shape) without ms and iterations.
+    FitReport Measure(const std::vector<Vector3>& refUbe, const FitSkin& skin,
+                      const std::vector<std::vector<Vector3>>& result) const;
+
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+// FitSolver(in).Solve(in.refUbe, *in.skin, nullptr, report); throws std::invalid_argument without a skin.
+std::vector<std::vector<Vector3>> SolveFit(const FitInput& in, FitReport& report);
+// The report for `result` (per shape) without ms and iterations; throws std::invalid_argument without a skin.
+FitReport MeasureFit(const FitInput& in, const std::vector<std::vector<Vector3>>& result);
 
 }  // namespace ubeconv
