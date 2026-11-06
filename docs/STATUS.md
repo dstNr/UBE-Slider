@@ -918,6 +918,8 @@ bestätigt markiert ist.
   - Kopftextur bei UBE aus (Korrekturrunde 1, gewählt statt nur dokumentiert): Für eine Spielerin einer zugeordneten
     Rasse mit UBE aus bekommt ein UBE-Set (DaedraForm-Preset bei UBE aus geladen) im selben Tick sein
     Vanilla-Gegenstück, wie beim Umschalten. Log: `… on the vanilla head replaced by …`. Männer bleiben unberührt.
+    Wäre das Gegenstück das Set selbst (Set in beiden Listen, Vanilla-Standard zugleich UBE-Standard), ändert sich
+    nichts (`Logic::VanillaFaceTexture`): kein Neuaufbau je Sekunde.
   - `g_faceLock` (`BodySwap`): Der Tick prüft den UBE-Zustand und korrigiert das Set unter derselben Sperre, unter der
     `Apply` (Papyrus-VM) Zustand, Kopfteile und Set umschaltet und `ReapplyForRace` Teile und Set setzt. So korrigiert
     der Tick nie mit einem halb umgeschalteten Zustand.
@@ -949,7 +951,8 @@ bestätigt markiert ist.
     in Kauf (wie v18).
 - Tests: `UbeFaceTexture_VanillaOrForeignSetTakesItsUbeCounterpart`, `UbeFaceTexture_UbeSetsStay`,
   `PlayerPartChanges_WornCompatibleRecordsTakeTheUbePaths`, `PlayerPartChanges_OwnPathsBackWhenNoLongerWornOrUbeOff`
-  (ersetzt `PlayerPartChanges_CopiesOnlyWithTheUbeHead`), `CandidateSet_ForeignAndBaseGameApart`.
+  (ersetzt `PlayerPartChanges_CopiesOnlyWithTheUbeHead`), `CandidateSet_ForeignAndBaseGameApart`,
+  `VanillaFaceTexture_UbeSetTakesItsVanillaCounterpartNeverItself`.
 - Threads: neue Sperre `g_faceLock` in `BodySwap`, vor allen anderen (Reihenfolge bei Punkt 38). `Eyes::Sync` läuft
   wie bisher auch aus der Papyrus-VM (`Apply`).
 - Offen:

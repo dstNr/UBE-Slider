@@ -813,6 +813,26 @@ TEST(UbeFaceTexture_UbeSetsStay) {
     CHECK(!IsUbeFaceTexture<int>(nullptr, true, u, ubeDefault));  // none is not a UBE set
 }
 
+// The off path runs each second (PollFaceTexture): a set it would write unchanged must not count as a change.
+TEST(VanillaFaceTexture_UbeSetTakesItsVanillaCounterpartNeverItself) {
+    std::array<int, 6> f{};
+    int* const shared = &f[2];  // in both lists, e.g. a patch that put the same set into the UBE race
+    int* const vanilla[]{&f[0], shared};
+    int* const ube[]{&f[1], shared};
+    int* ubeDefault = &f[3];
+    int* vanillaDefault = &f[4];
+    int* otherUbe = &f[5];
+    const std::span<int* const> v{vanilla}, u{ube};
+    CHECK(VanillaFaceTexture<int>(&f[1], false, u, v, ubeDefault, vanillaDefault) == std::optional<int*>{&f[0]});
+    CHECK(VanillaFaceTexture<int>(otherUbe, true, u, v, ubeDefault, vanillaDefault) == std::optional<int*>{vanillaDefault});
+    CHECK(VanillaFaceTexture<int>(otherUbe, true, u, v, ubeDefault, nullptr) == std::optional<int*>{nullptr});  // clear
+    CHECK(!VanillaFaceTexture<int>(&f[0], false, u, v, ubeDefault, vanillaDefault));   // vanilla set: kept
+    CHECK(!VanillaFaceTexture<int>(nullptr, false, u, v, ubeDefault, vanillaDefault)); // none: kept
+    CHECK(!VanillaFaceTexture<int>(shared, false, u, v, ubeDefault, vanillaDefault));  // its own counterpart: no change
+    // A patched vanilla default that is also the UBE default.
+    CHECK(!VanillaFaceTexture<int>(vanillaDefault, false, u, v, vanillaDefault, vanillaDefault));
+}
+
 // STATUS.md item 39: base-game eyes are candidates for the player only, never a vanilla race's default eye.
 TEST(CandidateSet_ForeignAndBaseGameApart) {
     using enum PartSet;

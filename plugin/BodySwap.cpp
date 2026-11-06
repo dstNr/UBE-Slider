@@ -49,9 +49,12 @@ namespace UBEComp::BodySwap {
                 npc->SetFaceTexture(next);
                 return true;
             }
-            if (!Logic::IsUbeFaceTexture(current, ubeMade, ubeSets, ubeFace->defaultFaceDetailsTextureSet)) return false;
-            if (auto* next = Logic::Counterpart(ubeSets, FaceTextures(vanilla), current, vanilla->defaultFaceDetailsTextureSet)) {
-                npc->SetFaceTexture(next);
+            const auto next = Logic::VanillaFaceTexture(current, ubeMade, ubeSets, FaceTextures(vanilla),
+                                                        ubeFace->defaultFaceDetailsTextureSet,
+                                                        vanilla->defaultFaceDetailsTextureSet);
+            if (!next) return false;  // not a UBE set, or already its own vanilla counterpart
+            if (*next) {
+                npc->SetFaceTexture(*next);
             } else {
                 npc->headRelatedData->faceDetails = nullptr;  // vanilla race without a default: the engine's default
             }

@@ -350,4 +350,16 @@ namespace UBEComp::Logic {
         // Never `current` itself: a UBE list entry or the UBE default would have counted as UBE above.
         return Counterpart(vanilla, ube, current, ubeDefault);
     }
+    // The face texture set the vanilla head needs instead of `current`; nullopt: keep `current`. A UBE set takes its
+    // counterpart in `vanilla` by its index in `ube`, else `vanillaDefault` (nullptr: clear, the engine's default).
+    // Never `current` itself (a set in both lists, a vanilla default that is also the UBE default): polled each second,
+    // that would rebuild the head each second.
+    template <class T>
+    std::optional<T*> VanillaFaceTexture(const T* current, bool ubeMade, std::span<T* const> ube,
+                                         std::span<T* const> vanilla, const T* ubeDefault, T* vanillaDefault) {
+        if (!IsUbeFaceTexture(current, ubeMade, ube, ubeDefault)) return std::nullopt;
+        T* next = Counterpart(ube, vanilla, current, vanillaDefault);
+        if (next == current) return std::nullopt;
+        return next;
+    }
 }
