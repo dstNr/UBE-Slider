@@ -549,7 +549,10 @@ namespace UBEComp::Logic {
     bool ValidAfterRaceSwitch(const WornPartValidity& part) {
         if (!part.hasList || part.listsUbe) return true;
         if (part.type == 1) return false;
-        const bool offered = part.listsRace || part.listsCounterpart;
+        // The mapped vanilla race offers only parts that fit any head: compatible eyes, hair, brows. Scars, facial hair
+        // and misc parts are shaped for its head (MarksFemaleHumanoid00NoGash showed as a scar on the UBE head).
+        const bool fitsAnyHead = part.type == 2 || part.type == 3 || part.type == 6;
+        const bool offered = part.listsRace || (fitsAnyHead && part.listsCounterpart);
         if (part.type == 2) return part.ubeCompatible && offered;
         return offered;
     }

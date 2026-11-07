@@ -844,6 +844,18 @@ TEST(ValidAfterRaceSwitch_PartsOfTheMappedVanillaRaceStay) {
     CHECK(!ValidAfterRaceSwitch({.type = 2, .listsCounterpart = true}));  // eyes the UBE mesh cannot carry
     CHECK(!ValidAfterRaceSwitch({.type = 2, .listsRace = true}));
     CHECK(!ValidAfterRaceSwitch({.type = 3}));                              // a list without any of them
+    CHECK(ValidAfterRaceSwitch({.type = 3, .listsCounterpart = true}));   // hair of the mapped race
+}
+
+// 2026-11-07: MarksFemaleHumanoid00NoGash (Skyrim.esm, NordRace's lists) stayed on the UBE head after a DS form
+// switch and showed as a scar. Scars, facial hair and misc parts are shaped for the vanilla head: only the UBE race or
+// the player's own race may offer them.
+TEST(ValidAfterRaceSwitch_HeadShapedPartsOfTheMappedRaceGo) {
+    CHECK(!ValidAfterRaceSwitch({.type = 5, .listsCounterpart = true}));  // scar
+    CHECK(!ValidAfterRaceSwitch({.type = 4, .listsCounterpart = true}));  // facial hair
+    CHECK(!ValidAfterRaceSwitch({.type = 0, .listsCounterpart = true}));  // misc (mouth, mask)
+    CHECK(ValidAfterRaceSwitch({.type = 5, .listsRace = true}));
+    CHECK(ValidAfterRaceSwitch({.type = 5, .listsUbe = true}));
 }
 
 // STATUS.md item 39: Daedra Seducers' CharGen preset puts its race's face texture set on the UBE head.
