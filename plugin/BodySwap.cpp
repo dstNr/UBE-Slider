@@ -232,19 +232,28 @@ namespace UBEComp::BodySwap {
                 if (auto* eyes = Records::UbeDefaultEyes(ube, npc->GetSex())) defaults.push_back(eyes);
             }
             std::vector<Logic::HeadPartRef> current;
+            // A custom race (DaedraSeducerRace -> 00UBE_NordRace) is offered the parts of the UBE race's vanilla
+            // counterpart (NordRace); for a vanilla race the counterpart is the race itself.
+            const auto* counterpart = Records::VanillaFor(ube);
             for (std::int8_t i = 0; npc->headParts && i < npc->numHeadParts; ++i) {
                 auto* part = npc->headParts[i];
                 if (!part) continue;
                 const auto* valid = part->validRaces;
                 // Head mesh and eyes must belong to the UBE race: Records adds the vanilla race to UBE lists,
                 // so "lists the vanilla race" would accept the vanilla defaults RaceMenu installs on a race change.
-                const auto type = part->type.get();
-                const bool ubeOnly = type == RE::BGSHeadPart::HeadPartType::kFace || type == RE::BGSHeadPart::HeadPartType::kEyes;
-                // Compatible foreign eyes (Spec C) stay too, but only if valid for the new (vanilla) race. Base-game
-                // eyes are not in that set (STATUS.md item 39): they take the UBE default as before.
-                const bool usable = !valid || valid->HasForm(ube) || (!ubeOnly && valid->HasForm(race)) ||
-                                    (type == RE::BGSHeadPart::HeadPartType::kEyes && Eyes::UbeCompatible(part) &&
-                                     valid && valid->HasForm(race));
+                // Compatible foreign eyes (Spec C) stay too. Base-game eyes are not in that set (STATUS.md item 39):
+                // they take the UBE default as before.
+                const bool usable = Logic::ValidAfterRaceSwitch(
+                    {.type = part->type.underlying(),
+                     .hasList = valid != nullptr,
+                     .listsUbe = valid && valid->HasForm(ube),
+                     .listsRace = valid && valid->HasForm(race),
+                     .listsCounterpart = valid && counterpart && valid->HasForm(counterpart),
+                     .ubeCompatible = part->type.get() == RE::BGSHeadPart::HeadPartType::kEyes && Eyes::UbeCompatible(part)});
+                if (!usable) {
+                    logger::info("BodySwap: {} ({:08X}) not valid for {} after the race switch", part->formEditorID.c_str(),
+                                 part->GetFormID(), race->GetFormEditorID());
+                }
                 current.push_back({part->type.underlying(), usable});
             }
             std::vector<std::uint32_t> defaultTypes;

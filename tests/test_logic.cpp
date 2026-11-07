@@ -781,6 +781,23 @@ TEST(HeadPartsToReplace_OnlyPartsInvalidForTheNewRace) {
     CHECK(HeadPartsToReplace(vampire, std::span<const std::uint32_t>{}).empty());
 }
 
+// A custom race (DaedraSeducerRace -> 00UBE_NordRace) is offered the parts of its mapped vanilla race (NordRace):
+// a race switch must not take them away (Mikan eyes list only HeadPartsHuman).
+TEST(ValidAfterRaceSwitch_PartsOfTheMappedVanillaRaceStay) {
+    // Types as BGSHeadPart::HeadPartType: 1 face, 2 eyes, 3 hair, 6 brows.
+    CHECK(ValidAfterRaceSwitch({.type = 2, .hasList = false}));
+    CHECK(ValidAfterRaceSwitch({.type = 1, .listsUbe = true}));
+    CHECK(!ValidAfterRaceSwitch({.type = 1, .listsRace = true}));         // head mesh: UBE race only
+    CHECK(!ValidAfterRaceSwitch({.type = 1, .listsCounterpart = true}));
+    CHECK(ValidAfterRaceSwitch({.type = 3, .listsRace = true}));
+    CHECK(ValidAfterRaceSwitch({.type = 6, .listsCounterpart = true}));   // brows of the mapped race
+    CHECK(ValidAfterRaceSwitch({.type = 2, .listsRace = true, .ubeCompatible = true}));
+    CHECK(ValidAfterRaceSwitch({.type = 2, .listsCounterpart = true, .ubeCompatible = true}));  // Mikan on DaedraSeducer
+    CHECK(!ValidAfterRaceSwitch({.type = 2, .listsCounterpart = true}));  // eyes the UBE mesh cannot carry
+    CHECK(!ValidAfterRaceSwitch({.type = 2, .listsRace = true}));
+    CHECK(!ValidAfterRaceSwitch({.type = 3}));                              // a list without any of them
+}
+
 // STATUS.md item 39: Daedra Seducers' CharGen preset puts its race's face texture set on the UBE head.
 TEST(UbeFaceTexture_VanillaOrForeignSetTakesItsUbeCounterpart) {
     std::array<int, 7> f{};

@@ -472,6 +472,14 @@ namespace UBEComp::Logic {
         return out;
     }
 
+    bool ValidAfterRaceSwitch(const WornPartValidity& part) {
+        if (!part.hasList || part.listsUbe) return true;
+        if (part.type == 1) return false;
+        const bool offered = part.listsRace || part.listsCounterpart;
+        if (part.type == 2) return part.ubeCompatible && offered;
+        return offered;
+    }
+
     PartSet CandidateSet(const PartOrigin& part) {
         if (part.ubeMade || !part.validForMappedRace) return PartSet::kNone;
         if (!part.baseGame) return part.playable ? PartSet::kForeign : PartSet::kNone;

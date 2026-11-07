@@ -279,6 +279,20 @@ namespace UBEComp::Logic {
     // part the first default of its type. An invalid part without a default of its type stays.
     std::vector<std::size_t> HeadPartsToReplace(std::span<const HeadPartRef> current, std::span<const std::uint32_t> defaultTypes);
 
+    // Whether a worn head part stays on a race switch in UBE mode. The head mesh (type 1) must list the UBE race. Other
+    // parts may also list the player's race or the UBE race's vanilla counterpart: a custom race (DaedraSeducerRace ->
+    // 00UBE_NordRace) is offered the parts of its mapped race (NordRace). Eyes (type 2) on those two lists must also be
+    // UBE-compatible. No list: valid for every race.
+    struct WornPartValidity {
+        std::uint32_t type = 0;
+        bool hasList = true;
+        bool listsUbe = false;
+        bool listsRace = false;
+        bool listsCounterpart = false;
+        bool ubeCompatible = false;
+    };
+    bool ValidAfterRaceSwitch(const WornPartValidity& part);
+
     // STATUS.md item 39: the set of compatible-part candidates a head part belongs to (the IoU rule decides afterwards).
     // Foreign (Spec C): playable at data load, not UBE-made, not from the base game, valid for a mapped race; RaceMenu
     // lists and race changes consult this set. Base game: defined in Skyrim.esm, Update.esm or a DLC, valid for a mapped
