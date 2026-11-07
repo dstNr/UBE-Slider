@@ -414,6 +414,8 @@ namespace UBEComp::TintSwap {
             }
         }
 
+        void PrivatizeMasks(const char* when);  // below, with the T4 pool
+
         struct MenuSink final : RE::BSTEventSink<RE::MenuOpenCloseEvent> {
             RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* e,
                                                   RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override {
@@ -435,6 +437,22 @@ namespace UBEComp::TintSwap {
                                         RegenerateFace();
                                     } catch (...) {
                                         logger::error("TintSwap: exception in the remap after RaceMenu close");
+                                    }
+                                });
+                            } else if (auto* npc = PlayerBase(); npc && Records::UbeFor(npc->race)) {
+                                // Vanilla head: RaceMenu may have written UBE makeup paths into the race's assets
+                                // (UBE switched off in the menu, run 14 DS-4a). The privatize pass moves them into
+                                // the private textures and gives the assets their own paths back.
+                                SKSE::GetTaskInterface()->AddTask([] {
+                                    try {
+                                        if (BodySwap::UbeHead()) return;
+                                        {
+                                            std::scoped_lock moving(g_moveLock);
+                                            PrivatizeMasks("after RaceMenu close");
+                                        }
+                                        RegenerateFace();
+                                    } catch (...) {
+                                        logger::error("TintSwap: exception in the privatize pass after RaceMenu close");
                                     }
                                 });
                             }
@@ -678,6 +696,102 @@ namespace UBEComp::TintSwap {
                          when, lists, counts.adopted, counts.kept, counts.created, total, counts.failed, restored);
             if (counts.adopted || restored) DumpMasks(std::format("after privatize {}", when).c_str());
         }
+
+        // Makeup per UBE state (user decision 2026-11-07, replaces spec tint rule 3): [0] the vanilla head, [1] the UBE
+        // head. Taken when the toggle leaves a state, put back when it enters it again, kept in the co-save. Lock
+        // order: g_moveLock, g_privLock, then g_makeupLock.
+        std::mutex g_makeupLock;
+        std::array<std::vector<Logic::MakeupLayer>, 2> g_makeup;
+
+        std::uint32_t PackColor(const RE::Color& c) {
+            return static_cast<std::uint32_t>(c.red) | static_cast<std::uint32_t>(c.green) << 8 |
+                   static_cast<std::uint32_t>(c.blue) << 16 | static_cast<std::uint32_t>(c.alpha) << 24;
+        }
+
+        RE::Color UnpackColor(std::uint32_t v) {
+            return RE::Color(static_cast<std::uint8_t>(v), static_cast<std::uint8_t>(v >> 8), static_cast<std::uint8_t>(v >> 16),
+                             static_cast<std::uint8_t>(v >> 24));
+        }
+
+        std::vector<Logic::TintMaskView> MaskViews(const RE::BSTArray<RE::TintMask*>& list) {
+            std::vector<Logic::TintMaskView> out;
+            for (auto* mask : list) {
+                if (!mask) {
+                    out.emplace_back();
+                    continue;
+                }
+                out.push_back({true, static_cast<Logic::TintType>(mask->type.underlying()), PackColor(mask->color), mask->alpha,
+                               mask->texture ? std::string(mask->texture->textureName.c_str()) : std::string()});
+            }
+            return out;
+        }
+
+        // g_moveLock held. Remembers the visible layers of the state the toggle leaves, wherever RaceMenu pointed them.
+        void TakeMakeup(bool ube) {
+            std::vector<Logic::MakeupLayer> stash;
+            const auto lists = PlayerTintLists();
+            for (std::size_t l = 0; l < lists.size(); ++l) {
+                auto layers = Logic::SnapshotMakeup(static_cast<std::uint32_t>(l), MaskViews(*lists[l]));
+                stash.insert(stash.end(), std::make_move_iterator(layers.begin()), std::make_move_iterator(layers.end()));
+            }
+            logger::info("TintSwap: {} makeup layers of the {} head remembered", stash.size(), ube ? "UBE" : "vanilla");
+            std::scoped_lock lock(g_makeupLock);
+            g_makeup[ube ? 1 : 0] = std::move(stash);
+        }
+
+        // g_moveLock held. Every layer but the skin tone empty. MoveMasks clears only masks on the old race's assets;
+        // with RaceMenu open the menu may have put them on the other race's assets (run 14 DS-4a: 33 "not from
+        // 00UBE_NordRace", the UBE makeup stayed on the vanilla head).
+        std::size_t ClearLayers() {
+            std::size_t cleared = 0;
+            for (auto* list : PlayerTintLists()) {
+                for (auto* mask : *list) {
+                    if (!mask || mask->type.underlying() == static_cast<std::uint32_t>(Logic::TintType::kSkinTone) ||
+                        !(mask->alpha > 0.0f))
+                        continue;
+                    mask->alpha = 0.0f;
+                    ++cleared;
+                }
+            }
+            return cleared;
+        }
+
+        // g_moveLock held, after PrivatizeMasks. Puts back the remembered layers of the state the toggle enters. A path
+        // goes into the mask's private texture, or with RaceMenu open into the asset the menu put the mask on: the
+        // close pass adopts it and gives the asset its own path back.
+        void PutBackMakeup(bool ube) {
+            std::vector<Logic::MakeupLayer> stash;
+            {
+                std::scoped_lock lock(g_makeupLock);
+                stash = std::exchange(g_makeup[ube ? 1 : 0], {});
+            }
+            if (stash.empty()) return;
+            bool menuOpen = false;
+            {
+                std::scoped_lock lock(g_lock);
+                menuOpen = g_menuOpen;
+            }
+            std::size_t back = 0;
+            {
+                std::scoped_lock privatizing(g_privLock);
+                const auto lists = PlayerTintLists();
+                for (std::size_t l = 0; l < lists.size(); ++l) {
+                    auto& list = *lists[l];
+                    for (const auto pos : Logic::RestorableMakeup(stash, static_cast<std::uint32_t>(l), MaskViews(list))) {
+                        const auto& layer = stash[pos];
+                        auto* mask = list[layer.index];
+                        if (!mask->texture || (!menuOpen && !g_pool.IsPrivate(mask->texture))) continue;
+                        SetPath(mask->texture->textureName, layer.path.c_str());
+                        mask->color = UnpackColor(layer.color);
+                        mask->alpha = layer.alpha;
+                        ++back;
+                    }
+                }
+            }
+            logger::info("TintSwap: {} of {} remembered makeup layers of the {} head put back{}", back, stash.size(),
+                         ube ? "UBE" : "vanilla", menuOpen ? " (RaceMenu open)" : "");
+            DumpMasks(std::format("after makeup put back ({})", ube ? "UBE" : "vanilla").c_str());
+        }
     }  // namespace
 
     void Install() {
@@ -715,8 +829,13 @@ namespace UBEComp::TintSwap {
             const bool on = target == ube;
             {
                 std::scoped_lock moving(g_moveLock);
+                TakeMakeup(!on);
                 MoveMasks(on ? vanilla : ube, target, npc->GetSex(), true);
+                if (const auto cleared = ClearLayers()) {
+                    logger::info("TintSwap: {} more layers emptied (not on assets of {})", cleared, Name(on ? vanilla : ube));
+                }
                 PrivatizeMasks(on ? "after UBE on" : "after UBE off");
+                PutBackMakeup(on);
             }
             // Match the menu swap to the new state; SwapForMenu does nothing while the menu is closed.
             if (on) {
@@ -801,6 +920,27 @@ namespace UBEComp::TintSwap {
     }
 
     FaceData* RealFaceData(RE::TESRace* race, RE::SEX sex) { return RealFace(race, sex); }
+
+    std::vector<std::uint8_t> SaveMakeup(bool ube) {
+        std::scoped_lock lock(g_makeupLock);
+        return Logic::EncodeMakeup(g_makeup[ube ? 1 : 0]);
+    }
+
+    void LoadMakeup(bool ube, std::span<const std::uint8_t> data) {
+        auto stash = Logic::DecodeMakeup(data);
+        if (!stash) logger::warn("TintSwap: remembered makeup of the {} head unreadable, dropped", ube ? "UBE" : "vanilla");
+        std::scoped_lock lock(g_makeupLock);
+        g_makeup[ube ? 1 : 0] = stash ? std::move(*stash) : std::vector<Logic::MakeupLayer>{};
+        if (!g_makeup[ube ? 1 : 0].empty()) {
+            logger::info("TintSwap: {} remembered makeup layers of the {} head loaded", g_makeup[ube ? 1 : 0].size(),
+                         ube ? "UBE" : "vanilla");
+        }
+    }
+
+    void ClearMakeup() {
+        std::scoped_lock lock(g_makeupLock);
+        for (auto& stash : g_makeup) stash.clear();
+    }
 
     void BeforeSave() {
         if (!g_active) return;

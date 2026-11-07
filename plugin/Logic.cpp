@@ -472,6 +472,80 @@ namespace UBEComp::Logic {
         return out;
     }
 
+    std::vector<MakeupLayer> SnapshotMakeup(std::uint32_t list, std::span<const TintMaskView> masks) {
+        std::vector<MakeupLayer> out;
+        for (std::size_t i = 0; i < masks.size(); ++i) {
+            const auto& m = masks[i];
+            if (!m.present || m.type == TintType::kSkinTone || !(m.alpha > 0.0f) || m.path.empty()) continue;
+            out.push_back({list, static_cast<std::uint32_t>(i), m.type, m.color, m.alpha, m.path});
+        }
+        return out;
+    }
+
+    std::vector<std::size_t> RestorableMakeup(std::span<const MakeupLayer> stash, std::uint32_t list,
+                                              std::span<const TintMaskView> masks) {
+        std::vector<std::size_t> out;
+        for (std::size_t i = 0; i < stash.size(); ++i) {
+            const auto& layer = stash[i];
+            if (layer.list != list || layer.index >= masks.size()) continue;
+            const auto& m = masks[layer.index];
+            if (m.present && m.type == layer.type) out.push_back(i);
+        }
+        return out;
+    }
+
+    namespace {
+        template <class T>
+        void Put(std::vector<std::uint8_t>& out, T value) {
+            const auto* bytes = reinterpret_cast<const std::uint8_t*>(&value);
+            out.insert(out.end(), bytes, bytes + sizeof(T));
+        }
+
+        template <class T>
+        bool Take(std::span<const std::uint8_t>& in, T& value) {
+            if (in.size() < sizeof(T)) return false;
+            std::memcpy(&value, in.data(), sizeof(T));
+            in = in.subspan(sizeof(T));
+            return true;
+        }
+    }
+
+    std::vector<std::uint8_t> EncodeMakeup(std::span<const MakeupLayer> stash) {
+        std::vector<std::uint8_t> out;
+        Put(out, static_cast<std::uint32_t>(stash.size()));
+        for (const auto& layer : stash) {
+            Put(out, layer.list);
+            Put(out, layer.index);
+            Put(out, static_cast<std::uint8_t>(layer.type));
+            Put(out, layer.color);
+            Put(out, layer.alpha);
+            const auto length = static_cast<std::uint16_t>(std::min<std::size_t>(layer.path.size(), 0xFFFF));
+            Put(out, length);
+            out.insert(out.end(), layer.path.begin(), layer.path.begin() + length);
+        }
+        return out;
+    }
+
+    std::optional<std::vector<MakeupLayer>> DecodeMakeup(std::span<const std::uint8_t> data) {
+        std::uint32_t count = 0;
+        if (!Take(data, count)) return std::nullopt;
+        std::vector<MakeupLayer> out;
+        for (std::uint32_t i = 0; i < count; ++i) {
+            MakeupLayer layer;
+            std::uint8_t type = 0;
+            std::uint16_t length = 0;
+            if (!Take(data, layer.list) || !Take(data, layer.index) || !Take(data, type) || !Take(data, layer.color) ||
+                !Take(data, layer.alpha) || !Take(data, length) || data.size() < length)
+                return std::nullopt;
+            layer.type = static_cast<TintType>(type);
+            layer.path.assign(reinterpret_cast<const char*>(data.data()), length);
+            data = data.subspan(length);
+            out.push_back(std::move(layer));
+        }
+        if (!data.empty()) return std::nullopt;
+        return out;
+    }
+
     bool ValidAfterRaceSwitch(const WornPartValidity& part) {
         if (!part.hasList || part.listsUbe) return true;
         if (part.type == 1) return false;

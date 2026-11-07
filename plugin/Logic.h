@@ -182,6 +182,34 @@ namespace UBEComp::Logic {
     // a list the engine built for the vanilla race (33-36 entries against 108) ends in a null read.
     bool MenuSwapFits(std::span<const std::size_t> listSizes, std::size_t ubeAssets);
 
+    // Makeup per UBE state (user decision 2026-11-07, replaces spec tint rule 3 "the other layers start empty"):
+    // the toggle remembers the visible layers of the state it leaves and puts back those of the state it enters.
+    struct TintMaskView {
+        bool present = false;  // false: null mask
+        TintType type = TintType::kNone;
+        std::uint32_t color = 0;  // RGBA as the engine stores it
+        float alpha = 0.0f;
+        std::string path;  // the texture path the mask shows
+    };
+    struct MakeupLayer {
+        std::uint32_t list = 0;
+        std::uint32_t index = 0;  // position in that tint list
+        TintType type = TintType::kNone;
+        std::uint32_t color = 0;
+        float alpha = 0.0f;
+        std::string path;
+        bool operator==(const MakeupLayer&) const = default;
+    };
+    // The visible layers (alpha > 0, a path) of tint list `list`, without the skin tone.
+    std::vector<MakeupLayer> SnapshotMakeup(std::uint32_t list, std::span<const TintMaskView> masks);
+    // The positions in `stash` that tint list `list` (`masks`) can take back: same list, the index in range, a mask
+    // there and of the same type.
+    std::vector<std::size_t> RestorableMakeup(std::span<const MakeupLayer> stash, std::uint32_t list,
+                                              std::span<const TintMaskView> masks);
+    // Co-save form of a stash; Decode returns nullopt for truncated or malformed data.
+    std::vector<std::uint8_t> EncodeMakeup(std::span<const MakeupLayer> stash);
+    std::optional<std::vector<MakeupLayer>> DecodeMakeup(std::span<const std::uint8_t> data);
+
     // Engine notes §4, RaceMenu aliasing: SetNthTintMaskTexturePath writes through a mask into the race's TintAsset.
     // The positions whose `live` path names another file than the one `recorded` at data load (case-insensitive,
     // '\' and '/' equal). With unequal lengths only the common prefix is compared.

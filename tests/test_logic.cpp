@@ -781,6 +781,54 @@ TEST(HeadPartsToReplace_OnlyPartsInvalidForTheNewRace) {
     CHECK(HeadPartsToReplace(vampire, std::span<const std::uint32_t>{}).empty());
 }
 
+// Makeup per UBE state (2026-11-07): run 14 DS-4a lost eyeshadow, highlight and freckles on UBE off/on.
+TEST(SnapshotMakeup_VisibleLayersWithoutSkinTone) {
+    const std::vector<TintMaskView> masks{
+        {true, TintType::kSkinTone, 0xCCCDCE, 1.0f, "SkinTone.dds"},
+        {true, TintType::kLips, 0x5254A9, 0.38f, "!COR\\TintMasks\\femaleheadnord_lips.dds"},
+        {true, TintType::kCheeks, 0x0, 0.0f, "cheeks.dds"},  // invisible
+        {false},
+        {true, TintType::kPaint, 0xFF2300, 0.45f, "SDZ21 Eyeshadow.dds"},
+        {true, TintType::kPaint, 0x0, 0.5f, ""},  // no path
+    };
+    const auto stash = SnapshotMakeup(2, masks);
+    CHECK(stash.size() == 2);
+    CHECK((stash[0] == MakeupLayer{2, 1, TintType::kLips, 0x5254A9, 0.38f, "!COR\\TintMasks\\femaleheadnord_lips.dds"}));
+    CHECK((stash[1] == MakeupLayer{2, 4, TintType::kPaint, 0xFF2300, 0.45f, "SDZ21 Eyeshadow.dds"}));
+}
+
+TEST(RestorableMakeup_SameListIndexInRangeSameType) {
+    const std::vector<MakeupLayer> stash{
+        {0, 1, TintType::kLips, 1, 0.5f, "a"},
+        {0, 2, TintType::kPaint, 1, 0.5f, "b"},   // the mask there is of another type now
+        {0, 9, TintType::kPaint, 1, 0.5f, "c"},   // out of range
+        {1, 1, TintType::kLips, 1, 0.5f, "d"},    // other list
+        {0, 3, TintType::kPaint, 1, 0.5f, "e"},   // null mask
+        {0, 0, TintType::kPaint, 1, 0.5f, "f"},
+    };
+    const std::vector<TintMaskView> masks{{true, TintType::kPaint}, {true, TintType::kLips}, {true, TintType::kCheeks}, {false}};
+    CHECK((RestorableMakeup(stash, 0, masks) == std::vector<std::size_t>{0, 5}));
+    CHECK(RestorableMakeup({}, 0, masks).empty());
+}
+
+TEST(EncodeMakeup_RoundTripAndRejectsBrokenData) {
+    const std::vector<MakeupLayer> stash{
+        {0, 11, TintType::kPaint, 0xFF2300FF, 0.45f, "Actors\\Character\\Overlays\\(SDZ21) Lovely Makeup 3\\Eyeshadow.dds"},
+        {1, 6, TintType::kLips, 0, 0.38f, ""},
+    };
+    const auto bytes = EncodeMakeup(stash);
+    const auto back = DecodeMakeup(bytes);
+    CHECK(back.has_value());
+    CHECK(back && *back == stash);
+    CHECK((DecodeMakeup(EncodeMakeup({})) == std::vector<MakeupLayer>{}));
+    for (std::size_t n = 0; n < bytes.size(); ++n) {
+        CHECK(!DecodeMakeup(std::span(bytes).first(n)).has_value());  // every truncation fails
+    }
+    auto extra = bytes;
+    extra.push_back(0);
+    CHECK(!DecodeMakeup(extra).has_value());  // trailing bytes
+}
+
 // A custom race (DaedraSeducerRace -> 00UBE_NordRace) is offered the parts of its mapped vanilla race (NordRace):
 // a race switch must not take them away (Mikan eyes list only HeadPartsHuman).
 TEST(ValidAfterRaceSwitch_PartsOfTheMappedVanillaRaceStay) {

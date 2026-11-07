@@ -1,10 +1,13 @@
 #include "State.h"
 
+#include "TintSwap.h"
+
 #include <SimpleIni.h>
 
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <vector>
 
 namespace UBEComp::State {
 
@@ -12,6 +15,10 @@ namespace UBEComp::State {
         constexpr std::uint32_t kUniqueId = 'UBEC';
         constexpr std::uint32_t kRecord = 'STAT';
         constexpr std::uint32_t kVersion = 1;
+        // TintSwap's remembered makeup per head (Logic::EncodeMakeup).
+        constexpr std::uint32_t kMakeupVanilla = 'TMKV';
+        constexpr std::uint32_t kMakeupUbe = 'TMKU';
+        constexpr std::uint32_t kMakeupVersion = 1;
 
         // Read on the main thread and by the loader thread that builds biped models.
         std::atomic<bool> g_ube{false};
@@ -23,12 +30,29 @@ namespace UBEComp::State {
             }
             const std::uint8_t v = g_ube ? 1 : 0;
             a->WriteRecordData(v);
+            for (const bool ube : {false, true}) {
+                const auto data = TintSwap::SaveMakeup(ube);
+                if (!a->OpenRecord(ube ? kMakeupUbe : kMakeupVanilla, kMakeupVersion) ||
+                    !a->WriteRecordData(data.data(), static_cast<std::uint32_t>(data.size()))) {
+                    logger::error("State: cannot write the remembered makeup of the {} head", ube ? "UBE" : "vanilla");
+                }
+            }
         }
 
         void OnLoad(SKSE::SerializationInterface* a) {
             g_ube = false;
+            TintSwap::ClearMakeup();
             std::uint32_t type = 0, version = 0, length = 0;
             while (a->GetNextRecordInfo(type, version, length)) {
+                if (type == kMakeupVanilla || type == kMakeupUbe) {
+                    if (version != kMakeupVersion) {
+                        logger::warn("State: unknown makeup record version {}, dropped", version);
+                        continue;
+                    }
+                    std::vector<std::uint8_t> data(length);
+                    if (a->ReadRecordData(data.data(), length) == length) TintSwap::LoadMakeup(type == kMakeupUbe, data);
+                    continue;
+                }
                 if (type != kRecord) continue;
                 if (version != kVersion) {
                     logger::warn("State: unknown co-save version {}, defaulting to off", version);
@@ -40,7 +64,10 @@ namespace UBEComp::State {
             logger::info("State: loaded, UBE {}", g_ube ? "on" : "off");
         }
 
-        void OnRevert(SKSE::SerializationInterface*) { g_ube = false; }
+        void OnRevert(SKSE::SerializationInterface*) {
+            g_ube = false;
+            TintSwap::ClearMakeup();
+        }
 
         Settings g_settings;
     }  // namespace

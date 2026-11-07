@@ -6,7 +6,9 @@ namespace UBEComp::TintSwap {
     // are no-ops.
     void Install();
     // Points the player's tint masks at `target`'s tint assets (UBE race on, vanilla race off) and empties
-    // every layer but the skin tone; then matches the RaceMenu swap to the new state. Both functions end with the
+    // every layer but the skin tone, after remembering the visible layers of the state it leaves; the remembered
+    // layers of the state it enters come back (user decision 2026-11-07, replaces spec tint rule 3). Then the
+    // RaceMenu swap follows the new state. Both functions end with the
     // T4 privatize step (masks on private copies of the assets, shared assets back to their data-load paths), which
     // is skipped while RaceSexMenu is open.
     void RebuildPlayerLayers(RE::TESRace* target);
@@ -29,4 +31,8 @@ namespace UBEComp::TintSwap {
     // The race's own face data, also while it is swapped (a running site-2 call can keep the swap alive
     // briefly after ReleaseMenuHold).
     RE::TESRace::FaceRelatedData* RealFaceData(RE::TESRace* race, RE::SEX sex);
+    // Co-save (State's callbacks): the remembered makeup of the vanilla (`ube` false) or the UBE head.
+    std::vector<std::uint8_t> SaveMakeup(bool ube);
+    void LoadMakeup(bool ube, std::span<const std::uint8_t> data);
+    void ClearMakeup();
 }
