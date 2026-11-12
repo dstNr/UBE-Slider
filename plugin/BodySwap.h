@@ -1,5 +1,9 @@
 #pragma once
 
+#include <cstdint>
+#include <span>
+#include <vector>
+
 namespace UBEComp::BodySwap {
     // Switches the player; false if unsupported race or plugin disabled. Called from the Papyrus VM
     // (like SKSE's own ActorBase natives) or the main thread; the 3D rebuild is queued to the main thread.
@@ -22,4 +26,9 @@ namespace UBEComp::BodySwap {
     // UBE mode with the UBE head: female players only. UBE's races list its female head for males too, so a male
     // player gets the UBE body and keeps the vanilla head, face data and RaceMenu lists.
     bool UbeHead();
+    // Run 15: the head parts each head (vanilla, UBE) wore when the player last left it, for the co-save (State).
+    // Encoded with Logic::EncodeHeadParts; LoadHeadParts takes FormIDs already resolved for this load order.
+    std::vector<std::uint8_t> SaveHeadParts(bool ube);
+    void LoadHeadParts(bool ube, RE::FormID race, std::span<const RE::FormID> parts);
+    void ClearHeadParts();
 }

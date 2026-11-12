@@ -847,15 +847,59 @@ TEST(ValidAfterRaceSwitch_PartsOfTheMappedVanillaRaceStay) {
     CHECK(ValidAfterRaceSwitch({.type = 3, .listsCounterpart = true}));   // hair of the mapped race
 }
 
-// 2026-11-07: MarksFemaleHumanoid00NoGash (Skyrim.esm, NordRace's lists) stayed on the UBE head after a DS form
-// switch and showed as a scar. Scars, facial hair and misc parts are shaped for the vanilla head: only the UBE race or
-// the player's own race may offer them.
+// Scars, facial hair and misc parts are shaped for the vanilla head: only the UBE race or the player's own race may
+// offer them.
 TEST(ValidAfterRaceSwitch_HeadShapedPartsOfTheMappedRaceGo) {
     CHECK(!ValidAfterRaceSwitch({.type = 5, .listsCounterpart = true}));  // scar
     CHECK(!ValidAfterRaceSwitch({.type = 4, .listsCounterpart = true}));  // facial hair
     CHECK(!ValidAfterRaceSwitch({.type = 0, .listsCounterpart = true}));  // misc (mouth, mask)
     CHECK(ValidAfterRaceSwitch({.type = 5, .listsRace = true}));
     CHECK(ValidAfterRaceSwitch({.type = 5, .listsUbe = true}));
+}
+
+// Run 15 (2026-11-12): MarksFemaleHumanoid00NoGash has no model, it is the "no scar" entry. Without it RaceMenu put the
+// first scar of its list (000CoDB_MarksFemaleHumanoid01LeftGash, a mask for another head) on the vanilla head. A part
+// without a model draws nothing and stays on every race switch.
+TEST(ValidAfterRaceSwitch_PartWithoutModelStays) {
+    CHECK(ValidAfterRaceSwitch({.type = 5, .listsCounterpart = true, .hasModel = false}));
+    CHECK(ValidAfterRaceSwitch({.type = 1, .hasModel = false}));
+    CHECK(!ValidAfterRaceSwitch({.type = 5, .listsCounterpart = true}));
+}
+
+TEST(NeedsScarPlaceholder_OnlyWithoutAnyScar) {
+    CHECK(NeedsScarPlaceholder(std::vector<std::uint32_t>{1, 2, 3, 6}));
+    CHECK(!NeedsScarPlaceholder(std::vector<std::uint32_t>{1, 5, 2}));
+    CHECK(NeedsScarPlaceholder(std::vector<std::uint32_t>{}));
+}
+
+// Run 15: UBE on/off put the race's default parts on, so the chosen lashes (00UBE_EyeLashesBrit), the eye wetness and
+// the hair were lost. Each head keeps its own parts.
+TEST(EncodeHeadParts_RoundTripAndRejectsBrokenData) {
+    const HeadPartMemory memory{0xFE797D62, {0xD20144EA, 0xD2025A61, 0xD2000800, 0x8F01097F}};
+    const auto bytes = EncodeHeadParts(memory);
+    const auto back = DecodeHeadParts(bytes);
+    CHECK(back.has_value());
+    CHECK(back && *back == memory);
+    CHECK((DecodeHeadParts(EncodeHeadParts({})) == HeadPartMemory{}));
+    for (std::size_t n = 0; n < bytes.size(); ++n) {
+        CHECK(!DecodeHeadParts(std::span(bytes).first(n)).has_value());  // every truncation fails
+    }
+    auto extra = bytes;
+    extra.push_back(0);
+    CHECK(!DecodeHeadParts(extra).has_value());  // trailing bytes
+}
+
+TEST(UsableHeadMemory_SameRaceAndTheRightHead) {
+    const std::vector<RememberedPart> ube{{1, true}, {4, true}, {3, false}};  // UBE head, UBE lashes, foreign hair
+    const std::vector<RememberedPart> vanilla{{1, false}, {5, false}, {3, false}};
+    CHECK(UsableHeadMemory(true, true, ube));
+    CHECK(!UsableHeadMemory(false, true, ube));       // another race since
+    CHECK(!UsableHeadMemory(true, false, ube));       // a UBE head is no vanilla head
+    CHECK(UsableHeadMemory(true, false, vanilla));
+    CHECK(!UsableHeadMemory(true, true, vanilla));
+    CHECK(!UsableHeadMemory(true, false, std::vector<RememberedPart>{{1, false}, {4, true}}));  // UBE part on the vanilla head
+    CHECK(!UsableHeadMemory(true, true, std::vector<RememberedPart>{{4, true}}));             // no head mesh
+    CHECK(!UsableHeadMemory(true, true, {}));
 }
 
 // STATUS.md item 39: Daedra Seducers' CharGen preset puts its race's face texture set on the UBE head.

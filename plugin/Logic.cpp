@@ -547,14 +547,43 @@ namespace UBEComp::Logic {
     }
 
     bool ValidAfterRaceSwitch(const WornPartValidity& part) {
-        if (!part.hasList || part.listsUbe) return true;
+        if (!part.hasModel || !part.hasList || part.listsUbe) return true;
         if (part.type == 1) return false;
         // The mapped vanilla race offers only parts that fit any head: compatible eyes, hair, brows. Scars, facial hair
-        // and misc parts are shaped for its head (MarksFemaleHumanoid00NoGash showed as a scar on the UBE head).
+        // and misc parts are shaped for its head. A part without a model (MarksFemaleHumanoid00NoGash, the "no scar"
+        // entry) draws nothing and stays (run 15).
         const bool fitsAnyHead = part.type == 2 || part.type == 3 || part.type == 6;
         const bool offered = part.listsRace || (fitsAnyHead && part.listsCounterpart);
         if (part.type == 2) return part.ubeCompatible && offered;
         return offered;
+    }
+
+    bool NeedsScarPlaceholder(std::span<const std::uint32_t> types) {
+        return std::ranges::find(types, 5u) == types.end();
+    }
+
+    std::vector<std::uint8_t> EncodeHeadParts(const HeadPartMemory& memory) {
+        std::vector<std::uint8_t> out;
+        Put(out, memory.race);
+        Put(out, static_cast<std::uint32_t>(memory.parts.size()));
+        for (const auto id : memory.parts) Put(out, id);
+        return out;
+    }
+
+    std::optional<HeadPartMemory> DecodeHeadParts(std::span<const std::uint8_t> data) {
+        HeadPartMemory out;
+        std::uint32_t count = 0;
+        if (!Take(data, out.race) || !Take(data, count) || data.size() != std::size_t(count) * sizeof(std::uint32_t))
+            return std::nullopt;
+        out.parts.resize(count);
+        for (auto& id : out.parts) Take(data, id);
+        return out;
+    }
+
+    bool UsableHeadMemory(bool sameRace, bool ube, std::span<const RememberedPart> parts) {
+        if (!sameRace) return false;
+        if (!ube && std::ranges::any_of(parts, [](const RememberedPart& p) { return p.ubeMade; })) return false;
+        return std::ranges::any_of(parts, [ube](const RememberedPart& p) { return p.type == 1 && p.ubeMade == ube; });
     }
 
     PartSet CandidateSet(const PartOrigin& part) {

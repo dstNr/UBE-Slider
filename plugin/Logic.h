@@ -318,8 +318,32 @@ namespace UBEComp::Logic {
         bool listsRace = false;
         bool listsCounterpart = false;
         bool ubeCompatible = false;
+        bool hasModel = true;  // false: draws nothing (MarksFemaleHumanoid00NoGash), stays on every race
     };
     bool ValidAfterRaceSwitch(const WornPartValidity& part);
+
+    // `types`: the BGSHeadPart types the vanilla head wears. Without a scar (type 5) RaceMenu puts the first scar of its
+    // list on the head (run 15: 000CoDB_MarksFemaleHumanoid01LeftGash); the model-less "no scar" part keeps the slot.
+    bool NeedsScarPlaceholder(std::span<const std::uint32_t> types);
+
+    // The head parts one head (vanilla or UBE) wore when the player last left it, kept across UBE on/off and saved in
+    // the co-save (run 15: the toggle put the race defaults on, losing lashes, eye wetness and hair). FormIDs.
+    struct HeadPartMemory {
+        std::uint32_t race = 0;
+        std::vector<std::uint32_t> parts;
+        bool operator==(const HeadPartMemory&) const = default;
+    };
+    std::vector<std::uint8_t> EncodeHeadParts(const HeadPartMemory& memory);
+    std::optional<HeadPartMemory> DecodeHeadParts(std::span<const std::uint8_t> data);
+
+    // A remembered part that still exists: its type and whether UBE made it.
+    struct RememberedPart {
+        std::uint32_t type = 0;
+        bool ubeMade = false;
+    };
+    // Whether the remembered parts can go back on: same race as then, a head mesh (type 1) of the wanted kind (UBE-made
+    // for the UBE head, not for the vanilla head), and no UBE-made part on the vanilla head.
+    bool UsableHeadMemory(bool sameRace, bool ube, std::span<const RememberedPart> parts);
 
     // STATUS.md item 39: the set of compatible-part candidates a head part belongs to (the IoU rule decides afterwards).
     // Foreign (Spec C): playable at data load, not UBE-made, not from the base game, valid for a mapped race; RaceMenu

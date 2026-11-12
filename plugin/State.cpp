@@ -1,5 +1,7 @@
 #include "State.h"
 
+#include "BodySwap.h"
+#include "Logic.h"
 #include "TintSwap.h"
 
 #include <SimpleIni.h>
@@ -7,6 +9,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <span>
 #include <vector>
 
 namespace UBEComp::State {
@@ -19,6 +22,27 @@ namespace UBEComp::State {
         constexpr std::uint32_t kMakeupVanilla = 'TMKV';
         constexpr std::uint32_t kMakeupUbe = 'TMKU';
         constexpr std::uint32_t kMakeupVersion = 1;
+        // BodySwap's remembered head parts per head (Logic::EncodeHeadParts).
+        constexpr std::uint32_t kPartsVanilla = 'THPV';
+        constexpr std::uint32_t kPartsUbe = 'THPU';
+        constexpr std::uint32_t kPartsVersion = 1;
+
+        // FormIDs of the save resolved for this load order; a race or part that no longer exists is dropped.
+        void LoadParts(SKSE::SerializationInterface* a, bool ube, std::span<const std::uint8_t> data) {
+            const auto memory = Logic::DecodeHeadParts(data);
+            RE::FormID race = 0;
+            if (!memory || !a->ResolveFormID(memory->race, race)) {
+                logger::warn("State: remembered head parts of the {} head unreadable or of a missing race, dropped",
+                             ube ? "UBE" : "vanilla");
+                return;
+            }
+            std::vector<RE::FormID> parts;
+            for (const auto id : memory->parts) {
+                RE::FormID resolved = 0;
+                if (a->ResolveFormID(id, resolved)) parts.push_back(resolved);
+            }
+            BodySwap::LoadHeadParts(ube, race, parts);
+        }
 
         // Read on the main thread and by the loader thread that builds biped models.
         std::atomic<bool> g_ube{false};
@@ -36,14 +60,29 @@ namespace UBEComp::State {
                     !a->WriteRecordData(data.data(), static_cast<std::uint32_t>(data.size()))) {
                     logger::error("State: cannot write the remembered makeup of the {} head", ube ? "UBE" : "vanilla");
                 }
+                const auto parts = BodySwap::SaveHeadParts(ube);
+                if (!a->OpenRecord(ube ? kPartsUbe : kPartsVanilla, kPartsVersion) ||
+                    !a->WriteRecordData(parts.data(), static_cast<std::uint32_t>(parts.size()))) {
+                    logger::error("State: cannot write the remembered head parts of the {} head", ube ? "UBE" : "vanilla");
+                }
             }
         }
 
         void OnLoad(SKSE::SerializationInterface* a) {
             g_ube = false;
             TintSwap::ClearMakeup();
+            BodySwap::ClearHeadParts();
             std::uint32_t type = 0, version = 0, length = 0;
             while (a->GetNextRecordInfo(type, version, length)) {
+                if (type == kPartsVanilla || type == kPartsUbe) {
+                    if (version != kPartsVersion) {
+                        logger::warn("State: unknown head part record version {}, dropped", version);
+                        continue;
+                    }
+                    std::vector<std::uint8_t> data(length);
+                    if (a->ReadRecordData(data.data(), length) == length) LoadParts(a, type == kPartsUbe, data);
+                    continue;
+                }
                 if (type == kMakeupVanilla || type == kMakeupUbe) {
                     if (version != kMakeupVersion) {
                         logger::warn("State: unknown makeup record version {}, dropped", version);
@@ -67,6 +106,7 @@ namespace UBEComp::State {
         void OnRevert(SKSE::SerializationInterface*) {
             g_ube = false;
             TintSwap::ClearMakeup();
+            BodySwap::ClearHeadParts();
         }
 
         Settings g_settings;

@@ -64,33 +64,40 @@ namespace UBEComp::Eyes {
         struct Written {
             Paths own;
             const RE::BGSHeadPart* target = nullptr;
-            // The record's own extra parts, in order. While it carries UBE paths, those not made for UBE are off
-            // (Logic::SuspendedExtras: NEB/NOV lashes on LashesFemale.nif sat next to the UBE lashes, 2026-11-12).
-            std::vector<RE::BGSHeadPart*> extras;
         };
-
-        // Sets the record's extra parts. clear keeps the capacity and no list grows past its own size, so the array is
-        // never reallocated under a loader thread that reads it (a concurrent build may see the list mid-change, as with
-        // Write).
-        void SetExtras(RE::BGSHeadPart* part, const std::vector<RE::BGSHeadPart*>& extras) {
-            part->extraParts.clear();
-            for (auto* extra : extras) part->extraParts.push_back(extra);
-        }
-
-        // The record's extra parts without those Logic::SuspendedExtras takes off; logs each one taken off.
-        std::vector<RE::BGSHeadPart*> KeptExtras(const RE::BGSHeadPart* part, const std::vector<RE::BGSHeadPart*>& extras) {
-            std::vector<Logic::ExtraView> views;
-            for (auto* extra : extras) views.push_back({extra != nullptr, extra && Records::UbeMade(extra)});
-            std::vector<RE::BGSHeadPart*> kept = extras;
-            const auto off = Logic::SuspendedExtras(views);
-            for (auto it = off.rbegin(); it != off.rend(); ++it) {
-                logger::info("Eyes: extra part {} ({:08X}) of {} off while it carries UBE paths", extras[*it]->formEditorID.c_str(),
-                             extras[*it]->GetFormID(), part->formEditorID.c_str());
-                kept.erase(kept.begin() + static_cast<std::ptrdiff_t>(*it));
-            }
-            return kept;
-        }
         std::unordered_map<RE::BGSHeadPart*, Written> g_written;
+
+        // While a worn record carries UBE paths, its extra parts not made for UBE (Logic::SuspendedExtras: NEB/NOV and
+        // dint lashes shaped for the vanilla head) leave the player's head part list, where the engine put them with the
+        // record. The record keeps its extra list: emptying it (f5954d5) left the lashes of every eye passed in RaceMenu
+        // on the player, because the engine takes a replaced part's extras off by that list (run 15), and NPCs wearing
+        // the record lost theirs. In place, as BodySwap's RemoveUbeParts. True if a part was taken off.
+        bool DropForeignExtras(RE::TESNPC* npc) {
+            if (!npc || !npc->headParts) return false;
+            std::unordered_set<const RE::BGSHeadPart*> off;
+            for (std::int8_t i = 0; i < npc->numHeadParts; ++i) {
+                auto* part = npc->headParts[i];
+                if (!part || !g_written.contains(part)) continue;
+                std::vector<RE::BGSHeadPart*> extras{part->extraParts.begin(), part->extraParts.end()};
+                std::vector<Logic::ExtraView> views;
+                for (auto* extra : extras) views.push_back({extra != nullptr, extra && Records::UbeMade(extra)});
+                for (const auto pos : Logic::SuspendedExtras(views)) off.insert(extras[pos]);
+            }
+            if (off.empty()) return false;
+            std::int8_t kept = 0;
+            for (std::int8_t i = 0; i < npc->numHeadParts; ++i) {
+                auto* part = npc->headParts[i];
+                if (part && off.contains(part)) {
+                    logger::info("Eyes: extra part {} ({:08X}) off the player while its record carries UBE paths",
+                                 part->formEditorID.c_str(), part->GetFormID());
+                    continue;
+                }
+                npc->headParts[kept++] = part;
+            }
+            const bool changed = kept != npc->numHeadParts;
+            npc->numHeadParts = kept;  // in place: the game frees the array whatever the count
+            return changed;
+        }
 
         Kind* KindOf(const RE::BGSHeadPart* part) {
             for (auto& kind : g_kinds)
@@ -109,13 +116,12 @@ namespace UBEComp::Eyes {
 
         void Restore(RE::BGSHeadPart* part, const Written& written) {
             Write(part, written.own);
-            if (written.extras.size() != part->extraParts.size()) SetExtras(part, written.extras);
             logger::info("Eyes: {} ({:08X}) has its own mesh again", part->formEditorID.c_str(), part->GetFormID());
         }
 
         // g_mutex held. Applies Logic::PlayerPartChanges to the eye and brow records the player wears or that carry UBE
-        // paths. The head part array is not touched. True if a part the player wears changed paths (the head needs a
-        // rebuild).
+        // paths, then DropForeignExtras. True if a part the player wears changed paths or lost an extra part (the head
+        // needs a rebuild).
         bool Update() {
             auto* player = RE::PlayerCharacter::GetSingleton();
             auto* npc = player ? player->GetActorBase() : nullptr;
@@ -148,17 +154,14 @@ namespace UBEComp::Eyes {
                 const auto* target = KindOf(part)->target;
                 // The first write keeps the record's own paths; a later one (race or sex change) only moves the target.
                 auto it = g_written.find(part);
-                if (it == g_written.end()) {
-                    Written own{PathsOf(part), nullptr, {part->extraParts.begin(), part->extraParts.end()}};
-                    it = g_written.emplace(part, std::move(own)).first;
-                    if (auto kept = KeptExtras(part, it->second.extras); kept.size() != it->second.extras.size()) SetExtras(part, kept);
-                }
+                if (it == g_written.end()) it = g_written.emplace(part, Written{PathsOf(part), nullptr}).first;
                 it->second.target = target;
                 Write(part, PathsOf(target));
                 logger::info("Eyes: {} ({:08X}) worn on the UBE mesh of {}", part->formEditorID.c_str(), part->GetFormID(),
                              target->formEditorID.c_str());
                 changed = true;
             }
+            changed |= DropForeignExtras(npc);
             return changed;
         }
 
