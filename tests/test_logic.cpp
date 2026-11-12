@@ -872,6 +872,21 @@ TEST(NeedsScarPlaceholder_OnlyWithoutAnyScar) {
     CHECK(NeedsScarPlaceholder(std::vector<std::uint32_t>{}));
 }
 
+// Run 16: the UBE head of an older save wore the vanilla head's scar (000CoDB_..., a KL head mask) and the race's
+// mouth (DaedraSeducer_Mouth) next to 00UBE_FemaleMouth. A misc part counts only as an extra of a worn part.
+TEST(LeftoverOnUbeHead_ForeignScarsAndLooseMiscParts) {
+    CHECK(LeftoverOnUbeHead(5, false, false));   // vanilla scar
+    CHECK(LeftoverOnUbeHead(5, false, true));    // a scar is never kept, extra or not
+    CHECK(LeftoverOnUbeHead(0, false, false));   // race mouth, nobody's extra
+    CHECK(!LeftoverOnUbeHead(0, false, true));   // hairline of a foreign hair
+    CHECK(!LeftoverOnUbeHead(5, true, false));   // UBE-made parts stay
+    CHECK(!LeftoverOnUbeHead(0, true, false));   // UBE lens dummies
+    CHECK(!LeftoverOnUbeHead(3, false, false));  // foreign hair
+    CHECK(!LeftoverOnUbeHead(2, false, false));  // foreign eyes (Eyes handles them)
+    CHECK(!LeftoverOnUbeHead(6, false, false));  // foreign brows
+    CHECK(!LeftoverOnUbeHead(4, false, false));  // foreign lashes picked in RaceMenu
+}
+
 // Run 15: UBE on/off put the race's default parts on, so the chosen lashes (00UBE_EyeLashesBrit), the eye wetness and
 // the hair were lost. Each head keeps its own parts.
 TEST(EncodeHeadParts_RoundTripAndRejectsBrokenData) {

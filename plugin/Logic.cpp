@@ -562,6 +562,11 @@ namespace UBEComp::Logic {
         return std::ranges::find(types, 5u) == types.end();
     }
 
+    bool LeftoverOnUbeHead(std::uint32_t type, bool ubeMade, bool extraOfWornPart) {
+        if (ubeMade) return false;
+        return type == 5 || (type == 0 && !extraOfWornPart);
+    }
+
     std::vector<std::uint8_t> EncodeHeadParts(const HeadPartMemory& memory) {
         std::vector<std::uint8_t> out;
         Put(out, memory.race);

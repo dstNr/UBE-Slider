@@ -326,6 +326,11 @@ namespace UBEComp::Logic {
     // list on the head (run 15: 000CoDB_MarksFemaleHumanoid01LeftGash); the model-less "no scar" part keeps the slot.
     bool NeedsScarPlaceholder(std::span<const std::uint32_t> types);
 
+    // A part on the UBE head that belongs to the vanilla head (run 16: an older save's UBE head wore the vanilla scar
+    // 000CoDB_... and DaedraSeducer_Mouth). Non-UBE scars (type 5) do not fit the UBE head; a non-UBE misc part (type 0)
+    // is only kept as an extra of a worn part (a foreign hair's hairline), since RaceMenu offers no misc parts.
+    bool LeftoverOnUbeHead(std::uint32_t type, bool ubeMade, bool extraOfWornPart);
+
     // The head parts one head (vanilla or UBE) wore when the player last left it, kept across UBE on/off and saved in
     // the co-save (run 15: the toggle put the race defaults on, losing lashes, eye wetness and hair). FormIDs.
     struct HeadPartMemory {
