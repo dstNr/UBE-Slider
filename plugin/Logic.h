@@ -357,6 +357,15 @@ namespace UBEComp::Logic {
     // all three: its own paths are restored. Everything else stays.
     std::vector<PartChange> PlayerPartChanges(std::span<const PartState> parts);
 
+    // An extra part of an eye or brow record that carries UBE paths (Eyes). Lashes such as NEB_FemaleLashes_Tinted are
+    // shaped for the vanilla head and sat next to the UBE lashes (2026-11-12).
+    struct ExtraView {
+        bool present = false;
+        bool ubeMade = false;
+    };
+    // The positions of the extra parts taken off while the record carries UBE paths: every present one not made for UBE.
+    std::vector<std::size_t> SuspendedExtras(std::span<const ExtraView> extras);
+
     // ArmorSelect's model-copy cache: ARMAs sharing a mesh can have different alternate textures, so the
     // copy belongs to the source model and the new path together.
     std::string ModelCacheKey(std::uintptr_t sourceModel, std::string_view path);

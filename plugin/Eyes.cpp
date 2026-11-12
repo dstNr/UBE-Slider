@@ -64,7 +64,32 @@ namespace UBEComp::Eyes {
         struct Written {
             Paths own;
             const RE::BGSHeadPart* target = nullptr;
+            // The record's own extra parts, in order. While it carries UBE paths, those not made for UBE are off
+            // (Logic::SuspendedExtras: NEB/NOV lashes on LashesFemale.nif sat next to the UBE lashes, 2026-11-12).
+            std::vector<RE::BGSHeadPart*> extras;
         };
+
+        // Sets the record's extra parts. clear keeps the capacity and no list grows past its own size, so the array is
+        // never reallocated under a loader thread that reads it (a concurrent build may see the list mid-change, as with
+        // Write).
+        void SetExtras(RE::BGSHeadPart* part, const std::vector<RE::BGSHeadPart*>& extras) {
+            part->extraParts.clear();
+            for (auto* extra : extras) part->extraParts.push_back(extra);
+        }
+
+        // The record's extra parts without those Logic::SuspendedExtras takes off; logs each one taken off.
+        std::vector<RE::BGSHeadPart*> KeptExtras(const RE::BGSHeadPart* part, const std::vector<RE::BGSHeadPart*>& extras) {
+            std::vector<Logic::ExtraView> views;
+            for (auto* extra : extras) views.push_back({extra != nullptr, extra && Records::UbeMade(extra)});
+            std::vector<RE::BGSHeadPart*> kept = extras;
+            const auto off = Logic::SuspendedExtras(views);
+            for (auto it = off.rbegin(); it != off.rend(); ++it) {
+                logger::info("Eyes: extra part {} ({:08X}) of {} off while it carries UBE paths", extras[*it]->formEditorID.c_str(),
+                             extras[*it]->GetFormID(), part->formEditorID.c_str());
+                kept.erase(kept.begin() + static_cast<std::ptrdiff_t>(*it));
+            }
+            return kept;
+        }
         std::unordered_map<RE::BGSHeadPart*, Written> g_written;
 
         Kind* KindOf(const RE::BGSHeadPart* part) {
@@ -84,6 +109,7 @@ namespace UBEComp::Eyes {
 
         void Restore(RE::BGSHeadPart* part, const Written& written) {
             Write(part, written.own);
+            if (written.extras.size() != part->extraParts.size()) SetExtras(part, written.extras);
             logger::info("Eyes: {} ({:08X}) has its own mesh again", part->formEditorID.c_str(), part->GetFormID());
         }
 
@@ -122,7 +148,11 @@ namespace UBEComp::Eyes {
                 const auto* target = KindOf(part)->target;
                 // The first write keeps the record's own paths; a later one (race or sex change) only moves the target.
                 auto it = g_written.find(part);
-                if (it == g_written.end()) it = g_written.emplace(part, Written{PathsOf(part), nullptr}).first;
+                if (it == g_written.end()) {
+                    Written own{PathsOf(part), nullptr, {part->extraParts.begin(), part->extraParts.end()}};
+                    it = g_written.emplace(part, std::move(own)).first;
+                    if (auto kept = KeptExtras(part, it->second.extras); kept.size() != it->second.extras.size()) SetExtras(part, kept);
+                }
                 it->second.target = target;
                 Write(part, PathsOf(target));
                 logger::info("Eyes: {} ({:08X}) worn on the UBE mesh of {}", part->formEditorID.c_str(), part->GetFormID(),

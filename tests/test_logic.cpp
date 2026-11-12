@@ -950,6 +950,19 @@ TEST(PlayerPartChanges_OwnPathsBackWhenNoLongerWornOrUbeOff) {
     CHECK(PlayerPartChanges({}).empty());
 }
 
+// 2026-11-12: NEB/NOV eyes carry vanilla lashes (LashesFemale.nif) as an extra part; on the UBE head they sat next to
+// the UBE lashes. While the record carries the UBE paths, its extra parts not made for UBE are taken off.
+TEST(SuspendedExtras_ForeignExtraPartsOfARecordOnTheUbeMesh) {
+    const std::array<ExtraView, 4> extras{{
+        {true, false},   // NEB_FemaleLashes_Tinted: vanilla lashes
+        {true, true},    // a UBE-made extra part fits
+        {false, false},  // null entry: nothing to take off
+        {true, false},
+    }};
+    CHECK((SuspendedExtras(extras) == std::vector<std::size_t>{0, 3}));
+    CHECK(SuspendedExtras({}).empty());
+}
+
 TEST(HideInRaceMenu_OnlyTheActiveHeadInTheLists) {
     constexpr std::uint32_t kEyes = 2, kHair = 3, kBrows = 6;
     CHECK(HideInRaceMenu(true, kBrows, false, false, false));   // UBE on: HPH brows hidden

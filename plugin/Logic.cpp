@@ -577,6 +577,14 @@ namespace UBEComp::Logic {
         return out;
     }
 
+    std::vector<std::size_t> SuspendedExtras(std::span<const ExtraView> extras) {
+        std::vector<std::size_t> out;
+        for (std::size_t i = 0; i < extras.size(); ++i) {
+            if (extras[i].present && !extras[i].ubeMade) out.push_back(i);
+        }
+        return out;
+    }
+
     std::string ModelCacheKey(std::uintptr_t sourceModel, std::string_view path) {
         // Hex has no '|', so the key is unambiguous.
         return std::format("{:X}|{}", sourceModel, path);
