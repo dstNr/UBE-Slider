@@ -36,8 +36,7 @@ namespace UBEComp::Figure {
             std::map<std::string, float> seen;  // 3BA input of the last check
             bool applied = false;               // the morphs under kKey match last
             std::size_t lastCount = 0;          // UBE morphs set by the last conversion
-            bool logNext = true;                // log the next conversion (after a toggle or load)
-            bool native = false;                // the last check found a preset made for UBE
+            bool native = false;               // the last check found a preset made for UBE
             // BodyReady
             std::set<RE::NiAVObject*> shapes;
             Clock::time_point shapesSince{};
@@ -51,6 +50,11 @@ namespace UBEComp::Figure {
         std::vector<RE::FormID> g_npcQueue;  // still to check in this round
         constexpr std::size_t kNpcsPerCheck = 2;
         std::unordered_set<std::string> g_unknown;
+        // The "preset made for UBE" line, once per actor per load or toggle (run 20: the first check after a load and
+        // the load's Refresh both logged it; an NPC back in range is a new Body). Refresh counts up synchronously, so
+        // a check that runs before Refresh's task already belongs to the new epoch. Main thread only, except g_epoch.
+        std::atomic<unsigned> g_epoch = 1;
+        std::unordered_map<RE::FormID, unsigned> g_nativeLogged;  // actor -> epoch of its last line
 
         // Names only, copied out: skee does not lock while visiting (engine notes §11.3).
         struct Names : Skee::IBodyMorphInterface::MorphValueVisitor {
@@ -296,12 +300,14 @@ namespace UBEComp::Figure {
                     if (std::abs(value) > 1e-6f) all[name] = value;
                 }
                 const bool native = ubeconv::UbeNative(*table, all);
-                if (native != b.native || (native && b.logNext)) {
-                    if (native) logger::info("Figure: {}the body morphs come from a preset made for UBE, only OBody's clothed refit converted", Who(actor));
-                    else logger::info("Figure: {}the body morphs come from a 3BA/CBBE preset again, converted", Who(actor));
-                    // Once per toggle or load: an unchanged UBE preset returns below without converting, which left
-                    // logNext set and logged this line on every check (run 19: 298 lines).
-                    if (native) b.logNext = false;
+                if (native) {
+                    if (auto& epoch = g_nativeLogged[actor->GetFormID()]; epoch != g_epoch.load()) {
+                        logger::info("Figure: {}the body morphs come from a preset made for UBE, only OBody's clothed refit converted", Who(actor));
+                        epoch = g_epoch.load();
+                    }
+                } else if (b.native) {
+                    logger::info("Figure: {}the body morphs come from a 3BA/CBBE preset again, converted", Who(actor));
+                    g_nativeLogged.erase(actor->GetFormID());  // back to a UBE preset logs again
                 }
                 b.native = native;
                 if (native) input = std::move(clothe);
@@ -326,7 +332,6 @@ namespace UBEComp::Figure {
                 Apply(actor);
                 Announce(actor, out.size());
                 logger::info("Figure: {}{} 3BA morphs -> {} UBE morphs", Who(actor), input.size(), out.size());
-                b.logNext = false;
                 b.last = std::move(input);
                 b.lastCount = out.size();
                 b.applied = true;
@@ -411,9 +416,9 @@ namespace UBEComp::Figure {
             SKSE::GetTaskInterface()->AddTask(DoClear);
             return;
         }
+        ++g_epoch;
         SKSE::GetTaskInterface()->AddTask([] {
             g_player.applied = false;
-            g_player.logNext = true;
             LogUnknown();
             Check();
         });
