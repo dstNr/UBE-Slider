@@ -380,14 +380,21 @@ PartHeights MeasurePart(const HeadSurface& vanilla, const std::vector<Vector3>& 
 // vertices of triangles whose inner points sank under their measured height (the denser UBE head pokes through
 // between vertices) are lifted along the UBE normal by the largest deficit. Only for points less than 0.5 above
 // the vanilla head (thin parts on the skin such as brows, scars and hairlines) and deficits below 0.2.
+// `smooth` > 0 (hair): before the lift, the per-vertex offsets are evened out over the part's own mesh for that many
+// rounds (SmoothOffsets), then vertices that end up under the UBE skin are pushed back out to their measured height
+// (at most kHairGap). Per vertex, the closest skin jumps between ear and skull where the heads' ears differ, and the
+// hair edge there zigzags. Brows and scars keep 0: they lie on the skin and need the exact heights.
 std::vector<Vector3> FitPart(const HeadSurface& ube, const PartHeights& part, const std::vector<Vector3>& verts,
-                             float fadeStart, float fadeEnd);
+                             float fadeStart, float fadeEnd, int smooth = 0);
+// Laplacian smoothing of per-vertex offsets over a mesh: each round moves every offset halfway to the mean of its
+// edge neighbours'. An even offset stays as it is.
+void SmoothOffsets(const std::vector<nifly::Triangle>& tris, std::vector<Vector3>& offsets, int rounds);
 // FitPart for a part on a morphed UBE head (`ube`, same triangles as `ref`, the unmorphed UBE head): the unmorphed part
 // (PartHeights::rest) is fitted to `ref`, follows the head's move from `ref` to `ube` (FollowHead), adds its own morph
 // (`verts` - rest, CombineMoves), then FitPart on `ube`. A plain FitPart moves only along the normal and so loses the
 // head's sideways moves (a brow angle slider on the head, not on the brows).
 std::vector<Vector3> FitPartMorphed(const HeadSurface& ref, const HeadSurface& ube, const PartHeights& part,
-                                    const std::vector<Vector3>& verts, float fadeStart, float fadeEnd);
+                                    const std::vector<Vector3>& verts, float fadeStart, float fadeEnd, int smooth = 0);
 // Offsets that lay lashes made for the vanilla head onto UBE's own lashes (`reference`), per eye (x < 0, x >= 0):
 // each side's bounding box onto the reference side's. The vanilla head has closed lids and UBE open eyes, so the
 // skin height does not place lashes. Zero for a side either shape lacks.

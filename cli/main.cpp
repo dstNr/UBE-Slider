@@ -79,7 +79,7 @@ namespace {
                      "  ubeconv-cli convert --root <dir> [--root ...] <in.nif> <out.nif> <out.tri> <bodyTriPath> [--cut D] [--built <torso.nif>] [--no-weights] [--shapes-of <built.nif>] [--material-of <game.nif>]\n"
                      "  ubeconv-cli compare <a.nif> <b.nif>\n"
                      "  ubeconv-cli eyes <reference.nif> <nif> [<nif> ...]\n"
-                     "  ubeconv-cli headfit <vanilla head.nif> <ube head.nif> <part.nif> <out.nif> [<fadeStart> <fadeEnd>]\n"
+                     "  ubeconv-cli headfit <vanilla head.nif> <ube head.nif> <part.nif> <out.nif> [<fadeStart> <fadeEnd> [<smooth rounds>]]\n"
                      "  ubeconv-cli expressions <vanilla head.nif> <vanilla.tri> <ube head.nif> <ube.tri> <out dir> <brows.nif> <brows.tri> [<part.nif> <part.tri> ...]\n"
                      "  ubeconv-cli clip --root <dir> [--root ...] <a.nif> [<b.nif>]\n"
                      "  ubeconv-cli dryrun --mo2 <instance> --profile <name> --data <game Data> --out <dir>"
@@ -581,9 +581,10 @@ namespace {
     // of |height over the UBE head - height over the vanilla head|: 0 means the part sits on the UBE head exactly as
     // on the vanilla head.
     int HeadFitCmd(const Args& a) {
-        if (a.positional.size() != 4 && a.positional.size() != 6) return Usage();
-        const float fadeStart = a.positional.size() == 6 ? std::stof(a.positional[4]) : 2.0f;
-        const float fadeEnd = a.positional.size() == 6 ? std::stof(a.positional[5]) : 6.0f;
+        if (a.positional.size() != 4 && a.positional.size() != 6 && a.positional.size() != 7) return Usage();
+        const float fadeStart = a.positional.size() >= 6 ? std::stof(a.positional[4]) : 2.0f;
+        const float fadeEnd = a.positional.size() >= 6 ? std::stof(a.positional[5]) : 6.0f;
+        const int smooth = a.positional.size() == 7 ? std::stoi(a.positional[6]) : 0;
         nifly::NifFile vanillaNif, ubeNif, part;
         for (auto [nif, path] : {std::pair{&vanillaNif, &a.positional[0]}, std::pair{&ubeNif, &a.positional[1]},
                                  std::pair{&part, &a.positional[2]}}) {
@@ -611,7 +612,7 @@ namespace {
             s->GetTriangles(tris);
             const auto measured = MeasurePart(vanilla, verts, tris);
             ms();
-            const auto offsets = FitPart(ube, measured, verts, fadeStart, fadeEnd);
+            const auto offsets = FitPart(ube, measured, verts, fadeStart, fadeEnd, smooth);
             const double fitMs = ms();
             const auto original = verts;
             std::size_t n = 0;

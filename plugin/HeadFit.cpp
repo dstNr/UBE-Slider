@@ -217,6 +217,7 @@ namespace UBEComp::HeadFit {
                 std::vector<RE::NiPoint3> base;                  // FOD without our offset
                 std::vector<RE::NiPoint3> offset;                // shape space, the result
                 std::vector<ubeconv::HeadBinding> bind;          // the fitted vertices bound to the head
+                int smooth = 0;  // ubeconv::FitPart rounds: [HeadFit] iHairSmooth for hair and misc parts, 0 for brows and scars
             };
             std::vector<Part> parts;
             bool failed = false;
@@ -404,7 +405,7 @@ namespace UBEComp::HeadFit {
         void Tick() {
             g_queued = false;
             try {
-                DiagFaces();  // DIAG
+                if (State::GetSettings().diag) DiagFaces();  // DIAG
                 // A part chosen in RaceMenu goes on the UBE mesh; a CharGen preset's face texture set takes its UBE
                 // counterpart (STATUS.md item 39). One rebuild for both (no short-circuit).
                 if (Eyes::Poll() | BodySwap::PollFaceTexture()) BodySwap::Rebuild3D();
@@ -486,7 +487,7 @@ namespace UBEComp::HeadFit {
                                 dOwn += own.Length(), dHead += m.Length(), dBoth += both.length();
                                 if (own.Length() > 1e-4f && m.Length() > 1e-4f) dCos += own.Dot(m) / (own.Length() * m.Length()), ++dN;
                             }
-                            if (g_raceMenu && g_diagLines < 300) {  // DIAG
+                            if (State::GetSettings().diag && g_raceMenu && g_diagLines < 300) {  // DIAG
                                 ++g_diagLines;
                                 const double n = static_cast<double>(base.size());
                                 logger::info("DIAG {} held={} baseSubtracted={} own {:.3f} head {:.3f} both {:.3f} cos {:.2f}",
@@ -503,7 +504,10 @@ namespace UBEComp::HeadFit {
                         UpdateModelFace(geo);
                     }
                     if (!prev || !g_raceMenu) {
-                        job->parts.push_back({geo, fod->vertexData, sum, *toBone, measured ? &**measured : nullptr, std::move(base), {}, {}});
+                        // Brows and scars lie on the skin and keep exact heights; hair is evened out (zigzags at the ears).
+                        const bool onSkin = type == RE::BGSHeadPart::HeadPartType::kEyebrows || type == RE::BGSHeadPart::HeadPartType::kScar;
+                        job->parts.push_back({geo, fod->vertexData, sum, *toBone, measured ? &**measured : nullptr, std::move(base), {}, {},
+                                              onSkin ? 0 : State::GetSettings().headFitHairSmooth});
                     }
                 }
                 std::erase_if(g_done, [&](const auto& e) { return !seen.contains(e.first); });
@@ -530,7 +534,7 @@ namespace UBEComp::HeadFit {
                 const ubeconv::HeadSurface ube(*job.headVerts, job.fit->ubeTris);
                 for (auto& part : job.parts) {
                     const auto verts = HeadBone(part.toBone, part.base.data(), part.base.size());
-                    const auto fit = part.measured ? ubeconv::FitPartMorphed(job.fit->ubeRef, ube, *part.measured, verts, job.fadeStart, job.fadeEnd)
+                    const auto fit = part.measured ? ubeconv::FitPartMorphed(job.fit->ubeRef, ube, *part.measured, verts, job.fadeStart, job.fadeEnd, part.smooth)
                                                    : ubeconv::FitLashes(verts, job.head.lashes);
                     const auto toShape = part.toBone.Invert();
                     part.offset.resize(fit.size());

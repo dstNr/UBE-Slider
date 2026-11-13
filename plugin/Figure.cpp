@@ -273,7 +273,7 @@ namespace UBEComp::Figure {
         // Converts the 3BA/CBBE morphs of `actor` into UBE morphs under kKey once they held still for one check.
         void CheckBody(RE::Actor* actor, Body& b, const ubeconv::FigureTable* table, Skee::IBodyMorphInterface* morphs) {
             try {
-                if (!actor->IsPlayerRef()) DiagNpc(actor);  // DIAG
+                if (State::GetSettings().diag && !actor->IsPlayerRef()) DiagNpc(actor);  // DIAG
                 // Locked reads only (engine notes §11.3): per 3BA name the sum over all keys, minus our own key where
                 // the name is a UBE slider too. Assumes skee's sum mode (iBodyMorphMode=0, §11.1).
                 std::map<std::string, float> input, clothe;
@@ -356,7 +356,7 @@ namespace UBEComp::Figure {
 
         void Check() {
             try {
-                DiagMorphs();  // DIAG
+                if (State::GetSettings().diag) DiagMorphs();  // DIAG
             } catch (...) {
             }
             const auto* table = g_table.load();

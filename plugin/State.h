@@ -25,6 +25,8 @@ namespace UBEComp::State {
         bool headFit = true;             // [HeadFit] bEnabled: foreign head parts fitted to the UBE head (Spec E)
         float headFitFadeStart = 2.0f;   // [HeadFit] fFadeStart: full offset up to this distance from the head (calibrated)
         float headFitFadeEnd = 6.0f;     // [HeadFit] fFadeEnd: no offset from this distance on (calibrated)
+        int headFitHairSmooth = 30;      // [HeadFit] iHairSmooth: smoothing rounds for hair (ubeconv::FitPart), 0 = off
+        bool diag = false;               // [Debug] bDiag: the "DIAG ..." log lines (face parts, NPC morphs, armor rebuilds)
         // [Races] race EditorID (lowercase) -> UBE race EditorID or "none" (Spec F)
         std::unordered_map<std::string, std::string> races;
     };

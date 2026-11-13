@@ -218,11 +218,55 @@ PartHeights MeasurePart(const HeadSurface& vanilla, const std::vector<Vector3>& 
     return out;
 }
 
+void SmoothOffsets(const std::vector<nifly::Triangle>& tris, std::vector<Vector3>& offsets, int rounds) {
+    std::vector<std::vector<std::uint32_t>> next(offsets.size());
+    for (const auto& t : tris) {
+        if (t.p1 >= offsets.size() || t.p2 >= offsets.size() || t.p3 >= offsets.size()) throw std::invalid_argument("SmoothOffsets: bad triangle");
+        for (const auto& [a, b] : {std::pair{t.p1, t.p2}, std::pair{t.p2, t.p3}, std::pair{t.p3, t.p1}}) {
+            next[a].push_back(b);
+            next[b].push_back(a);
+        }
+    }
+    for (auto& n : next) {
+        std::ranges::sort(n);
+        n.erase(std::unique(n.begin(), n.end()), n.end());
+    }
+    std::vector<Vector3> mean(offsets.size());
+    for (int round = 0; round < rounds; ++round) {
+        for (std::size_t i = 0; i < offsets.size(); ++i) {
+            if (next[i].empty()) {
+                mean[i] = offsets[i];
+                continue;
+            }
+            Vector3 sum;
+            for (const auto j : next[i]) sum += offsets[j];
+            mean[i] = sum / static_cast<float>(next[i].size());
+        }
+        for (std::size_t i = 0; i < offsets.size(); ++i) offsets[i] = (offsets[i] + mean[i]) * 0.5f;
+    }
+}
+
 std::vector<Vector3> FitPart(const HeadSurface& ube, const PartHeights& part, const std::vector<Vector3>& verts,
-                             float fadeStart, float fadeEnd) {
+                             float fadeStart, float fadeEnd, int smooth) {
     if (part.verts.size() != verts.size()) throw std::invalid_argument("FitPart: vertex count differs from the measured part");
     std::vector<Vector3> q(verts.size());
     for (std::size_t i = 0; i < verts.size(); ++i) q[i] = verts[i] + FitOffset(ube, verts[i], part.verts[i], fadeStart, fadeEnd);
+    if (smooth > 0) {
+        // Hair: even out, then push what sank under the skin back out, no higher than it was measured (and kHairGap).
+        constexpr float kHairGap = 0.1f;
+        std::vector<Vector3> d(q.size());
+        for (std::size_t i = 0; i < q.size(); ++i) d[i] = q[i] - verts[i];
+        SmoothOffsets(part.tris, d, smooth);
+        for (std::size_t i = 0; i < q.size(); ++i) {
+            q[i] = verts[i] + d[i];
+            const float h = part.verts[i];
+            if (!(h > 0.0f)) continue;  // NaN fails too: open edges and parts inside the head stay
+            Vector3 n;
+            const float now = ube.Height(q[i], &n);
+            const float want = std::min(h, kHairGap);
+            if (now < want) q[i] += n * (want - now);  // a NaN `now` fails the test
+        }
+    }
     // ponytail: two lift rounds over a fixed band; more rounds or a per-part band if pokes remain in game.
     constexpr float kBand = 0.5f;
     for (int round = 0; round < 2; ++round) {
@@ -252,9 +296,9 @@ std::vector<Vector3> FitPart(const HeadSurface& ube, const PartHeights& part, co
 }
 
 std::vector<Vector3> FitPartMorphed(const HeadSurface& ref, const HeadSurface& ube, const PartHeights& part,
-                                    const std::vector<Vector3>& verts, float fadeStart, float fadeEnd) {
+                                    const std::vector<Vector3>& verts, float fadeStart, float fadeEnd, int smooth) {
     if (part.rest.size() != verts.size()) throw std::invalid_argument("FitPartMorphed: vertex count differs from the measured part");
-    const auto onRef = FitPart(ref, part, part.rest, fadeStart, fadeEnd);
+    const auto onRef = FitPart(ref, part, part.rest, fadeStart, fadeEnd, smooth);
     std::vector<Vector3> placed(verts.size());
     std::vector<HeadBinding> bind(verts.size());
     for (std::size_t i = 0; i < verts.size(); ++i) {
@@ -263,7 +307,7 @@ std::vector<Vector3> FitPartMorphed(const HeadSurface& ref, const HeadSurface& u
     }
     const auto move = FollowHead(bind, ref.Triangles(), ref.Points(), ube.Points());
     for (std::size_t i = 0; i < verts.size(); ++i) placed[i] += CombineMoves(verts[i] - part.rest[i], move[i]);
-    const auto lift = FitPart(ube, part, placed, fadeStart, fadeEnd);
+    const auto lift = FitPart(ube, part, placed, fadeStart, fadeEnd, smooth);
     for (std::size_t i = 0; i < verts.size(); ++i) placed[i] += lift[i] - verts[i];
     return placed;
 }
