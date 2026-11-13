@@ -131,17 +131,18 @@ namespace UBEComp::BodySwap {
             return nullptr;
         }
 
-        // Logic::NeedsScarPlaceholder: the vanilla head without a scar gets the model-less "no scar" part.
-        void KeepScarSlot(RE::TESNPC* npc) {
+        // Logic::NeedsScarPlaceholder: a female head without a scar gets the model-less "no scar" part. True if added.
+        bool KeepScarSlot(RE::TESNPC* npc, bool ube) {
             auto parts = WornParts(npc);
             std::vector<std::uint32_t> types;
             for (auto* part : parts) types.push_back(part->type.underlying());
-            if (!Logic::NeedsScarPlaceholder(types)) return;
+            if (!Logic::NeedsScarPlaceholder(types)) return false;
             auto* none = RE::TESForm::LookupByID<RE::BGSHeadPart>(kNoScarFemale);
-            if (!none) return;
+            if (!none) return false;
             parts.push_back(none);
             SetHeadParts(npc, parts);
-            logger::info("BodySwap: {} put on the vanilla head (no scar)", none->formEditorID.c_str());
+            logger::info("BodySwap: {} put on the {} head (no scar)", none->formEditorID.c_str(), ube ? "UBE" : "vanilla");
+            return true;
         }
 
         // Logic::LeftoverOnUbeHead: the vanilla head's scar and loose misc parts come off the UBE head. Extra parts are
@@ -159,7 +160,10 @@ namespace UBEComp::BodySwap {
             }
             std::vector<RE::BGSHeadPart*> kept;
             for (auto* part : parts) {
-                if (Logic::LeftoverOnUbeHead(part->type.underlying(), Records::UbeMade(part), extras.contains(part))) {
+                if (Logic::LeftoverOnUbeHead({.type = part->type.underlying(),
+                                              .ubeMade = Records::UbeMade(part),
+                                              .extraOfWornPart = extras.contains(part),
+                                              .hasModel = part->GetModel() && *part->GetModel()})) {
                     logger::info("BodySwap: {} ({:08X}) taken off the UBE head (part of the vanilla head)",
                                  part->formEditorID.c_str(), part->GetFormID());
                     continue;
@@ -169,6 +173,14 @@ namespace UBEComp::BodySwap {
             if (kept.size() == parts.size()) return false;
             SetHeadParts(npc, kept);  // shorter: written in place
             return true;
+        }
+
+        // The UBE head (female): leftovers off, the scar slot kept so RaceMenu does not fill it with the first scar of
+        // its list. Run 17: DaedraSeducer loads its CharGen preset when RaceMenu opens, which put the vanilla scar and
+        // mouth back. Caller holds g_faceLock. True if the list changed.
+        bool CleanUbeHead(RE::TESNPC* npc) {
+            const bool dropped = DropLeftovers(npc);
+            return KeepScarSlot(npc, true) || dropped;
         }
 
         // The RaceMenu slider callback: the full reset only on a real toggle (RaceMenu re-sends the value).
@@ -224,8 +236,11 @@ namespace UBEComp::BodySwap {
             // back to its vanilla counterpart, as a toggle would. Males are left alone either way.
             const bool on = UbeHead();
             if (!on && (State::IsUBE() || npc->GetSex() != RE::SEX::kFemale)) return false;
+            // The same preset brings the vanilla head's scar and mouth (run 17); not in beast form.
+            const bool cleaned = on && Records::UbeFor(player->GetRace()) && CleanUbeHead(npc);
+            if (cleaned) npc->AddChange(RE::TESNPC::ChangeFlags::kFace);
             const auto* before = npc->headRelatedData ? npc->headRelatedData->faceDetails : nullptr;
-            if (!SyncFaceTexture(npc, on)) return false;  // also false for a race without a UBE race
+            if (!SyncFaceTexture(npc, on)) return cleaned;  // also false for a race without a UBE race
             const auto* after = npc->headRelatedData ? npc->headRelatedData->faceDetails : nullptr;
             npc->AddChange(RE::TESNPC::ChangeFlags::kFace);  // as Apply: the save keeps the corrected set
             logger::info("BodySwap: face texture {} ({:08X}) on the {} head replaced by {} ({:08X}) after an outside change",
@@ -290,8 +305,8 @@ namespace UBEComp::BodySwap {
                     }
                 }
                 if (hair && SharedHair(npc) != hair) npc->ChangeHeadPart(hair);  // replaces the hair and its extra parts
-                if (on) DropLeftovers(npc);  // also cleans a UBE memory saved before run 16
-                if (!on && npc->GetSex() == RE::SEX::kFemale) KeepScarSlot(npc);
+                if (on) CleanUbeHead(npc);  // also cleans a UBE memory saved before run 16
+                if (!on && npc->GetSex() == RE::SEX::kFemale) KeepScarSlot(npc, false);
                 SyncFaceTexture(npc, on);
                 faceLock.unlock();
                 TintSwap::RebuildPlayerLayers(on ? ube : npc->race);
@@ -396,7 +411,7 @@ namespace UBEComp::BodySwap {
             const auto replace = Logic::HeadPartsToReplace(current, defaultTypes);
             for (const auto pos : replace) npc->ChangeHeadPart(defaults[pos]);  // replaces the part of its type
             // A CharGen preset (DS form switch) can bring the vanilla head's scar and mouth along.
-            const bool dropped = DropLeftovers(npc);
+            const bool dropped = CleanUbeHead(npc);
             // A race change sets the new vanilla race's face texture.
             if (SyncFaceTexture(npc, true) || !replace.empty() || dropped) npc->AddChange(RE::TESNPC::ChangeFlags::kFace);
             faceLock.unlock();
@@ -430,7 +445,7 @@ namespace UBEComp::BodySwap {
         const bool face = [npc, player] {
             const std::scoped_lock lock(g_faceLock);
             // Saves from before run 16 carry the vanilla head's scar and mouth on the UBE head (not in beast form).
-            const bool dropped = UbeHead() && Records::UbeFor(player->GetRace()) && DropLeftovers(npc);
+            const bool dropped = UbeHead() && Records::UbeFor(player->GetRace()) && CleanUbeHead(npc);
             if (dropped) npc->AddChange(RE::TESNPC::ChangeFlags::kFace);
             return SyncFaceTexture(npc, UbeHead()) | dropped;
         }();

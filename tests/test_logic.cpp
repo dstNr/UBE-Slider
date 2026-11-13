@@ -875,16 +875,23 @@ TEST(NeedsScarPlaceholder_OnlyWithoutAnyScar) {
 // Run 16: the UBE head of an older save wore the vanilla head's scar (000CoDB_..., a KL head mask) and the race's
 // mouth (DaedraSeducer_Mouth) next to 00UBE_FemaleMouth. A misc part counts only as an extra of a worn part.
 TEST(LeftoverOnUbeHead_ForeignScarsAndLooseMiscParts) {
-    CHECK(LeftoverOnUbeHead(5, false, false));   // vanilla scar
-    CHECK(LeftoverOnUbeHead(5, false, true));    // a scar is never kept, extra or not
-    CHECK(LeftoverOnUbeHead(0, false, false));   // race mouth, nobody's extra
-    CHECK(!LeftoverOnUbeHead(0, false, true));   // hairline of a foreign hair
-    CHECK(!LeftoverOnUbeHead(5, true, false));   // UBE-made parts stay
-    CHECK(!LeftoverOnUbeHead(0, true, false));   // UBE lens dummies
-    CHECK(!LeftoverOnUbeHead(3, false, false));  // foreign hair
-    CHECK(!LeftoverOnUbeHead(2, false, false));  // foreign eyes (Eyes handles them)
-    CHECK(!LeftoverOnUbeHead(6, false, false));  // foreign brows
-    CHECK(!LeftoverOnUbeHead(4, false, false));  // foreign lashes picked in RaceMenu
+    CHECK(LeftoverOnUbeHead({.type = 5}));                            // vanilla scar
+    CHECK(LeftoverOnUbeHead({.type = 5, .extraOfWornPart = true}));   // a scar is never kept, extra or not
+    CHECK(LeftoverOnUbeHead({.type = 0}));                            // race mouth, nobody's extra
+    CHECK(!LeftoverOnUbeHead({.type = 0, .extraOfWornPart = true}));  // hairline of a foreign hair
+    CHECK(!LeftoverOnUbeHead({.type = 5, .ubeMade = true}));          // UBE-made parts stay
+    CHECK(!LeftoverOnUbeHead({.type = 0, .ubeMade = true}));          // UBE lens dummies
+    CHECK(!LeftoverOnUbeHead({.type = 3}));                           // foreign hair
+    CHECK(!LeftoverOnUbeHead({.type = 2}));                           // foreign eyes (Eyes handles them)
+    CHECK(!LeftoverOnUbeHead({.type = 6}));                           // foreign brows
+    CHECK(!LeftoverOnUbeHead({.type = 4}));                           // foreign lashes picked in RaceMenu
+}
+
+// Run 17: the model-less "no scar" part (MarksFemaleHumanoid00NoGash) keeps the UBE head's scar slot, so RaceMenu does
+// not fill it with the first scar of its list; it is never a leftover.
+TEST(LeftoverOnUbeHead_ModelLessScarStays) {
+    CHECK(!LeftoverOnUbeHead({.type = 5, .hasModel = false}));
+    CHECK(!LeftoverOnUbeHead({.type = 0, .hasModel = false}));
 }
 
 // Run 15: UBE on/off put the race's default parts on, so the chosen lashes (00UBE_EyeLashesBrit), the eye wetness and
