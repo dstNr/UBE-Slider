@@ -299,6 +299,9 @@ namespace UBEComp::Figure {
                 if (native != b.native || (native && b.logNext)) {
                     if (native) logger::info("Figure: {}the body morphs come from a preset made for UBE, only OBody's clothed refit converted", Who(actor));
                     else logger::info("Figure: {}the body morphs come from a 3BA/CBBE preset again, converted", Who(actor));
+                    // Once per toggle or load: an unchanged UBE preset returns below without converting, which left
+                    // logNext set and logged this line on every check (run 19: 298 lines).
+                    if (native) b.logNext = false;
                 }
                 b.native = native;
                 if (native) input = std::move(clothe);
