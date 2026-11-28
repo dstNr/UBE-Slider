@@ -57,6 +57,10 @@ namespace UBEComp::Records {
             bool ubeMade;
         };
         std::vector<MenuPart> g_menuParts;
+        // 2026-11-28: parts of UBE versions from other mods (Kalilies Brows for UBE, LDD UBE brows): their list holds
+        // UBE races only. They count as UBE-made: no mesh swap, no HeadFit, never a leftover. Filled before
+        // PatchHeadParts adds the mapped races to those lists.
+        std::unordered_set<const RE::TESForm*> g_ubeReady;
 
         void RecordMenuParts() {
             std::unordered_map<const RE::BGSListForm*, bool> ubeMadeByList;  // many parts share a list
@@ -71,18 +75,20 @@ namespace UBEComp::Records {
                 return it->second;
             };
             for (auto* hp : RE::TESDataHandler::GetSingleton()->GetFormArray<RE::BGSHeadPart>()) {
+                if (hp && !FromUbePlugin(hp) && ubeMade(hp->validRaces)) g_ubeReady.insert(hp);
                 // Never playable before: Headpart Whitelist and NPC-only parts stay hidden.
                 if (hp && hp->flags.all(RE::BGSHeadPart::Flag::kPlayable)) g_menuParts.push_back({hp, ubeMade(hp->validRaces)});
             }
             const auto ube = std::ranges::count_if(g_menuParts, &MenuPart::ubeMade);
-            logger::info("Records: {} playable head parts, {} of them UBE-made", g_menuParts.size(), ube);
+            logger::info("Records: {} playable head parts, {} of them UBE-made, {} UBE versions from other plugins",
+                         g_menuParts.size(), ube, g_ubeReady.size());
         }
 
         // UBE head parts list only UBE races as valid; add the mapped races.
         void PatchHeadParts() {
             std::size_t added = 0;
             for (auto* hp : RE::TESDataHandler::GetSingleton()->GetFormArray<RE::BGSHeadPart>()) {
-                if (!FromUbePlugin(hp) || !hp->validRaces) continue;
+                if (!(FromUbePlugin(hp) || g_ubeReady.contains(hp)) || !hp->validRaces) continue;
                 for (const auto& [vanilla, ube] : g_map) {
                     if (hp->validRaces->HasForm(ube) && !hp->validRaces->HasForm(vanilla)) {
                         hp->validRaces->AddForm(vanilla);
@@ -299,7 +305,7 @@ namespace UBEComp::Records {
         logger::info("Records: RaceMenu lists for UBE {}, {} head parts hidden", ube ? "on" : "off", hidden);
     }
 
-    bool UbeMade(const RE::TESForm* form) { return FromUbePlugin(form); }
+    bool UbeMade(const RE::TESForm* form) { return FromUbePlugin(form) || g_ubeReady.contains(form); }
 
     RE::BGSHeadPart* UbeDefaultPart(RE::TESRace* ube, RE::SEX sex, RE::BGSHeadPart::HeadPartType type) {
         if (!ube || sex >= RE::SEX::kTotal) return nullptr;
@@ -365,7 +371,7 @@ namespace UBEComp::Records {
         std::size_t excluded = 0;
         for (auto* part : RE::TESDataHandler::GetSingleton()->GetFormArray<RE::BGSHeadPart>()) {
             if (!part || part->type.get() != type) continue;
-            const Logic::PartOrigin origin{FromUbePlugin(part), BaseGame(part), part->flags.all(RE::BGSHeadPart::Flag::kPlayable),
+            const Logic::PartOrigin origin{UbeMade(part), BaseGame(part), part->flags.all(RE::BGSHeadPart::Flag::kPlayable),
                                            ValidForMappedRace(part), defaults.contains(part)};
             const auto set = Logic::CandidateSet(origin);
             if (set == Logic::PartSet::kBaseGame) {
