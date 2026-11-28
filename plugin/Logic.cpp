@@ -567,6 +567,12 @@ namespace UBEComp::Logic {
         return part.type == 5 || (part.type == 0 && !part.extraOfWornPart);
     }
 
+    bool NeedsUbeMouth(std::span<const std::string_view> wornUbeModels, std::string_view mouthModel) {
+        if (mouthModel.empty()) return false;
+        const auto mouth = Lower(mouthModel);
+        return std::ranges::none_of(wornUbeModels, [&mouth](std::string_view m) { return Lower(m) == mouth; });
+    }
+
     std::vector<std::uint8_t> EncodeHeadParts(const HeadPartMemory& memory) {
         std::vector<std::uint8_t> out;
         Put(out, memory.race);

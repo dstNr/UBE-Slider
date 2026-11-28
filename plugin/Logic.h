@@ -338,6 +338,12 @@ namespace UBEComp::Logic {
     };
     bool LeftoverOnUbeHead(const UbeHeadPart& part);
 
+    // 2026-11-28: a CharGen preset with the vanilla mouth (DS Daedra form) replaces the UBE mouth (ChangeHeadPart swaps
+    // the part of the same type), then the vanilla mouth comes off as a leftover: no teeth, and the next preset save
+    // keeps that. `wornUbeModels`: models of the UBE-made parts worn; the race's UBE mouth goes back if none matches
+    // (case-insensitive; the vampire mouth shares the model).
+    bool NeedsUbeMouth(std::span<const std::string_view> wornUbeModels, std::string_view mouthModel);
+
     // The head parts one head (vanilla or UBE) wore when the player last left it, kept across UBE on/off and saved in
     // the co-save (run 15: the toggle put the race defaults on, losing lashes, eye wetness and hair). FormIDs.
     struct HeadPartMemory {

@@ -175,12 +175,30 @@ namespace UBEComp::BodySwap {
             return true;
         }
 
-        // The UBE head (female): leftovers off, the scar slot kept so RaceMenu does not fill it with the first scar of
-        // its list. Run 17: DaedraSeducer loads its CharGen preset when RaceMenu opens, which put the vanilla scar and
-        // mouth back. Caller holds g_faceLock. True if the list changed.
+        // Logic::NeedsUbeMouth: the race's UBE mouth goes back on the UBE head when a preset's foreign mouth replaced it
+        // and came off as a leftover (no teeth). True if added.
+        bool KeepUbeMouth(RE::TESNPC* npc) {
+            auto* mouth = Records::UbeDefaultPart(Records::UbeFor(npc->race), npc->GetSex(), RE::BGSHeadPart::HeadPartType::kMisc);
+            if (!mouth || !mouth->GetModel()) return false;
+            auto parts = WornParts(npc);
+            std::vector<std::string_view> models;
+            for (auto* part : parts) {
+                if (Records::UbeMade(part) && part->GetModel()) models.emplace_back(part->GetModel());
+            }
+            if (!Logic::NeedsUbeMouth(models, mouth->GetModel())) return false;
+            parts.push_back(mouth);
+            SetHeadParts(npc, parts);
+            logger::info("BodySwap: {} ({:08X}) put back on the UBE head (no UBE mouth)", mouth->formEditorID.c_str(), mouth->GetFormID());
+            return true;
+        }
+
+        // The UBE head (female): leftovers off, the UBE mouth and the scar slot kept so RaceMenu does not fill the slot
+        // with the first scar of its list. Run 17: DaedraSeducer loads its CharGen preset when RaceMenu opens, which put
+        // the vanilla scar and mouth back. Caller holds g_faceLock. True if the list changed.
         bool CleanUbeHead(RE::TESNPC* npc) {
             const bool dropped = DropLeftovers(npc);
-            return KeepScarSlot(npc, true) || dropped;
+            const bool mouth = KeepUbeMouth(npc);
+            return KeepScarSlot(npc, true) || mouth || dropped;
         }
 
         // The RaceMenu slider callback: the full reset only on a real toggle (RaceMenu re-sends the value).

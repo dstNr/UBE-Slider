@@ -889,6 +889,15 @@ TEST(LeftoverOnUbeHead_ForeignScarsAndLooseMiscParts) {
 
 // Run 17: the model-less "no scar" part (MarksFemaleHumanoid00NoGash) keeps the UBE head's scar slot, so RaceMenu does
 // not fill it with the first scar of its list; it is never a leftover.
+// 2026-11-28: the DS Daedra-form preset's vanilla mouth replaced the UBE mouth and came off as a leftover: no teeth.
+TEST(NeedsUbeMouth_OnlyWithoutTheUbeMouthModel) {
+    const std::string_view mouth = "!UBE\\Mouth\\MouthHumanF_tangent.nif";
+    CHECK(NeedsUbeMouth(std::vector<std::string_view>{"!UBE\\Head\\femaleHead_tangent.nif", "!UBE\\Eyes\\eyeswetness.nif"}, mouth));
+    CHECK(NeedsUbeMouth(std::vector<std::string_view>{}, mouth));
+    CHECK(!NeedsUbeMouth(std::vector<std::string_view>{"!ube/mouth/mouthhumanf_tangent.NIF"}, mouth));  // vampire mouth, other case
+    CHECK(!NeedsUbeMouth(std::vector<std::string_view>{}, ""));  // no UBE mouth for this race
+}
+
 TEST(LeftoverOnUbeHead_ModelLessScarStays) {
     CHECK(!LeftoverOnUbeHead({.type = 5, .hasModel = false}));
     CHECK(!LeftoverOnUbeHead({.type = 0, .hasModel = false}));
