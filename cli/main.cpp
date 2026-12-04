@@ -9,6 +9,7 @@
 #include <exception>
 #include <limits>
 #include <map>
+#include <optional>
 #include <array>
 #include <set>
 #include <stdexcept>
@@ -600,6 +601,13 @@ namespace {
         };
         const auto ube = Surface(ubeNif);
         std::printf("UBE head surface %.1f ms\n", ms());
+        // Hair (smooth rounds) is fitted on evened heads with the real UBE skin as guard, as in game.
+        std::optional<HeadSurface> vanillaEven, ubeEven;
+        if (smooth > 0) {
+            vanillaEven.emplace(EvenHead(vanilla.Points(), vanilla.Triangles()), vanilla.Triangles());
+            ubeEven.emplace(EvenHead(ube.Points(), ube.Triangles()), ube.Triangles());
+            std::printf("evened heads %.1f ms\n", ms());
+        }
         std::printf("fade %.2f..%.2f\n%-40s %7s %7s %12s %12s %10s\n", fadeStart, fadeEnd, "shape", "verts", "near",
                     "sitErr(ube)", "sitErr(fit)", "maxOffset");
         for (auto* s : part.GetShapes()) {
@@ -610,16 +618,17 @@ namespace {
             }
             std::vector<nifly::Triangle> tris;
             s->GetTriangles(tris);
-            const auto measured = MeasurePart(vanilla, verts, tris);
+            const auto real = MeasurePart(vanilla, verts, tris);
             ms();
-            const auto offsets = FitPart(ube, measured, verts, fadeStart, fadeEnd, smooth);
+            const auto offsets = smooth > 0 ? FitPart(*ubeEven, MeasurePart(*vanillaEven, verts, tris), verts, fadeStart, fadeEnd, smooth, &ube)
+                                            : FitPart(ube, real, verts, fadeStart, fadeEnd);
             const double fitMs = ms();
             const auto original = verts;
-            std::size_t n = 0;
+            std::size_t n = 0, under = 0;
             double before = 0.0, after = 0.0;
             float maxOffset = 0.0f;
             for (std::size_t i = 0; i < verts.size(); ++i) {
-                const float h = measured.verts[i];
+                const float h = real.verts[i];
                 const float unfitted = ube.Height(verts[i]);
                 maxOffset = std::max(maxOffset, offsets[i].length());
                 verts[i] += offsets[i];
@@ -628,6 +637,7 @@ namespace {
                 before += std::fabs(unfitted - h);
                 const float fitted = ube.Height(verts[i]);
                 after += std::isnan(fitted) ? 0.0 : std::fabs(fitted - h);
+                if (h > 0.0f && fitted < 0.0f) ++under;
             }
             // poke: points inside the triangles (a 1/5 barycentric grid, other points than the fit's) less than
             // fadeStart above the vanilla head that end up under the UBE skin.
@@ -647,8 +657,8 @@ namespace {
                     }
                 }
             }
-            std::printf("%-40s %7zu %7zu %12.4f %12.4f %10.4f  poke %zu/%zu  fit %.1f ms\n", s->name.get().c_str(), verts.size(),
-                        n, n ? before / n : 0.0, n ? after / n : 0.0, maxOffset, poked, above, fitMs);
+            std::printf("%-40s %7zu %7zu %12.4f %12.4f %10.4f  under %zu  poke %zu/%zu  fit %.1f ms\n", s->name.get().c_str(),
+                        verts.size(), n, n ? before / n : 0.0, n ? after / n : 0.0, maxOffset, under, poked, above, fitMs);
             SetHeadBoneVerts(part, s, verts);
         }
         if (part.Save(a.positional[3]) != 0) throw std::runtime_error("cannot save " + a.positional[3]);

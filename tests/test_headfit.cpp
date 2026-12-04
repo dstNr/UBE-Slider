@@ -231,6 +231,30 @@ TEST(FitPart_SmoothEvensOutTheFitAtAnEarAndStaysOutside) {
     for (std::size_t i = 0; i < hair.verts.size(); ++i) CHECK(ube.Height(hair.verts[i] + offsets[i]) > -0.01f);
 }
 
+TEST(FitPart_EvenHeadsDrapeHairOverAnEarAndKeepItOffTheSkull) {
+    // As above, the UBE head has an ear the vanilla head lacks. Fitted per point, hair takes the ear's shape (in game:
+    // crumpled hair at the ears, seen from the front). On evened heads it stays smoother; the real skin guards the
+    // skull, the ear may stand through the hair.
+    const auto skull = SphereMesh(10.0f, 48, 96);
+    const auto ear = SphereMesh(1.5f, 16, 32);
+    Mesh head = skull;
+    for (const auto& v : ear.verts) head.verts.push_back(v + Vector3(10.3f, 0.0f, 0.0f));
+    for (const auto& t : ear.tris) {
+        head.tris.emplace_back(static_cast<std::uint16_t>(t.p1 + skull.verts.size()), static_cast<std::uint16_t>(t.p2 + skull.verts.size()),
+                               static_cast<std::uint16_t>(t.p3 + skull.verts.size()));
+    }
+    const HeadSurface vanilla(skull.verts, skull.tris), ube(head.verts, head.tris);
+    const HeadSurface vanillaEven(EvenHead(skull.verts, skull.tris), skull.tris), ubeEven(EvenHead(head.verts, head.tris), head.tris);
+    const auto hair = Patch(11.0f, 25, 0.35f);
+    const float perPoint = Roughness(hair.verts, hair.tris, FitPart(ube, MeasurePart(vanilla, hair.verts, hair.tris), hair.verts, 2.0f, 6.0f));
+    const auto offsets = FitPart(ubeEven, MeasurePart(vanillaEven, hair.verts, hair.tris), hair.verts, 2.0f, 6.0f, 20, &ube);
+    CHECK(Roughness(hair.verts, hair.tris, offsets) < perPoint * 0.5f);
+    for (std::size_t i = 0; i < hair.verts.size(); ++i) {
+        const auto q = hair.verts[i] + offsets[i];
+        if (Length(q - Vector3(10.3f, 0.0f, 0.0f)) > 4.5f) CHECK(ube.Height(q) > -0.01f);
+    }
+}
+
 TEST(FitLashes_MapsEachSideOntoTheReferenceBox) {
     // Two lash sides; the reference is shifted by (0, 1, -1) and half as deep in y.
     const std::vector<Vector3> lashes{Vector3(1, 0, 0), Vector3(3, 2, 1), Vector3(-1, 0, 0), Vector3(-3, 2, 1)};
