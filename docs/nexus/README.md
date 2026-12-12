@@ -5,10 +5,10 @@ Everything for the Nexus Mods page of **UBE Unbound**. The upload itself is done
 | Field | Value |
 |---|---|
 | Name | UBE Unbound |
-| Version | 0.1.0 (pre-release) |
+| Version | 0.1.0 (early release, may still contain bugs) |
 | Category | Body, Face, and Hair |
 | Adult content | yes (UBE 2.0 itself is marked adult) |
-| Summary | UBE 2.0 body and head for the vanilla races, without a custom race. One RaceMenu slider; 3BA armour, 3BA/CBBE figures, eyes, brows and hair are converted or fitted to UBE automatically. |
+| Summary | Early release. UBE 2.0 body and head for the vanilla races, without a custom race. One RaceMenu slider; 3BA armour, 3BA/CBBE figures, eyes, brows and hair are converted or fitted to UBE automatically. |
 | Description | [description.bbcode](description.bbcode) (paste in the BBCode editor) |
 | Main file | `dist\UBEComp-0.1.0.7z`, built by `package.ps1` |
 | Requirements | SKSE64 (30379), Address Library (32444), RaceMenu (19080), UBE 2.0 (92989), CBBE 3BA (30174), BodySlide and Outfit Studio (201) |
@@ -24,7 +24,7 @@ converted armour and fitted head parts are generated on the user's machine. Stro
 
 ## Changelog
 
-**0.1.0** — first public release.
+**0.1.0** — first public release (early release, may still contain bugs).
 - RaceMenu "UBE Body" slider switches the player between vanilla/3BA and UBE 2.0 without a race change.
 - 3BA armour converted to UBE in the background on first equip (converter v21), or before the game with `ubeconv-cli prebuild`.
 - 3BA/CBBE figure transferred to UBE morphs, optionally for female NPCs of the fixed UBE races.
