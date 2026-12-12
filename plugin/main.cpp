@@ -69,7 +69,10 @@ namespace {
         } else if (m->type == SKSE::MessagingInterface::kPostLoadGame ||
                    m->type == SKSE::MessagingInterface::kNewGame) {
             // TintSwap functions catch their own exceptions.
-            if (m->type == SKSE::MessagingInterface::kNewGame) UBEComp::TintSwap::RestoreMenuSwap();
+            if (m->type == SKSE::MessagingInterface::kNewGame) {
+                UBEComp::TintSwap::RestoreMenuSwap();
+                UBEComp::TintSwap::BeforeLoad();
+            }
             try {
                 UBEComp::BodySwap::ReapplySkin();
             } catch (const std::exception& e) {
@@ -82,10 +85,12 @@ namespace {
                 UBEComp::TintSwap::RegenerateFace();
             }
         } else if (m->type == SKSE::MessagingInterface::kSaveGame) {
-            UBEComp::Eyes::BeforeSave();  // catches its own exceptions
+            // Eyes needs no save window (STATUS.md item 39): the save stores the worn records' FormIDs, not their paths.
+            UBEComp::TintSwap::BeforeSave();
         } else if (m->type == SKSE::MessagingInterface::kPreLoadGame) {
             UBEComp::TintSwap::RestoreMenuSwap();
-            // The save holds the original eye and brow parts; ReapplySkin gives the player the copies again.
+            UBEComp::TintSwap::BeforeLoad();
+            // Records that carry UBE paths get their own back; ReapplySkin writes them again for the loaded player.
             try {
                 UBEComp::Eyes::Reset();
             } catch (...) {

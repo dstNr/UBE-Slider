@@ -10,6 +10,7 @@
 #include <bit>
 #include <cctype>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -37,12 +38,29 @@ namespace UBEComp::Records {
             return file && file->GetFilename() == kUbePlugin;
         }
 
+        // Defined in Skyrim.esm, Update.esm or a DLC.
+        bool BaseGame(const RE::TESForm* f) {
+            static constexpr std::array kFiles{"Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm"};
+            const auto* file = f ? f->GetFile(0) : nullptr;
+            return file && std::ranges::any_of(kFiles, [&](const char* name) { return _stricmp(file->fileName, name) == 0; });
+        }
+
+        // The part may be worn by a mapped race (vanilla or custom).
+        bool ValidForMappedRace(const RE::BGSHeadPart* part) {
+            return part->validRaces &&
+                   std::ranges::any_of(g_map, [&](const auto& m) { return part->validRaces->HasForm(m.first); });
+        }
+
         // Playable head parts with their origin, recorded before PatchHeadParts widens the UBE lists.
         struct MenuPart {
             RE::BGSHeadPart* part;
             bool ubeMade;
         };
         std::vector<MenuPart> g_menuParts;
+        // 2026-11-28: parts of UBE versions from other mods (Kalilies Brows for UBE, LDD UBE brows): their list holds
+        // UBE races only. They count as UBE-made: no mesh swap, no HeadFit, never a leftover. Filled before
+        // PatchHeadParts adds the mapped races to those lists.
+        std::unordered_set<const RE::TESForm*> g_ubeReady;
 
         void RecordMenuParts() {
             std::unordered_map<const RE::BGSListForm*, bool> ubeMadeByList;  // many parts share a list
@@ -57,18 +75,20 @@ namespace UBEComp::Records {
                 return it->second;
             };
             for (auto* hp : RE::TESDataHandler::GetSingleton()->GetFormArray<RE::BGSHeadPart>()) {
+                if (hp && !FromUbePlugin(hp) && ubeMade(hp->validRaces)) g_ubeReady.insert(hp);
                 // Never playable before: Headpart Whitelist and NPC-only parts stay hidden.
                 if (hp && hp->flags.all(RE::BGSHeadPart::Flag::kPlayable)) g_menuParts.push_back({hp, ubeMade(hp->validRaces)});
             }
             const auto ube = std::ranges::count_if(g_menuParts, &MenuPart::ubeMade);
-            logger::info("Records: {} playable head parts, {} of them UBE-made", g_menuParts.size(), ube);
+            logger::info("Records: {} playable head parts, {} of them UBE-made, {} UBE versions from other plugins",
+                         g_menuParts.size(), ube, g_ubeReady.size());
         }
 
         // UBE head parts list only UBE races as valid; add the mapped races.
         void PatchHeadParts() {
             std::size_t added = 0;
             for (auto* hp : RE::TESDataHandler::GetSingleton()->GetFormArray<RE::BGSHeadPart>()) {
-                if (!FromUbePlugin(hp) || !hp->validRaces) continue;
+                if (!(FromUbePlugin(hp) || g_ubeReady.contains(hp)) || !hp->validRaces) continue;
                 for (const auto& [vanilla, ube] : g_map) {
                     if (hp->validRaces->HasForm(ube) && !hp->validRaces->HasForm(vanilla)) {
                         hp->validRaces->AddForm(vanilla);
@@ -107,6 +127,46 @@ namespace UBEComp::Records {
                     if (hasUbe && !hasVanilla) aa->additionalRaces.push_back(vanilla);
                 }
             }
+        }
+
+        // RCS (UBE-*.json) gives the UBE races vanilla armor races and checks addons against them: an addon naming UBE
+        // races only renders nothing on UBE actors, e.g. UBE's SOS schlong. Such addons outside the UBE skin get the
+        // vanilla counterparts (Logic::VanillaRacesFor), except where another addon of the same armor is valid for that
+        // race: that one stays the vanilla actors' variant.
+        void PatchUbeOnlyAddons() {
+            std::vector<RE::TESRace*> vanillas;
+            for (const auto& [ube, vanilla] : g_vanilla) vanillas.push_back(vanilla);
+            const auto inSkin = [](const RE::TESObjectARMA* aa) {
+                return std::ranges::find(g_skin->armorAddons, aa) != g_skin->armorAddons.end();
+            };
+            std::unordered_map<RE::TESObjectARMA*, std::vector<RE::TESRace*>> siblings;  // addon -> races taken
+            for (auto* armor : RE::TESDataHandler::GetSingleton()->GetFormArray<RE::TESObjectARMO>()) {
+                if (!armor || armor == g_skin) continue;
+                for (auto* aa : armor->armorAddons) {
+                    if (!aa || inSkin(aa) || !IsUbeAddon(aa)) continue;
+                    auto& taken = siblings[aa];
+                    for (auto* other : armor->armorAddons) {
+                        if (!other || other == aa) continue;
+                        for (auto* vanilla : vanillas) {
+                            if (other->IsValidRace(vanilla) && std::ranges::find(taken, vanilla) == taken.end())
+                                taken.push_back(vanilla);
+                        }
+                    }
+                }
+            }
+            const std::function<RE::TESRace*(const RE::TESRace*)> vanillaFor = [](const RE::TESRace* r) { return VanillaFor(r); };
+            std::size_t patched = 0;
+            for (auto& [aa, taken] : siblings) {
+                std::vector<RE::TESRace*> named(aa->additionalRaces.begin(), aa->additionalRaces.end());
+                if (aa->race) named.insert(named.begin(), aa->race);
+                const auto add = Logic::VanillaRacesFor<RE::TESRace>(named, vanillaFor, taken);
+                if (add.empty()) continue;
+                for (auto* race : add) aa->additionalRaces.push_back(race);
+                ++patched;
+                logger::info("Records: {} ({:08X}) names UBE races only, {} vanilla races added", aa->GetFormEditorID(),
+                             aa->GetFormID(), add.size());
+            }
+            logger::info("Records: {} UBE-only addons opened to their vanilla races", patched);
         }
 
         // UBE's skin addons have no first-person models: in first person nothing is drawn. Take those of the vanilla
@@ -215,6 +275,7 @@ namespace UBEComp::Records {
         PatchHeadParts();
         FlagFemaleDefaults();
         PatchSkinAddons();
+        PatchUbeOnlyAddons();
         PatchFirstPerson();
         g_enabled = true;
         return true;
@@ -244,7 +305,7 @@ namespace UBEComp::Records {
         logger::info("Records: RaceMenu lists for UBE {}, {} head parts hidden", ube ? "on" : "off", hidden);
     }
 
-    bool UbeMade(const RE::BGSHeadPart* part) { return FromUbePlugin(part); }
+    bool UbeMade(const RE::TESForm* form) { return FromUbePlugin(form) || g_ubeReady.contains(form); }
 
     RE::BGSHeadPart* UbeDefaultPart(RE::TESRace* ube, RE::SEX sex, RE::BGSHeadPart::HeadPartType type) {
         if (!ube || sex >= RE::SEX::kTotal) return nullptr;
@@ -286,16 +347,43 @@ namespace UBEComp::Records {
     std::vector<RE::BGSHeadPart*> ForeignParts(RE::BGSHeadPart::HeadPartType type) {
         std::vector<RE::BGSHeadPart*> out;
         for (const auto& [part, ubeMade] : g_menuParts) {
-            if (ubeMade || part->type.get() != type || !part->validRaces) continue;
-            // Base-game parts are excluded: UBE has its own versions, and they would hit every NPC without FaceGen.
-            const auto* file = part->GetFile(0);
-            if (file) {
-                static constexpr std::array baseGame{"Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm"};
-                if (std::ranges::any_of(baseGame, [&](const char* f) { return _stricmp(file->fileName, f) == 0; })) continue;
-            }
-            const bool vanilla = std::ranges::any_of(g_map, [&](const auto& m) { return part->validRaces->HasForm(m.first); });
-            if (vanilla) out.push_back(part);
+            if (part->type.get() != type) continue;
+            // Base-game parts are excluded (Logic::CandidateSet): UBE has its own versions, and they would hit every NPC
+            // without FaceGen.
+            const Logic::PartOrigin origin{ubeMade, BaseGame(part), true, ValidForMappedRace(part), false};
+            if (Logic::CandidateSet(origin) == Logic::PartSet::kForeign) out.push_back(part);
         }
+        return out;
+    }
+
+    std::vector<RE::BGSHeadPart*> BaseGameParts(RE::BGSHeadPart::HeadPartType type) {
+        // The default parts of `type` of every vanilla race (by name, both sexes): most generic NPCs wear them.
+        std::unordered_set<const RE::BGSHeadPart*> defaults;
+        for (const auto& m : g_map) {
+            if (!Logic::UbeRaceEditorId(m.first->GetFormEditorID())) continue;
+            for (const auto* face : m.first->faceRelatedData) {
+                if (!face || !face->headParts) continue;
+                for (const auto* part : *face->headParts)
+                    if (part && part->type.get() == type) defaults.insert(part);
+            }
+        }
+        std::vector<RE::BGSHeadPart*> out;
+        std::size_t excluded = 0;
+        for (auto* part : RE::TESDataHandler::GetSingleton()->GetFormArray<RE::BGSHeadPart>()) {
+            if (!part || part->type.get() != type) continue;
+            const Logic::PartOrigin origin{UbeMade(part), BaseGame(part), part->flags.all(RE::BGSHeadPart::Flag::kPlayable),
+                                           ValidForMappedRace(part), defaults.contains(part)};
+            const auto set = Logic::CandidateSet(origin);
+            if (set == Logic::PartSet::kBaseGame) {
+                out.push_back(part);
+            } else if (origin.baseGame && origin.vanillaRaceDefault && origin.validForMappedRace && !origin.ubeMade) {
+                logger::info("Records: {} ({:08X}) is a vanilla race default, never written", part->formEditorID.c_str(),
+                             part->GetFormID());
+                ++excluded;
+            }
+        }
+        logger::info("Records: {} base-game head parts of type {} are candidates, {} vanilla race defaults left out",
+                     out.size(), static_cast<int>(type), excluded);
         return out;
     }
 

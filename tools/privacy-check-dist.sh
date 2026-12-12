@@ -9,7 +9,7 @@ pat="$(printf '%s' "$name" | tr -s ' ' '|')"
 grep -r -a -i -l -E "$pat" "$dir"; rc=$?
 [ "$rc" -eq 1 ] || { echo "REFUSED: name found in package (rc=$rc)"; exit 1; }
 # UTF-16 strings in the DLL (resources, wide literals): dropping the NUL bytes turns them into plain ASCII
-list="$(find "$dir" -name '*.dll' -print)" || { echo "REFUSED: find failed"; exit 1; }
+list="$(find "$dir" \( -name '*.dll' -o -name '*.exe' \) -print)" || { echo "REFUSED: find failed"; exit 1; }
 [ -n "$list" ] || { echo "REFUSED: no DLL in package"; exit 1; }
 printf '%s\n' "$list" | while IFS= read -r f; do
   [ -r "$f" ] || { echo "REFUSED: unreadable $f"; exit 1; }

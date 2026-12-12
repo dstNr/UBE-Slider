@@ -1,0 +1,53 @@
+[center][size=6][b]UBE Slider[/b][/size]
+[size=3]UBE 2.0 body and head for the vanilla races, without a custom race[/size][/center]
+
+[color=#ffcc00][b]Early release:[/b] UBE Slider is new and may still contain bugs. Keep a save from before you install it, and please report problems in the Bugs tab with your UBEComp.log attached.[/color]
+
+[size=4][b]What it does[/b][/size]
+UBE Slider is a native SKSE plugin that lets the [url=https://www.nexusmods.com/skyrimspecialedition/mods/92989]UBE 2.0[/url] body and head work with the vanilla races, with custom races built on them, and with 3BA armour that was never converted for UBE.
+
+[list]
+[*][b]One RaceMenu slider.[/b] Set [i]"UBE Body"[/i] (Body category) to 1 for UBE or 0 for vanilla/3BA. Your character stays in her real race, so quests, racial powers, vampirism and dialogue checks see a normal Nord, Breton or Elf. Skin, head, tints and body switch to UBE 2.0. The setting is saved with the game.
+[*][b]Automatic 3BA → UBE armour.[/b] A hand-made UBE conversion is used when one is installed. Otherwise 3BA armour is converted to UBE in the background on first equip and cached in [i]meshes\!UBEGen[/i]. Optional offline prebuild with the included [i]tools\ubeconv-cli.exe[/i].
+[*][b]Automatic figure transfer.[/b] Your 3BA/CBBE body shape (OBody, RaceMenu, BodySlide presets) is turned into UBE morphs within about a second. Optional for female NPCs of the fixed UBE races.
+[*][b]Eyes, brows and head parts from vanilla mods.[/b] Eye and brow mods made for the vanilla head get the UBE meshes and expression TRIs. Hair, hairlines, scars and other parts are fitted onto the UBE head; hair lies smooth around the ears.
+[*][b]Custom races.[/b] Playable races whose MorphRace is a vanilla race get the matching UBE race automatically; others can be mapped in the INI.
+[/list]
+
+[size=4][b]Requirements[/b][/size]
+[list]
+[*]Skyrim SE/AE (target 1.6.1170, also 1.7.104 via Address Library)
+[*][url=https://www.nexusmods.com/skyrimspecialedition/mods/30379]SKSE64[/url]
+[*][url=https://www.nexusmods.com/skyrimspecialedition/mods/32444]Address Library for SKSE Plugins[/url]
+[*][url=https://www.nexusmods.com/skyrimspecialedition/mods/19080]RaceMenu[/url] (on AE keep RaceMenu's skee64.dll, UBE's installer only ships one for 1.5.97)
+[*][url=https://www.nexusmods.com/skyrimspecialedition/mods/92989]UBE 2.0[/url] with its BodySlide conversion references ([i]3BA to UBE 2.0[/i], Miscellaneous files)
+[*][url=https://www.nexusmods.com/skyrimspecialedition/mods/30174]CBBE 3BA[/url] and [url=https://www.nexusmods.com/skyrimspecialedition/mods/201]BodySlide and Outfit Studio[/url]
+[/list]
+[b]BodySlide:[/b] build the UBE body with [b]Zeroed Sliders[/b] and [b]Build Morphs[/b] ticked.
+
+[size=4][b]Installation[/b][/size]
+Install with your mod manager and enable [i]UBEComp.esp[/i]. Settings are in [i]SKSE\Plugins\UBEComp.ini[/i]; delete a line to get its default. The files keep the technical name [i]UBEComp[/i] so saves stay compatible.
+
+[b]Uninstall:[/b] set the "UBE Body" slider to 0 and save first. Generated meshes live in [i]meshes\!UBEGen[/i] (MO2 Overwrite or Data); delete that folder at any time to force a fresh conversion.
+
+[size=4][b]Known limits[/b][/size]
+[list]
+[*]The RaceMenu toggle and HeadFit are player-only. Female NPCs of a fixed UBE race get UBE armour and figure transfer; vanilla-race NPCs are untouched.
+[*]CBBE family only, no UNP. Source meshes for conversion must be loose files, not in BSAs.
+[*]Physics hair (SMP/skinned hair) is not fitted to the UBE head.
+[*]A body shape baked into the 3BA .nif (BodySlide preset instead of Zeroed Sliders) cannot be transferred.
+[*]On SE 1.5.97 face tints and the RaceMenu head part and tint lists stay vanilla.
+[*]With Devious Devices NG the toggle is disabled and UBE is switched off on load.
+[/list]
+Logs: [i]Documents\My Games\Skyrim Special Edition\SKSE\UBEComp.log[/i]. Please attach it to bug reports.
+
+[size=4][b]Source and licence[/b][/size]
+GPL-3.0. Source code: [url=https://github.com/dstNr/UBE-Slider]github.com/dstNr/UBE-Slider[/url]
+
+[size=4][b]Credits[/b][/size]
+[list]
+[*]johnybungalow1 and lowresOutis for UBE 2.0
+[*]Acro for CBBE 3BA, ousnius for BodySlide and [url=https://github.com/ousnius/nifly]nifly[/url] (GPL-3.0)
+[*]The [url=https://github.com/alandtse/CommonLibSSE-NG]CommonLibSSE-NG[/url] team, the SKSE team, meh321 for Address Library, Expired for RaceMenu
+[*]nanoflann (BSD), tinyxml2 (zlib), SimpleIni (MIT)
+[/list]

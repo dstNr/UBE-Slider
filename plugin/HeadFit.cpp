@@ -32,6 +32,9 @@ namespace UBEComp::HeadFit {
             std::vector<nifly::Triangle> ubeTris;  // the UBE reference head's, shared by the player's UBE head
             ubeconv::PointIndex ube;               // the UBE reference head, for the space check
             ubeconv::HeadSurface ubeRef;           // the same, unmorphed surface for FitPartMorphed
+            // Both heads evened out (ubeconv::EvenHead): hair is measured and fitted on them, so it does not take the
+            // shape of the ears.
+            std::optional<ubeconv::HeadSurface> vanillaEven, ubeRefEven;
             // Main thread only. A Job reads the PartHeights it points to on the ticker thread; entries are never erased.
             bool checked = false;  // the player's UBE head was compared with `ube`
             std::unordered_map<std::string, std::optional<ubeconv::PartHeights>> parts;  // "part nif|vertex count" -> Measure
@@ -95,9 +98,10 @@ namespace UBEComp::HeadFit {
         // The part's nif shape with `count` vertices as made for the vanilla head: the heights it keeps over the UBE head.
         // Morphs move a part with its head, so the nif holds the heights it was made for. nullopt (logged once) if the
         // nif has no such shape.
-        const std::optional<ubeconv::PartHeights>& Measure(Fit& fit, const RE::BGSHeadPart* part, std::uint32_t count) {
+        // `even`: measured over the evened vanilla head, for hair.
+        const std::optional<ubeconv::PartHeights>& Measure(Fit& fit, const RE::BGSHeadPart* part, std::uint32_t count, bool even) {
             const auto path = Logic::NormalizeMeshPath(part->model.c_str());
-            auto [it, added] = fit.parts.try_emplace(path + "|" + std::to_string(count));
+            auto [it, added] = fit.parts.try_emplace(path + "|" + std::to_string(count) + (even ? "|even" : ""));
             if (!added) return it->second;
             nifly::NifFile nif;
             std::string error = std::format("no triangle shape skinned to the head bone with {} vertices", count);
@@ -106,7 +110,7 @@ namespace UBEComp::HeadFit {
                     const auto verts = ubeconv::HeadBoneVerts(nif, shape);
                     std::vector<nifly::Triangle> tris;
                     if (verts.size() != count || !shape->GetTriangles(tris)) continue;
-                    it->second = ubeconv::MeasurePart(fit.vanilla, verts, tris);
+                    it->second = ubeconv::MeasurePart(even ? *fit.vanillaEven : fit.vanilla, verts, tris);
                     return;
                 }
             };
@@ -217,6 +221,7 @@ namespace UBEComp::HeadFit {
                 std::vector<RE::NiPoint3> base;                  // FOD without our offset
                 std::vector<RE::NiPoint3> offset;                // shape space, the result
                 std::vector<ubeconv::HeadBinding> bind;          // the fitted vertices bound to the head
+                int smooth = 0;  // ubeconv::FitPart rounds: [HeadFit] iHairSmooth for hair and misc parts, 0 for brows and scars
             };
             std::vector<Part> parts;
             bool failed = false;
@@ -404,8 +409,10 @@ namespace UBEComp::HeadFit {
         void Tick() {
             g_queued = false;
             try {
-                DiagFaces();  // DIAG
-                if (Eyes::Poll()) BodySwap::Rebuild3D();  // a part chosen in RaceMenu takes its UBE-mesh copy
+                if (State::GetSettings().diag) DiagFaces();  // DIAG
+                // A part chosen in RaceMenu goes on the UBE mesh; a CharGen preset's face texture set takes its UBE
+                // counterpart (STATUS.md item 39). One rebuild for both (no short-circuit).
+                if (Eyes::Poll() | BodySwap::PollFaceTexture()) BodySwap::Rebuild3D();
                 auto* ui = RE::UI::GetSingleton();
                 const bool wasMenu = g_raceMenu;  // DIAG
                 g_raceMenu = ui && ui->IsMenuOpen(RE::RaceSexMenu::MENU_NAME);
@@ -447,7 +454,10 @@ namespace UBEComp::HeadFit {
                     }
                     // Female facial hair is lashes: placed on UBE's lashes, the vanilla head has closed lids.
                     const bool lashes = type == RE::BGSHeadPart::HeadPartType::kFacialHair && !head->lashes.empty();
-                    const auto* measured = lashes ? nullptr : &Measure(*fit, it->second, fod->vertexCount);
+                    // Brows and scars lie on the skin and keep exact heights; hair is evened out (crumples at the ears).
+                    const bool onSkin = type == RE::BGSHeadPart::HeadPartType::kEyebrows || type == RE::BGSHeadPart::HeadPartType::kScar;
+                    const int smooth = onSkin ? 0 : State::GetSettings().headFitHairSmooth;
+                    const auto* measured = lashes ? nullptr : &Measure(*fit, it->second, fod->vertexCount, smooth > 0);
                     if (measured && !*measured) continue;
                     seen.insert(geo);
                     auto sum = Checksum(fod->vertexData, fod->vertexCount);
@@ -484,7 +494,7 @@ namespace UBEComp::HeadFit {
                                 dOwn += own.Length(), dHead += m.Length(), dBoth += both.length();
                                 if (own.Length() > 1e-4f && m.Length() > 1e-4f) dCos += own.Dot(m) / (own.Length() * m.Length()), ++dN;
                             }
-                            if (g_raceMenu && g_diagLines < 300) {  // DIAG
+                            if (State::GetSettings().diag && g_raceMenu && g_diagLines < 300) {  // DIAG
                                 ++g_diagLines;
                                 const double n = static_cast<double>(base.size());
                                 logger::info("DIAG {} held={} baseSubtracted={} own {:.3f} head {:.3f} both {:.3f} cos {:.2f}",
@@ -501,7 +511,7 @@ namespace UBEComp::HeadFit {
                         UpdateModelFace(geo);
                     }
                     if (!prev || !g_raceMenu) {
-                        job->parts.push_back({geo, fod->vertexData, sum, *toBone, measured ? &**measured : nullptr, std::move(base), {}, {}});
+                        job->parts.push_back({geo, fod->vertexData, sum, *toBone, measured ? &**measured : nullptr, std::move(base), {}, {}, smooth});
                     }
                 }
                 std::erase_if(g_done, [&](const auto& e) { return !seen.contains(e.first); });
@@ -526,10 +536,22 @@ namespace UBEComp::HeadFit {
         void Compute(Job& job) {
             try {
                 const ubeconv::HeadSurface ube(*job.headVerts, job.fit->ubeTris);
+                std::optional<ubeconv::HeadSurface> ubeEven;
+                if (std::ranges::any_of(job.parts, [](const auto& p) { return p.measured && p.smooth > 0; })) {
+                    // The evened reference plus the player's morphs: evening the morphed head itself takes about half a second.
+                    const auto& ref = job.fit->ubeRef.Points();
+                    const auto& even = job.fit->ubeRefEven->Points();
+                    std::vector<ubeconv::Vector3> verts(job.headVerts->size());
+                    for (std::size_t i = 0; i < verts.size(); ++i) verts[i] = even[i] + ((*job.headVerts)[i] - ref[i]);
+                    ubeEven.emplace(std::move(verts), job.fit->ubeTris);
+                }
                 for (auto& part : job.parts) {
                     const auto verts = HeadBone(part.toBone, part.base.data(), part.base.size());
-                    const auto fit = part.measured ? ubeconv::FitPartMorphed(job.fit->ubeRef, ube, *part.measured, verts, job.fadeStart, job.fadeEnd)
-                                                   : ubeconv::FitLashes(verts, job.head.lashes);
+                    const bool even = part.smooth > 0;
+                    const auto fit = !part.measured ? ubeconv::FitLashes(verts, job.head.lashes)
+                                     : even ? ubeconv::FitPartMorphed(*job.fit->ubeRefEven, *ubeEven, *part.measured, verts, job.fadeStart,
+                                                                      job.fadeEnd, part.smooth, &ube)
+                                            : ubeconv::FitPartMorphed(job.fit->ubeRef, ube, *part.measured, verts, job.fadeStart, job.fadeEnd, 0);
                     const auto toShape = part.toBone.Invert();
                     part.offset.resize(fit.size());
                     part.bind.resize(fit.size());
@@ -652,8 +674,13 @@ namespace UBEComp::HeadFit {
                 const auto build = [&] {
                     fit.reset(new Fit{ubeconv::HeadSurface(std::move(vanillaHead->verts), vanillaHead->tris), ubeHead->tris,
                                       ubeconv::PointIndex(ubeHead->verts), ubeconv::HeadSurface(std::move(ubeHead->verts), ubeHead->tris)});
+                    fit->vanillaEven.emplace(ubeconv::EvenHead(fit->vanilla.Points(), fit->vanilla.Triangles()), fit->vanilla.Triangles());
+                    fit->ubeRefEven.emplace(ubeconv::EvenHead(fit->ubeRef.Points(), fit->ubeRef.Triangles()), fit->ubeRef.Triangles());
                 };
-                if (vanillaHead && ubeHead && !Guarded(build, error)) logger::error("HeadFit: {}: {}", key, error);
+                if (vanillaHead && ubeHead && !Guarded(build, error)) {
+                    logger::error("HeadFit: {}: {}", key, error);
+                    fit.reset();  // a half-built fit (without the evened heads) is not used
+                }
                 it = byPair.emplace(key, std::move(fit)).first;
             }
             if (it->second) g_fits.emplace(vanilla, it->second);

@@ -137,6 +137,96 @@ TEST(FitPartMorphed_FollowsSidewaysHeadMoves) {
     for (std::size_t i = 0; i < part.size(); ++i) CHECK(std::fabs((own[i] + withOwn[i]).x - (turn(part[i]).x + 0.3f)) < 0.02f);
 }
 
+namespace {
+    // Largest change of the offset along an edge of the part, per unit of edge length: a zigzag hair edge is large.
+    float Roughness(const std::vector<Vector3>& verts, const std::vector<nifly::Triangle>& tris, const std::vector<Vector3>& offsets) {
+        float worst = 0.0f;
+        for (const auto& t : tris) {
+            for (const auto& [a, b] : {std::pair{t.p1, t.p2}, std::pair{t.p2, t.p3}, std::pair{t.p3, t.p1}}) {
+                worst = std::max(worst, Length(offsets[a] - offsets[b]) / Length(verts[a] - verts[b]));
+            }
+        }
+        return worst;
+    }
+
+    // Grid patch of n x n vertices at radius r around +x, spanning +-span rad up/down and sideways.
+    Mesh Patch(float r, int n, float span) {
+        Mesh m;
+        for (int i = 0; i < n; ++i) {
+            for (int j = 0; j < n; ++j) {
+                const float a = -span + 2 * span * i / (n - 1), b = -span + 2 * span * j / (n - 1);
+                m.verts.emplace_back(r * std::cos(a) * std::cos(b), r * std::cos(a) * std::sin(b), r * std::sin(a));
+            }
+        }
+        const auto at = [n](int i, int j) { return static_cast<std::uint16_t>(i * n + j); };
+        for (int i = 0; i + 1 < n; ++i) {
+            for (int j = 0; j + 1 < n; ++j) {
+                m.tris.emplace_back(at(i, j), at(i + 1, j), at(i + 1, j + 1));
+                m.tris.emplace_back(at(i, j), at(i + 1, j + 1), at(i, j + 1));
+            }
+        }
+        return m;
+    }
+}  // namespace
+
+TEST(SmoothOffsets_EvensOutAZigzagAndKeepsAnEvenMove) {
+    const auto strip = Patch(10.0f, 12, 0.3f);
+    std::vector<Vector3> zigzag(strip.verts.size());
+    for (std::size_t i = 0; i < zigzag.size(); ++i) zigzag[i] = Vector3(i % 2 ? 1.0f : 0.0f, 0.0f, 0.0f);
+    const float before = Roughness(strip.verts, strip.tris, zigzag);
+    SmoothOffsets(strip.tris, zigzag, 10);
+    CHECK(Roughness(strip.verts, strip.tris, zigzag) < before * 0.2f);
+    std::vector<Vector3> even(strip.verts.size(), Vector3(0.0f, 0.0f, 1.0f));
+    SmoothOffsets(strip.tris, even, 10);
+    for (const auto& d : even) CHECK(Length(d - Vector3(0.0f, 0.0f, 1.0f)) < 1e-5f);
+}
+
+TEST(FitPart_SmoothEvensOutTheFitAtAnEarAndStaysOutside) {
+    // The UBE head has an ear (a small sphere) where the vanilla head has none. Hair 1 above the vanilla head hugs
+    // the ear vertex by vertex: the closest skin jumps between ear and skull, the hair edge zigzags (in game: hair
+    // around the ears). Smoothed, it moves evenly and still stays outside the skin.
+    const auto skull = SphereMesh(10.0f, 48, 96);
+    const auto ear = SphereMesh(1.5f, 16, 32);
+    Mesh head = skull;
+    for (const auto& v : ear.verts) head.verts.push_back(v + Vector3(10.3f, 0.0f, 0.0f));
+    for (const auto& t : ear.tris) {
+        head.tris.emplace_back(static_cast<std::uint16_t>(t.p1 + skull.verts.size()), static_cast<std::uint16_t>(t.p2 + skull.verts.size()),
+                               static_cast<std::uint16_t>(t.p3 + skull.verts.size()));
+    }
+    const HeadSurface vanilla(skull.verts, skull.tris);
+    const HeadSurface ube(head.verts, head.tris);
+    const auto hair = Patch(11.0f, 25, 0.35f);
+    const auto measured = MeasurePart(vanilla, hair.verts, hair.tris);
+    const float raw = Roughness(hair.verts, hair.tris, FitPart(ube, measured, hair.verts, 2.0f, 6.0f));
+    const auto offsets = FitPart(ube, measured, hair.verts, 2.0f, 6.0f, 20);
+    CHECK(Roughness(hair.verts, hair.tris, offsets) < raw * 0.5f);
+    for (std::size_t i = 0; i < hair.verts.size(); ++i) CHECK(ube.Height(hair.verts[i] + offsets[i]) > -0.01f);
+}
+
+TEST(FitPart_EvenHeadsDrapeHairOverAnEarAndKeepItOffTheSkull) {
+    // As above, the UBE head has an ear the vanilla head lacks. Fitted per point, hair takes the ear's shape (in game:
+    // crumpled hair at the ears, seen from the front). On evened heads it stays smoother; the real skin guards the
+    // skull, the ear may stand through the hair.
+    const auto skull = SphereMesh(10.0f, 48, 96);
+    const auto ear = SphereMesh(1.5f, 16, 32);
+    Mesh head = skull;
+    for (const auto& v : ear.verts) head.verts.push_back(v + Vector3(10.3f, 0.0f, 0.0f));
+    for (const auto& t : ear.tris) {
+        head.tris.emplace_back(static_cast<std::uint16_t>(t.p1 + skull.verts.size()), static_cast<std::uint16_t>(t.p2 + skull.verts.size()),
+                               static_cast<std::uint16_t>(t.p3 + skull.verts.size()));
+    }
+    const HeadSurface vanilla(skull.verts, skull.tris), ube(head.verts, head.tris);
+    const HeadSurface vanillaEven(EvenHead(skull.verts, skull.tris), skull.tris), ubeEven(EvenHead(head.verts, head.tris), head.tris);
+    const auto hair = Patch(11.0f, 25, 0.35f);
+    const float perPoint = Roughness(hair.verts, hair.tris, FitPart(ube, MeasurePart(vanilla, hair.verts, hair.tris), hair.verts, 2.0f, 6.0f));
+    const auto offsets = FitPart(ubeEven, MeasurePart(vanillaEven, hair.verts, hair.tris), hair.verts, 2.0f, 6.0f, 20, &ube);
+    CHECK(Roughness(hair.verts, hair.tris, offsets) < perPoint * 0.5f);
+    for (std::size_t i = 0; i < hair.verts.size(); ++i) {
+        const auto q = hair.verts[i] + offsets[i];
+        if (Length(q - Vector3(10.3f, 0.0f, 0.0f)) > 4.5f) CHECK(ube.Height(q) > -0.01f);
+    }
+}
+
 TEST(FitLashes_MapsEachSideOntoTheReferenceBox) {
     // Two lash sides; the reference is shifted by (0, 1, -1) and half as deep in y.
     const std::vector<Vector3> lashes{Vector3(1, 0, 0), Vector3(3, 2, 1), Vector3(-1, 0, 0), Vector3(-3, 2, 1)};

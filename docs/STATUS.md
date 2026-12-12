@@ -646,6 +646,8 @@ bestätigt markiert ist.
   Vertexzahl, und `live` steigt im Dialog über 0. Bei der Spielerin zeigt die Brauen-Zeile die Kopie (andere FormID,
   UBE-Mesh) und ebenfalls `live` > 0.
 - Einbau vor Start 5 freigegeben (Vorgabe des Nutzers: erst alles bauen, Tests danach), nur mit dem Ja des Nutzers.
+- Die Kopien sind durch Punkt 39 ersetzt (Branch `fix/ds-presets`): Ein CharGen-Preset kann keine FF-FormID speichern.
+  Der getragene Record trägt jetzt selbst die UBE-Pfade, solange die Spielerin ihn trägt.
 
 ### 33. Loch im Schritt bei Rüstungen mit vollem 3BA-Körper (eingebaut 2026-11-06, im Spiel ungetestet)
 
@@ -730,6 +732,260 @@ bestätigt markiert ist.
   - UBE an, im Menü die Rasse wechseln (eigene Rasse und eine Vanilla-Rasse), das Menü dreimal schließen und wieder öffnen.
   - Erwartet: kein Absturz und die neue Warnzeile im Log.
   - Gegenprobe: Speichern und Laden, dann RaceMenu öffnen.
+
+### 37. TintSwap ordnet Tint-Masken nach Index statt nach Inhalt zu (eingebaut, im Spiel ungetestet)
+
+- Anlass: Lauf 12 (2026-11-06), dunkler Rand an der Nase und einmal eine große schwarze Fläche. Die Diagnose fand drei
+  Fehler in TintSwap, die unabhängig vom Rand bestehen:
+  - a) Index ist nicht Inhalt. Derselbe TintLayer-Index trägt in der UBE-Rasse ein anderes Motiv. Nord 70/73/74
+    (`BothiahTattoo_01`, `BlackBloodTattoo_01/02`, ohne Maskentyp) landeten auf `!COR\Warpaints\Warpaint_Female_16-18`
+    (Typ Paint, mit Brauen-, Lid- und Nasenformen). `MoveMasks` verschob nur nach Index.
+    - Schlimmer bei anderen Rassen: Alle UBE-Rassen nummerieren wie Nord (Hautton 24, Lippen 31, Kinn 34, Hals 35).
+      Breton nutzt 16–27, Imperial und die Elfen sind verschoben, Redguard teilt keinen Index. Nach Index landeten
+      Schichten auf einem anderen Maskentyp, z. B. Imperial-Lippen (34) auf der COR-Kinnmaske.
+    - Die eingebaute DLL legte das Breton-Kinn (26) auf die COR-Maske für die obere Lidschattenzone (26). Das könnte den
+      lidförmigen Schlitz in Lauf 12, Bild 180703 (erstes Bild nach dem Wechsel zu Breton) erklären: zweiter Kandidat
+      neben der KL-Narbe.
+  - b) Seit e158431 (Punkt 36) zeigt RaceMenu fast immer die Vanilla-Assets, weil die Tint-Liste eines Spielstands
+    für die Vanilla-Rasse gebaut ist. Eine Tint-Änderung im Menü legte ein Vanilla-Asset (Vanilla-UV) auf den UBE-Kopf,
+    und bis zum nächsten Laden oder Rassenwechsel ordnete nichts neu zu.
+  - c) RaceMenu schreibt mit `LoadTints` (`OnGameReload`, jedes `On3DLoaded` bei geschlossenem Menü) Pfade per
+    `SetNthTintMaskTexturePath` durch den Masken-Zeiger. Nach dem Umhängen ist das das `TintAsset::file` der Rasse,
+    die Änderung trifft also die Rassendaten (Engine-Notizen §4). Ob das in Lauf 12 passiert ist, zeigt kein Log.
+- Änderungen (`plugin/TintSwap.cpp`, `Logic::PlanTintMoves`, `Logic::RewrittenAssets`):
+  - Diagnose (ff8a644): `DumpMasks` schreibt je Maske Index, Typ, Alpha, Farbe, Textur und Besitzer (`vanilla[k]`,
+    `ube[k]` oder `foreign`). Alpha > 0 auf Info-Ebene, der Rest auf Debug. Aufgerufen nach jedem Umhängen, beim
+    Öffnen und Schließen von RaceMenu und vor dem Umhängen nach dem Laden. Beim Laden der Spieldaten (kDataLoaded)
+    merkt sich TintSwap die
+    Pfade aller Tint-Assets der zugeordneten Rassen (Vanilla und UBE, beide Geschlechter). Weicht ein Pfad ab, steht
+    im Log `TintSwap: asset path rewritten: <Rasse> idx <TINI> <alt> -> <neu>`, je neuem Pfad einmal.
+  - b (0d41882): Beim Schließen von RaceMenu laufen im UBE-Modus `RemapAfterLoad` und `RegenerateFace` als Task auf
+    dem Hauptthread (Log `remap after RaceMenu close`). Masken auf Vanilla-Assets gehen zurück auf die UBE-Rasse,
+    Masken auf UBE-Assets bleiben.
+    - Grenze: Zurück auf ein UBE-Asset geht eine Maske nur, wenn es ein Gegenstück gleichen Typs gibt. Tattoos (ohne
+      Typ), Dirt (UBE nutzt dafür 1214–1219, kein Vanilla-Index passt) und sichtbare Bemalung bleiben auf dem
+      Vanilla-Asset.
+    - Ob dieser Task vor oder nach RaceMenus `SaveTints` (Papyrus `OnMenuClose`) läuft, ist ungeprüft. Läuft
+      `SaveTints` zuerst, speichert RaceMenu Vanilla-Pfade, und `LoadTints` schreibt sie später in die UBE-Assets zurück
+      (Fehler c, behebt erst T4). Der Dump im Testlauf klärt die Reihenfolge.
+  - a (9462ee7, 4040d63):
+    - Gewöhnliche Schichten (jeder Maskentyp außer Paint, Dirt und ohne Typ, je Rasse einmal) wandern zum einzigen
+      Asset gleichen Typs in der Zielrasse, gleichgültig welcher Index. Gibt es mehrere, entscheidet der Index.
+    - Paint, Dirt und Schichten ohne Typ wandern nur, wenn ihr Index in der Zielrasse genau einmal vorkommt und der
+      Maskentyp (TINP) gleich ist.
+    - Eine sichtbare Paint-Schicht oder eine ohne Typ (Tattoos) wandert nie: Beim Laden behält sie ihren Zeiger und
+      steht im Log („visible design, not moved“). Unsichtbare Paint-Schichten (Alpha 0) wandern wie bisher.
+    - `MoveMasks` läuft unter eigener Sperre (Aufrufer auf Hauptthread und Papyrus-VM). Die Zuordnung Maske → Asset
+      steht in `Logic::TintSlot`.
+  - Was sich für Spieler ändert:
+    - Nicht-Nord-Rassen: Lippen, Wangen, Kinn usw. landen jetzt auf der richtigen UBE-Maske statt auf der mit demselben
+      Index (oder, nach 9462ee7 allein, gar nicht).
+    - Nach dem Laden bleibt eine sichtbare Bemalung oder ein Tattoo auf dem Vanilla-Asset (Vanilla-UV, kann auf dem
+      UBE-Kopf verschoben wirken), statt das COR-Motiv mit demselben Index zu zeigen.
+    - Das Umschalten von UBE an sich ist unverändert: Es leerte schon vorher jede Schicht außer dem Hautton.
+- Tests: `RewrittenAssets_FlagsChangedPathsOnly`, `TintSlot_FindsOnlyAssetsOfTheGivenRace`,
+  `PlanTintMoves_SecondPassIsNoOp` (läuft über `TintSlot` auf Zeigern), `PlanTintMoves_TypeMismatchDoesNotMove`,
+  `PlanTintMoves_VisiblePaintKeepsDesign`, `PlanTintMoves_InvisiblePaintMoves`,
+  `PlanTintMoves_BretonLayoutMatchesByType`, `PlanTintMoves_ImperialLayoutMatchesByType`,
+  `PlanTintMoves_NordLayoutUnchanged`, `PlanTintMoves_SingleTypeTiebreakByIndex`. Die Breton-, Imperial- und
+  Nord-Listen stammen aus den Rassen-Records (Realistic Natural Skin Tones.esp, UBE_AllRace.esp).
+  `PlanTintMoves_ByIndexSkinToneKeepsAlpha` auf die neuen Felder umgestellt, Erwartungen gleich.
+- Offen:
+  - T4: Spieler-Masken auf eigene `TESTexture`-Kopien statt auf `&TintAsset::file` zeigen lassen, damit RaceMenus
+    `LoadTints` keine Rassendaten mehr umschreibt (Fehler c). Braucht eine Prüfung, ob Spielstand und Gesichts-Tint-Bau
+    einen Zeiger außerhalb der Rasse annehmen. Gebaut als Punkt 38.
+  - Weißes Rouge (Befund 1 aus Lauf 12) kommt aus SLIS (Living Skin, weiße UBE-Rouge-Textur mit Tint-Shader), nicht
+    aus UBEComp.
+  - Der Rand an der Nase (Befund 2) kommt vermutlich aus HeadFit, nicht aus TintSwap: die KL-Narbe
+    `000CoDB_MarksFemaleHumanoid01LeftGash` (`FemaleMaskLeftSide.nif`) passt nicht sauber auf den UBE-Kopf (scharfe
+    Kante, man sieht hindurch). Bestätigt sich das, gehört es zu den offenen Head-Fit-Punkten. Zweiter Kandidat für
+    den Schlitz über der Braue: das Breton-Kinn auf der COR-Lidmaske (siehe a).
+- Prüfpunkte (ein Start):
+  - `SotNTest_lauf12` laden, Dump lesen: welche sichtbaren Masken haben welchen Besitzer.
+  - RaceMenu öffnen, Lippenfarbe ändern, schließen. Erwartet: `remap after RaceMenu close`, keine sichtbare Maske mit
+    Besitzer `vanilla[…]`, kein `asset path rewritten`.
+  - Zellwechsel (`On3DLoaded`), danach Menü öffnen: kein `asset path rewritten`.
+  - Mit sichtbarem Rand die Narbe auf „keine“ stellen (HeadFit-Gegenprobe), mit `tfc` um die Fläche kreisen.
+  - Rassenwechsel Nord → Breton → Nord: der Dump zeigt die Paint- und Tattoo-Schichten und was mit ihnen geschah.
+    Bei Breton zeigt jede sichtbare gewöhnliche Schicht einen Besitzer `ube[…]` gleichen Typs (Kinn auf `tini 34 chin`),
+    und im Gesicht ist kein Schlitz über der Braue.
+
+### 38. RaceMenu schreibt Spieler-Makeup in die Tint-Assets der Rasse (T4, gebaut, nicht eingebaut, im Spiel ungetestet)
+
+- Befund (Lauf 13, `UBEComp.log`): Fehler c aus Punkt 37 ist echt. 18 geteilte Assets meldeten `asset path rewritten`,
+  z. B. `00UBE_NordRace` idx 47–59 mit Makeup-Pfaden statt `!COR\Warpaints\Warpaint_Female_04..15` und
+  `DaedraSeducerRace` idx 44/45/46/70/73/74 mit UBE-Makeup statt der Vanilla-Bemalung und -Tattoos.
+  - Ursache: RaceMenus `LoadTints` (`OnGameReload`, `OnMenuInitialized`, jedes `On3DLoaded` bei geschlossenem Menü)
+    schreibt per `SetNthTintMaskTexturePath` `mask->texture->str = path`. Nach dem Umhängen zeigt die Maske auf das
+    `TintAsset::file` der Rasse.
+  - Folge: Jeder NPC dieser Rassen trägt das Makeup des Spielers, und das Aussehen des Spielers hängt davon ab, auf
+    welches geteilte Asset die Maske gerade zeigt.
+- Änderungen (`plugin/TintSwap.cpp`, `Logic::PrivateTextures`, `Logic::Privatize`, `Logic::OriginsForSave`,
+  `Logic::PrivateAfterSave`, `Logic::AssetsToRestore`):
+  - Eigene Texturen: Je (Tint-Liste, Maskenindex) gibt es eine `TESTexture` des Spielers. Sie wird einmal angelegt,
+    wiederverwendet und nie freigegeben. Jede merkt sich ihren Ursprung, das Rassen-Asset, von dem sie stammt.
+    Angelegt wird ein Block auf dem Spiel-Heap (`RE::malloc`) mit dem vtable-Zeiger des Ursprungs und einem eigenen
+    `BSFixedString`. CommonLib deklariert die virtuellen Funktionen von `TESTexture` nur, ein C++-Konstruktor geht also
+    nicht (gleiches Muster wie die Modellkopien in ArmorSelect).
+  - Privatisieren läuft am Ende von `RemapAfterLoad` (Laden, Rassenwechsel, Umhängen nach dem Schließen von RaceMenu)
+    und `RebuildPlayerLayers` (UBE an/aus):
+    - Eine Maske auf einem Asset einer zugeordneten Rasse (Vanilla oder UBE, beide Geschlechter) geht auf ihre eigene
+      Textur. Die bekommt den aktuellen Pfad des Assets (kann RaceMenus Makeup sein), das Asset wird Ursprung.
+    - Eine Maske, die schon eine eigene Textur hat, behält Pfad und Ursprung. RaceMenus Makeup überlebt also ein
+      erneutes Privatisieren.
+    - Eine verschobene Maske: `MoveMasks` hängt sie wie bisher auf das Ziel-Asset, das Privatisieren direkt danach
+      nimmt sie wieder auf (gleiche Textur, Pfad des neuen Ursprungs).
+    - Danach bekommt jedes aufgezeichnete Rassen-Asset, dessen Pfad vom Pfad beim Laden der Spieldaten abweicht, den
+      alten Pfad zurück. Log: `TintSwap: tint masks privatized <wann> (...): N adopted, N already private, ...;
+      N race asset paths restored`, danach ein Dump.
+    - Nicht bei offenem RaceSexMenu (Log `RaceMenu open, tint masks not privatized`).
+  - `MoveMasks` und `DumpMasks` lösen eine eigene Textur zu ihrem Ursprung auf. Sonst gälte eine privatisierte Maske
+    als „nicht von“ ihrer Rasse, und Rassenwechsel und UBE-Umschalten verschöben sie nicht mehr. Der Dump zeigt z. B.
+    `private(ube[6]) tini 31 lips`.
+  - Speichern: Bei `kSaveGame` zeigen alle Masken mit eigener Textur wieder auf ihren Ursprung, ein Task einen Frame
+    später hängt sie zurück, Pfade unverändert (Muster wie `Eyes::BeforeSave`). Log `N tint masks on their race
+    assets for the save` und `N tint masks back on their private textures after the save`. `kPreLoadGame` und
+    `kNewGame` verwerfen einen noch offenen Rück-Task.
+    - Ein zweites Speichern bei offenem Fenster lässt das Fenster, wie es ist (Log `save window already open`); der
+      schon eingereihte Task schließt es.
+    - Läuft ein Umschalten oder Rassenwechsel vor dem Task, schließt das Privatisieren zuerst das Fenster (Log `save
+      window closed before privatize`). Sonst übernähme es die Ladepfade der Ursprünge und das Makeup ginge verloren.
+  - Ersetzte Pfade (Kopie in die eigene Textur, Wiederherstellen der Rassen-Assets) bleiben in einer Liste
+    referenziert (Engine-Notizen §10.3): Ein anderer Thread, der den alten Zeiger noch hält, liest keinen freigegebenen
+    Eintrag.
+  - Threads: Jeder Schreiber von `mask->texture` hält `g_moveLock` (`MoveMasks` mit dem Privatisieren danach, das
+    Speicherfenster). Pool, Speicherfenster, Behalte-Liste und Privatisieren laufen unter `g_privLock`. Reihenfolge:
+    `g_moveLock`, dann `g_privLock`, dann `g_diagLock`, dann `g_lock`.
+  - Punkt 39: `BodySwap`s `g_faceLock` steht vor allen diesen Sperren. `Apply` hält sie von `SetUBE` bis
+    `SyncFaceTexture` und nimmt darunter `Eyes`' `g_mutex` (`FilterRaceMenu`) und TintSwap-Sperren
+    (`ReleaseMenuHold`; `RealFaceData` nimmt `g_lock`, das letzte der Reihenfolge), nie über `RebuildPlayerLayers`.
+    Reihenfolge also: `g_faceLock`, dann `Eyes`' `g_mutex` oder `g_moveLock` … `g_lock`. `Eyes`' `g_mutex` nimmt
+    darunter keine andere UBEComp-Sperre; TintSwap und Eyes nehmen `g_faceLock` nie.
+- Tests: `PrivateTextures_SameListAndIndexReuseTheSlot`, `PrivateTextures_ResolveLeavesUnknownPointersUnchanged`,
+  `Privatize_AdoptsRaceAssetsLeavesNullAndForeign`, `Privatize_UnmovedMaskKeepsRaceMenuMakeup`,
+  `Privatize_MovedMaskTakesTheNewOriginsPath`, `Privatize_PlanOnResolvedSlotsMovesPrivateMasksOnToggle`,
+  `Privatize_MaskOnAnotherSlotsTextureIsKept`, `SaveWindow_OriginsDuringTheSaveThenTheSamePrivateTextures`,
+  `SaveWindow_SecondSaveKeepsTheOpenWindow`, `SaveWindow_NothingPrivateOpensNoWindow`,
+  `SaveWindow_PrivatizeInsideTheWindowKeepsTheMakeup`, `AssetsToRestore_ExactlyTheRewrittenAssets`.
+- Offen:
+  - Annahme Speicherfenster: Ob der Spielstand das Asset einer Maske über den Zeiger sucht, ist ungeprüft. Deshalb
+    zeigen die Masken beim Speichern auf die Rassen-Assets. Im Fenster tragen diese den Pfad vom Laden der Spieldaten;
+    RaceMenu setzt seine Pfade beim Laden wieder.
+  - Bei offenem Menü wird nicht privatisiert. Nach einem Rassenwechsel im Menü baut die Engine die Liste auf
+    Rassen-Assets neu, und RaceMenu schreibt bis zum Schließen in geteilte Assets. Erst das Umhängen beim Schließen
+    privatisiert (übernimmt diese Pfade) und stellt die Assets wieder her. Wird UBE im Menü ausgeschaltet, läuft kein
+    Umhängen beim Schließen; die Masken bleiben auf den Vanilla-Assets, wie ohne UBE (RaceMenu schreibt dort die
+    Pfade zurück, die es aus denselben Assets gelesen hat).
+  - Ungeprüft ist auch, ob RaceSexMenu oder der Gesichts-Tint-Bau einen Masken-Zeiger mit den Rassen-Assets vergleicht
+    (z. B. für die Vorauswahl einer Bemalung). Eine eigene Textur passt dort auf kein Asset.
+  - Die Pfad-Schreibzugriffe sind nicht gegen RaceMenu (Papyrus-VM) synchronisiert; wie bisher bei den Rassen-Assets.
+- Prüfpunkte (ein Start):
+  - Laden: Log zeigt `tint masks privatized after remap` mit Zahlen. Nach dem ersten Wiederherstellen kein
+    `asset path rewritten` mehr. Der Dump zeigt Besitzer `private(...)`.
+  - RaceMenu öffnen, eine Makeup-Schicht ändern, schließen: Makeup bleibt, kein `asset path rewritten`.
+  - Mehrmals die Zelle wechseln (`On3DLoaded`): kein `asset path rewritten`.
+  - Speichern, laden: Makeup unverändert. Log zeigt die beiden Zeilen zum Speicherfenster.
+  - Ein NPC der `00UBE_NordRace` mit Kriegsbemalung zeigt seine eigene Bemalung, nicht das Makeup des Spielers.
+  - UBE aus und wieder an: Die Masken wandern (Besitzer im Dump wechselt), kein Absturz.
+
+### 39. Daedra-Seducers-Presets zerstören Kopftextur und Augen des UBE-Kopfs (gebaut, nicht eingebaut, im Spiel ungetestet)
+
+- Befund (2026-11-06): DaedraSeducersStateController speichert bei jedem Formwechsel ein CharGen-Preset der alten
+  Form (`CharGen.SavePreset`) und lädt das der neuen (`CharGen.LoadPreset`), Dateien
+  `SKSE\Plugins\CharGen\Presets\deadra-seducer\DS-DONOTDELETE-{HumanForm,DaedraForm}-<id>.jslot`.
+- Fehler 1, Kopftextur: Das HumanForm-Preset hat `actor.headTexture = DaedraSeducerRace.esp|798D6B`
+  (DaedraSeducer_SkinHead_Female, Vanilla-UV). Auf dem UBE-Kopf: Flecken und falscher Glanz (Augenhöhle, Nasenspitze).
+  `SyncFaceTexture` lief nur beim Umschalten und beim Rassenwechsel.
+  - RaceMenu-Quelle (skee64 `PresetInterface.cpp`, `ApplyPresetData`; `CharGen.LoadPreset` ruft
+    `LoadCharacterPresetEx` mit allen Flags): `npc->headData->headTexture = presetData->headTexture`, ein reines
+    Feld-Schreiben wie `TESNPC::SetFaceTexture`. `faceTextures` wird nur gelesen und nie angewandt (beim Speichern aus
+    dem Texturset abgeleitet). Kein Override auf der Kopf-Geometrie; die Overrides der DS-Presets gelten nur dem
+    Overlay-Knoten `Face [Ovl0]`. Das Korrigieren von `faceDetails` reicht also.
+- Fehler 2, Augen: Die Spielerin trug eine Laufzeit-Kopie (FF-FormID, Punkt 32), die ein Preset nicht speichern kann.
+  Beide Presets hatten `Skyrim.esm|0401A7` FemaleEyesHumanDemon (nicht spielbar, Basisspiel), das `ForeignParts`
+  ausschließt; es blieb auf dem Vanilla-Mesh. Herkunft: `ApplyPresetData` setzt zuerst die Standardteile der Rasse.
+  Die weiblichen Standardteile von `DaedraSeducerRace` (eigene Rasse, über MorphRace auf `00UBE_NordRace`) sind
+  FemaleEyesHumanDemon und FemaleBrowsHuman01; das Preset-Teil (die Kopie) ließ sich nicht auflösen, also blieb der
+  Standard. Ihr Gesichts-Set `DaedraSeducer_SkinHead_Female` (FE798D6B) ist Eintrag 0 ihrer Liste.
+- Änderungen:
+  - Kopftextur (`BodySwap::PollFaceTexture`, `Logic::UbeFaceTexture`, `Logic::IsUbeFaceTexture`): Im HeadFit-Tick,
+    höchstens einmal je Sekunde, mit UBE-Kopf: Ein Nicht-UBE-Set (aus der Vanilla-Liste, einer anderen Rasse, keins)
+    bekommt sein UBE-Gegenstück nach Index in der Liste der eigenen Rasse (`TintSwap::RealFaceData`), sonst den
+    UBE-Standard. Das DS-Set ist Eintrag 0 der Liste von `DaedraSeducerRace`, bekommt also Eintrag 0 der Liste von
+    `00UBE_NordRace` (sonst deren Standard). Ein Set aus `UBE_AllRace.esp` gilt als UBE (auch im Aus-Pfad von
+    `SyncFaceTexture`), z. B. `UBE_AllRace.esp|011D49` des DaedraForm-Presets. Danach `kFace` und ein Neuaufbau,
+    gemeinsam mit `Eyes::Poll`. Log: `BodySwap: face texture … on the UBE head replaced by … after an outside change`.
+  - Kopftextur bei UBE aus (Korrekturrunde 1, gewählt statt nur dokumentiert): Für eine Spielerin einer zugeordneten
+    Rasse mit UBE aus bekommt ein UBE-Set (DaedraForm-Preset bei UBE aus geladen) im selben Tick sein
+    Vanilla-Gegenstück, wie beim Umschalten. Log: `… on the vanilla head replaced by …`. Männer bleiben unberührt.
+    Wäre das Gegenstück das Set selbst (Set in beiden Listen, Vanilla-Standard zugleich UBE-Standard), ändert sich
+    nichts (`Logic::VanillaFaceTexture`): kein Neuaufbau je Sekunde.
+  - `g_faceLock` (`BodySwap`): Der Tick prüft den UBE-Zustand und korrigiert das Set unter derselben Sperre, unter der
+    `Apply` (Papyrus-VM) Zustand, Kopfteile und Set umschaltet und `ReapplyForRace` Teile und Set setzt. So korrigiert
+    der Tick nie mit einem halb umgeschalteten Zustand.
+  - Augen und Brauen (`plugin/Eyes.cpp`, `Logic::PlayerPartChanges` neu): Statt Kopien trägt der Record, den die
+    Spielerin mit UBE-Kopf trägt, selbst Modell und TRI-Pfade des UBE-Standardteils. Seine eigenen Pfade kommen
+    zurück, sobald sie ihn nicht mehr trägt, bei UBE aus und vor dem Laden eines Spielstands (`Eyes::Reset`). Der
+    getragene Teil hat seine Plugin-FormID; ein Preset speichert also den gewählten Teil. Log: `Eyes: <EDID> (…) worn
+    on the UBE mesh of …` und `… has its own mesh again`.
+  - Speichern: nichts mehr nötig. Der Spielstand speichert die FormIDs der Kopfteile, nie ihre Pfade.
+    `Eyes::BeforeSave`, `MakeCopy` und der Kopien-Weg sind entfernt. `OnUbeMesh` heißt weiter „dieser getragene Teil
+    sitzt auf dem UBE-Mesh“ (HeadFit lässt solche Brauen aus).
+  - Basisspiel-Augen (`Records::BaseGameParts`, `Logic::CandidateSet`, spielbar oder nicht): gleiche IoU-Regel in
+    einer eigenen Menge, eigene Log-Zeile `… base-game eye head parts usable in UBE mode`. Nur die getragenen Teile
+    der Spielerin (`Eyes::Update`) lesen sie. `UbeCompatible` (RaceMenu-Listen, `ReapplyForRace`) liest nur die
+    fremden Teile: Listen und Rassenwechsel verhalten sich wie vor diesem Branch (ein Basisspiel-Auge bekommt beim
+    Rassenwechsel das UBE-Standardauge).
+  - Die Standardaugen der Vanilla-Rassen (nach Namen, beide Geschlechter) sind ausgenommen und werden nie
+    beschrieben; Log je Teil `… is a vanilla race default, never written`. In der aktuellen Ladereihenfolge:
+    FemaleEyesHumanHazelBrown, FemaleEyesDarkElfRed, FemaleEyesHighElfOrange, FemaleEyesOrcYellow,
+    FemaleEyesWoodElfBrown, FemaleEyesHumanVampire, FemaleEyesHumanVampire01 (Dawnguard), MaleEyesHumanBrown,
+    MaleEyesHumanLightBlue, MaleEyesDarkElfRed, MaleEyesHighElfYellow, MaleEyesOrcYellow, MaleEyesWoodElfBrown,
+    MaleEyesHumanVampire, MaleEyesHumanVampire01 (Dawnguard). Trägt ein Preset eins davon, bleibt es auf dem
+    Vanilla-Mesh (die Kopftextur wird trotzdem korrigiert). FemaleEyesHumanDemon ist Standard nur der eigenen Rasse
+    `DaedraSeducerRace`, keiner Vanilla-Rasse: Es bleibt Kandidat und kommt auf das UBE-Mesh.
+  - Brauen: Umfang unverändert (nur fremde Brauen, wie Punkt 26). Das HumanForm-Preset trägt `FemaleBrowsHuman01`
+    (Skyrim.esm, Standardbraue von Nord, Hochelf, Ork, Rothwardon und DS); die bleibt wie bisher bei HeadFit
+    (Ruheform angepasst, Mimik aus der Vanilla-TRI, Punkt 26). Der Nutzer hat am 2026-11-06 entschieden: Die
+    Record-Methode bleibt für Augen und Brauen, eingefrorene Brauen oder Augen bei NPCs mit demselben Record nimmt er
+    in Kauf (wie v18).
+- Tests: `UbeFaceTexture_VanillaOrForeignSetTakesItsUbeCounterpart`, `UbeFaceTexture_UbeSetsStay`,
+  `PlayerPartChanges_WornCompatibleRecordsTakeTheUbePaths`, `PlayerPartChanges_OwnPathsBackWhenNoLongerWornOrUbeOff`
+  (ersetzt `PlayerPartChanges_CopiesOnlyWithTheUbeHead`), `CandidateSet_ForeignAndBaseGameApart`,
+  `VanillaFaceTexture_UbeSetTakesItsVanillaCounterpartNeverItself`.
+- Threads: neue Sperre `g_faceLock` in `BodySwap`, vor allen anderen (Reihenfolge bei Punkt 38). `Eyes::Sync` läuft
+  wie bisher auch aus der Papyrus-VM (`Apply`).
+- Offen:
+  - In Kauf genommen (vom Nutzer am 2026-11-06 bestätigt): NPCs ohne FaceGen mit demselben Record sehen ihn auf dem
+    UBE-Mesh, solange die Spielerin ihn trägt. NPCs mit FaceGen und demselben Record bekommen vielleicht starre
+    Brauen oder Augen (UBE-TRI zu ihrem Mesh, wie v18, Punkt 32). Die Standardaugen der Vanilla-Rassen sind
+    ausgenommen.
+  - DaedraForm-Preset bei UBE aus geladen: wird jetzt im Tick korrigiert (siehe Änderungen); ohne HeadFit-Tick bleiben
+    die UBE-UV-Texturen bis zum nächsten Laden oder Umschalten auf dem Vanilla-Kopf.
+  - Der Tick läuft nur, wenn HeadFit eingebaut ist (`[HeadFit] bEnabled=1` und ein lesbares Kopf-Paar); sonst greifen
+    weder `Eyes::Poll` noch die Kopftextur-Korrektur.
+  - Zwischen `LoadPreset` und der Korrektur (bis 1 s) zeigt der Kopf das Preset-Set bzw. das Vanilla-Augen-Mesh, dann
+    ein zweiter Neuaufbau.
+  - Spielstände und Presets von vor diesem Stand halten FemaleEyesHumanDemon statt der gewählten Augen: erst nach dem
+    ersten Speichern beider Formen tragen die Presets die richtigen Augen.
+- Prüfpunkte (ein Start):
+  1. UBE an, Human-Form: Kopf ohne Flecken und ohne falschen Glanz; Log zeigt `face texture … replaced by …`.
+  2. DS-Form in RaceMenu 3× hin und her wechseln: Die Augen bleiben auf dem UBE-Mesh und behalten nach dem ersten
+     Speichern beider Formen die gewählte Farbe.
+  3. Ein Basisspiel-Auge (z. B. FemaleEyesHumanDemon, kommt über das Preset) bei UBE an: sitzt auf dem UBE-Mesh
+     (DIAG face: Modell `!UBE\Eyes\eyesfemale.nif`, FormID 000401A7).
+  4. UBE aus: Augen und Kopftextur wieder Vanilla; kein Absturz.
+  5. Speichern und laden: Augen unverändert.
+  6. UBE an, die Spielerin trägt fremde Brauen aus der Liste von Punkt 32 (NYA-Bericht
+     `berichte/2026-11-01-ube-brauen-augen-npc*`): Mit einem NPC mit denselben Brauen sprechen. `DIAG face speaker`
+     muss für die Brauen dieselbe Vertexzahl bei Modell, TRI und FOD zeigen und `live` > 0. Sonst sind sie starr
+     (in Kauf genommen, aber zu notieren).
+  7. Ein NPC ohne FaceGen (z. B. ein Bandit aus einer Vorlage) mit dem Augen-Record der Spielerin: Aussehen der Augen
+     prüfen (in Kauf genommen, dokumentieren: sitzen sie verschoben?).
+  8. Rassenwechsel bei UBE an (z. B. Vampir werden) mit einem Basisspiel-Auge: Es wird wie vor diesem Branch durch das
+     UBE-Standardauge ersetzt.
+  9. DaedraForm laden bei UBE aus: Der Vanilla-Kopf zeigt höchstens 1 s UBE-Texturen; Log `… on the vanilla head
+     replaced by …`.
 
 ## Nützliche Befehle
 

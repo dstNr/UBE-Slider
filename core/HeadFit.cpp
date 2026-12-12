@@ -5,6 +5,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <optional>
 #include <stdexcept>
 
 namespace ubeconv {
@@ -218,11 +219,124 @@ PartHeights MeasurePart(const HeadSurface& vanilla, const std::vector<Vector3>& 
     return out;
 }
 
+std::vector<Vector3> EvenHead(const std::vector<Vector3>& verts, const std::vector<nifly::Triangle>& tris, float blur,
+                              std::size_t near) {
+    // Each point weighs with its share of the surface: the vanilla head is dense at the face and sparse on the skull.
+    std::vector<float> area(verts.size(), 0.0f);
+    for (const auto& t : tris) {
+        if (t.p1 >= verts.size() || t.p2 >= verts.size() || t.p3 >= verts.size()) throw std::invalid_argument("EvenHead: bad triangle");
+        const float a = (verts[t.p2] - verts[t.p1]).cross(verts[t.p3] - verts[t.p1]).length() / 6.0f;
+        for (const auto i : {t.p1, t.p2, t.p3}) area[i] += a;
+    }
+    const PointIndex index(verts);
+    std::vector<Vector3> out(verts.size());
+    for (std::size_t i = 0; i < verts.size(); ++i) {
+        Vector3 sum;
+        float weight = 0.0f;
+        for (const auto j : index.Nearest(verts[i], near)) {
+            const float r = verts[j].DistanceTo(verts[i]) / blur;
+            const float w = std::exp(-r * r) * area[j];
+            sum += verts[j] * w;
+            weight += w;
+        }
+        out[i] = weight > 0.0f ? sum / weight : verts[i];
+    }
+    return out;
+}
+
+void SmoothOffsets(const std::vector<nifly::Triangle>& tris, std::vector<Vector3>& offsets, int rounds) {
+    std::vector<std::vector<std::uint32_t>> next(offsets.size());
+    for (const auto& t : tris) {
+        if (t.p1 >= offsets.size() || t.p2 >= offsets.size() || t.p3 >= offsets.size()) throw std::invalid_argument("SmoothOffsets: bad triangle");
+        for (const auto& [a, b] : {std::pair{t.p1, t.p2}, std::pair{t.p2, t.p3}, std::pair{t.p3, t.p1}}) {
+            next[a].push_back(b);
+            next[b].push_back(a);
+        }
+    }
+    for (auto& n : next) {
+        std::ranges::sort(n);
+        n.erase(std::unique(n.begin(), n.end()), n.end());
+    }
+    std::vector<Vector3> mean(offsets.size());
+    for (int round = 0; round < rounds; ++round) {
+        for (std::size_t i = 0; i < offsets.size(); ++i) {
+            if (next[i].empty()) {
+                mean[i] = offsets[i];
+                continue;
+            }
+            Vector3 sum;
+            for (const auto j : next[i]) sum += offsets[j];
+            mean[i] = sum / static_cast<float>(next[i].size());
+        }
+        for (std::size_t i = 0; i < offsets.size(); ++i) offsets[i] = (offsets[i] + mean[i]) * 0.5f;
+    }
+}
+
 std::vector<Vector3> FitPart(const HeadSurface& ube, const PartHeights& part, const std::vector<Vector3>& verts,
-                             float fadeStart, float fadeEnd) {
+                             float fadeStart, float fadeEnd, int smooth, const HeadSurface* skin) {
     if (part.verts.size() != verts.size()) throw std::invalid_argument("FitPart: vertex count differs from the measured part");
     std::vector<Vector3> q(verts.size());
     for (std::size_t i = 0; i < verts.size(); ++i) q[i] = verts[i] + FitOffset(ube, verts[i], part.verts[i], fadeStart, fadeEnd);
+    if (smooth > 0) {
+        // Hair: even out, then push what sank under the skin back out, no higher than it was measured (and kHairGap).
+        constexpr float kHairGap = 0.1f;
+        constexpr float kEarTurn = 0.7f;       // real and evened skin normals differ more (about 45 degrees): an ear
+        constexpr float kEarZone = 2.0f;       // hair this near an ear is not pushed out
+        constexpr std::size_t kHairNear = 32;  // points around each hair point that move with it
+        std::vector<Vector3> d(q.size());
+        for (std::size_t i = 0; i < q.size(); ++i) d[i] = q[i] - verts[i];
+        SmoothOffsets(part.tris, d, smooth);
+        for (std::size_t i = 0; i < q.size(); ++i) q[i] = verts[i] + d[i];
+        // Pushed out point by point, hair crumples (each card and point moves by itself). Each push moves the hair
+        // around it too (a Gaussian over the nearby points, other cards included), a few rounds until nothing is under.
+        // With `skin`, `ube` is an evened head: the real skin decides, and at an ear the hair stays (the ear may show).
+        const auto& real = skin ? *skin : ube;
+        const PointIndex near(verts);
+        // Ear skin: where the real head turns away from the evened one (same vertices; the ear is a fold). Hair within
+        // kEarZone of it is not pushed: pushed against the ear, it crumples; the ear may show through instead.
+        std::vector<Vector3> ears;
+        if (skin && skin->Points().size() == ube.Points().size()) {
+            for (std::size_t k = 0; k < skin->Points().size(); ++k) {
+                Vector3 n, nEven;
+                skin->Height(skin->Points()[k], &n);
+                ube.Height(ube.Points()[k], &nEven);
+                if (n.dot(nEven) < kEarTurn) ears.push_back(skin->Points()[k]);
+            }
+        }
+        const std::optional<PointIndex> earIndex = ears.empty() ? std::nullopt : std::optional<PointIndex>(std::move(ears));
+        const auto atEar = [&](const Vector3& p) { return earIndex && earIndex->NearestDistance(p) < kEarZone; };
+        for (int round = 0; round < 6; ++round) {
+            std::vector<Vector3> push(q.size());
+            bool any = false;
+            for (std::size_t i = 0; i < q.size(); ++i) {
+                const float h = part.verts[i];
+                if (!(h > 0.0f)) continue;  // NaN fails too: open edges and parts inside the head stay
+                Vector3 n;
+                const float now = real.Height(q[i], &n);
+                const float want = std::min(h, kHairGap);
+                if (!(now < want) || atEar(q[i])) continue;  // a NaN `now` fails the test
+                push[i] = n * (want - now);
+                any = true;
+            }
+            if (!any) break;
+            for (std::size_t i = 0; i < q.size(); ++i) {
+                Vector3 sum;
+                float weight = 0.0f, most = 0.0f;
+                for (const auto j : near.Nearest(verts[i], kHairNear)) {
+                    const float r = verts[j].DistanceTo(verts[i]);
+                    const float w = std::exp(-r * r);
+                    sum += push[j] * w;
+                    weight += w;
+                    most = std::max(most, push[j].length() * w);
+                }
+                // The mean of a lone push is small: scale it up to the largest weighted push near, so each round lifts.
+                const float len = (sum / weight).length();
+                q[i] += len > 1e-6f ? sum / weight * (most / len) : Vector3();
+            }
+        }
+        for (std::size_t i = 0; i < q.size(); ++i) q[i] -= verts[i];
+        return q;  // no lift band: its per-triangle lifts crumple hair too
+    }
     // ponytail: two lift rounds over a fixed band; more rounds or a per-part band if pokes remain in game.
     constexpr float kBand = 0.5f;
     for (int round = 0; round < 2; ++round) {
@@ -252,9 +366,10 @@ std::vector<Vector3> FitPart(const HeadSurface& ube, const PartHeights& part, co
 }
 
 std::vector<Vector3> FitPartMorphed(const HeadSurface& ref, const HeadSurface& ube, const PartHeights& part,
-                                    const std::vector<Vector3>& verts, float fadeStart, float fadeEnd) {
+                                    const std::vector<Vector3>& verts, float fadeStart, float fadeEnd, int smooth,
+                                    const HeadSurface* skin) {
     if (part.rest.size() != verts.size()) throw std::invalid_argument("FitPartMorphed: vertex count differs from the measured part");
-    const auto onRef = FitPart(ref, part, part.rest, fadeStart, fadeEnd);
+    const auto onRef = FitPart(ref, part, part.rest, fadeStart, fadeEnd, smooth);
     std::vector<Vector3> placed(verts.size());
     std::vector<HeadBinding> bind(verts.size());
     for (std::size_t i = 0; i < verts.size(); ++i) {
@@ -263,7 +378,7 @@ std::vector<Vector3> FitPartMorphed(const HeadSurface& ref, const HeadSurface& u
     }
     const auto move = FollowHead(bind, ref.Triangles(), ref.Points(), ube.Points());
     for (std::size_t i = 0; i < verts.size(); ++i) placed[i] += CombineMoves(verts[i] - part.rest[i], move[i]);
-    const auto lift = FitPart(ube, part, placed, fadeStart, fadeEnd);
+    const auto lift = FitPart(ube, part, placed, fadeStart, fadeEnd, smooth, skin);
     for (std::size_t i = 0; i < verts.size(); ++i) placed[i] += lift[i] - verts[i];
     return placed;
 }

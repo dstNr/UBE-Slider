@@ -513,7 +513,9 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
         for (const auto& [kind, part] : parts) {
             const auto k = static_cast<std::size_t>(kind);
             if (!bodyShapes[k].empty()) {
-                const std::vector<Vector3> pos(skin.base.begin() + offset, skin.base.begin() + offset + part->base.size());
+                // The UBE reference, where the cut cloud lies: the same for both weight variants. On the built torso of
+                // each weight the cuts differed, and the engine blending _0 and _1 by index tore the skin.
+                const std::vector<Vector3> pos(a.ube.base.begin() + offset, a.ube.base.begin() + offset + part->base.size());
                 dropped[k] = CutAway(*part, pos, std::move(cutClouds[k]), a.refSurface, opt.cutDistance);
                 for (const auto i : dropped[k]) gone[offset + i] = true;
             }

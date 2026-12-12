@@ -1,10 +1,16 @@
 #include "State.h"
 
+#include "BodySwap.h"
+#include "Logic.h"
+#include "TintSwap.h"
+
 #include <SimpleIni.h>
 
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <span>
+#include <vector>
 
 namespace UBEComp::State {
 
@@ -12,6 +18,31 @@ namespace UBEComp::State {
         constexpr std::uint32_t kUniqueId = 'UBEC';
         constexpr std::uint32_t kRecord = 'STAT';
         constexpr std::uint32_t kVersion = 1;
+        // TintSwap's remembered makeup per head (Logic::EncodeMakeup).
+        constexpr std::uint32_t kMakeupVanilla = 'TMKV';
+        constexpr std::uint32_t kMakeupUbe = 'TMKU';
+        constexpr std::uint32_t kMakeupVersion = 1;
+        // BodySwap's remembered head parts per head (Logic::EncodeHeadParts).
+        constexpr std::uint32_t kPartsVanilla = 'THPV';
+        constexpr std::uint32_t kPartsUbe = 'THPU';
+        constexpr std::uint32_t kPartsVersion = 1;
+
+        // FormIDs of the save resolved for this load order; a race or part that no longer exists is dropped.
+        void LoadParts(SKSE::SerializationInterface* a, bool ube, std::span<const std::uint8_t> data) {
+            const auto memory = Logic::DecodeHeadParts(data);
+            RE::FormID race = 0;
+            if (!memory || !a->ResolveFormID(memory->race, race)) {
+                logger::warn("State: remembered head parts of the {} head unreadable or of a missing race, dropped",
+                             ube ? "UBE" : "vanilla");
+                return;
+            }
+            std::vector<RE::FormID> parts;
+            for (const auto id : memory->parts) {
+                RE::FormID resolved = 0;
+                if (a->ResolveFormID(id, resolved)) parts.push_back(resolved);
+            }
+            BodySwap::LoadHeadParts(ube, race, parts);
+        }
 
         // Read on the main thread and by the loader thread that builds biped models.
         std::atomic<bool> g_ube{false};
@@ -23,12 +54,44 @@ namespace UBEComp::State {
             }
             const std::uint8_t v = g_ube ? 1 : 0;
             a->WriteRecordData(v);
+            for (const bool ube : {false, true}) {
+                const auto data = TintSwap::SaveMakeup(ube);
+                if (!a->OpenRecord(ube ? kMakeupUbe : kMakeupVanilla, kMakeupVersion) ||
+                    !a->WriteRecordData(data.data(), static_cast<std::uint32_t>(data.size()))) {
+                    logger::error("State: cannot write the remembered makeup of the {} head", ube ? "UBE" : "vanilla");
+                }
+                const auto parts = BodySwap::SaveHeadParts(ube);
+                if (!a->OpenRecord(ube ? kPartsUbe : kPartsVanilla, kPartsVersion) ||
+                    !a->WriteRecordData(parts.data(), static_cast<std::uint32_t>(parts.size()))) {
+                    logger::error("State: cannot write the remembered head parts of the {} head", ube ? "UBE" : "vanilla");
+                }
+            }
         }
 
         void OnLoad(SKSE::SerializationInterface* a) {
             g_ube = false;
+            TintSwap::ClearMakeup();
+            BodySwap::ClearHeadParts();
             std::uint32_t type = 0, version = 0, length = 0;
             while (a->GetNextRecordInfo(type, version, length)) {
+                if (type == kPartsVanilla || type == kPartsUbe) {
+                    if (version != kPartsVersion) {
+                        logger::warn("State: unknown head part record version {}, dropped", version);
+                        continue;
+                    }
+                    std::vector<std::uint8_t> data(length);
+                    if (a->ReadRecordData(data.data(), length) == length) LoadParts(a, type == kPartsUbe, data);
+                    continue;
+                }
+                if (type == kMakeupVanilla || type == kMakeupUbe) {
+                    if (version != kMakeupVersion) {
+                        logger::warn("State: unknown makeup record version {}, dropped", version);
+                        continue;
+                    }
+                    std::vector<std::uint8_t> data(length);
+                    if (a->ReadRecordData(data.data(), length) == length) TintSwap::LoadMakeup(type == kMakeupUbe, data);
+                    continue;
+                }
                 if (type != kRecord) continue;
                 if (version != kVersion) {
                     logger::warn("State: unknown co-save version {}, defaulting to off", version);
@@ -40,7 +103,11 @@ namespace UBEComp::State {
             logger::info("State: loaded, UBE {}", g_ube ? "on" : "off");
         }
 
-        void OnRevert(SKSE::SerializationInterface*) { g_ube = false; }
+        void OnRevert(SKSE::SerializationInterface*) {
+            g_ube = false;
+            TintSwap::ClearMakeup();
+            BodySwap::ClearHeadParts();
+        }
 
         Settings g_settings;
     }  // namespace
@@ -71,6 +138,8 @@ namespace UBEComp::State {
         g_settings.headFit = ini.GetBoolValue("HeadFit", "bEnabled", g_settings.headFit);
         g_settings.headFitFadeStart = static_cast<float>(ini.GetDoubleValue("HeadFit", "fFadeStart", g_settings.headFitFadeStart));
         g_settings.headFitFadeEnd = static_cast<float>(ini.GetDoubleValue("HeadFit", "fFadeEnd", g_settings.headFitFadeEnd));
+        g_settings.headFitHairSmooth = std::max(0, static_cast<int>(ini.GetLongValue("HeadFit", "iHairSmooth", g_settings.headFitHairSmooth)));
+        g_settings.diag = ini.GetBoolValue("Debug", "bDiag", g_settings.diag);
         CSimpleIniA::TNamesDepend races;
         ini.GetAllKeys("Races", races);
         for (const auto& key : races) {
@@ -78,10 +147,10 @@ namespace UBEComp::State {
             std::ranges::transform(edid, edid.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
             g_settings.races[edid] = ini.GetValue("Races", key.pItem, "");
         }
-        logger::info("Settings: slot53Rule {}, autoConvert {}, convertUnknown {}, eyes {} ({}), brows {} ({}), figure {} (NPCs {}), headFit {} ({}..{})",
+        logger::info("Settings: slot53Rule {}, autoConvert {}, convertUnknown {}, eyes {} ({}), brows {} ({}), figure {} (NPCs {}), headFit {} ({}..{}, hair smooth {}), diag {}",
                      g_settings.slot53Rule, g_settings.autoConvert, g_settings.convertUnknown, g_settings.eyes,
                      g_settings.eyesUVIoU, g_settings.brows, g_settings.browsUVIoU, g_settings.figure, g_settings.figureNpcs, g_settings.headFit,
-                     g_settings.headFitFadeStart, g_settings.headFitFadeEnd);
+                     g_settings.headFitFadeStart, g_settings.headFitFadeEnd, g_settings.headFitHairSmooth, g_settings.diag);
         if (!g_settings.races.empty()) logger::info("Settings: {} [Races] entries", g_settings.races.size());
     }
 

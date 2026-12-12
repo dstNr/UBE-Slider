@@ -9,7 +9,11 @@
 #include "TintSwap.h"
 
 #include <algorithm>
+#include <array>
+#include <chrono>
+#include <mutex>
 #include <span>
+#include <unordered_set>
 #include <vector>
 
 namespace UBEComp::BodySwap {
@@ -28,7 +32,9 @@ namespace UBEComp::BodySwap {
         }
 
         // The face texture set (RaceMenu "Complexion") is mapped by its index in the race's list: vanilla textures
-        // on the UBE head (own UV layout) look glossy and deformed. Returns true if it changed.
+        // on the UBE head (own UV layout) look glossy and deformed. On: any non-UBE set, also another race's (a CharGen
+        // preset's, STATUS.md item 39), takes its UBE counterpart or the UBE default (Logic::UbeFaceTexture). Off: a
+        // UBE set (also one of another UBE race) takes its vanilla counterpart. Returns true if it changed.
         bool SyncFaceTexture(RE::TESNPC* npc, bool on) {
             const auto sex = npc->GetSex();
             auto* ube = Records::UbeFor(npc->race);
@@ -38,19 +44,161 @@ namespace UBEComp::BodySwap {
             if (!vanilla || !ubeFace) return false;
             auto* current = npc->headRelatedData ? npc->headRelatedData->faceDetails : nullptr;
             const auto ubeSets = FaceTextures(ubeFace);
-            const bool isUbe = current && (current == ubeFace->defaultFaceDetailsTextureSet ||
-                                           std::ranges::find(ubeSets, current) != ubeSets.end());
-            if (on == isUbe) return false;
-            auto* next = on ? Logic::Counterpart(FaceTextures(vanilla), ubeSets, current, ubeFace->defaultFaceDetailsTextureSet)
-                            : Logic::Counterpart(ubeSets, FaceTextures(vanilla), current, vanilla->defaultFaceDetailsTextureSet);
-            if (next) {
+            const bool ubeMade = Records::UbeMade(current);
+            if (on) {
+                auto* next = Logic::UbeFaceTexture(current, ubeMade, FaceTextures(vanilla), ubeSets, ubeFace->defaultFaceDetailsTextureSet);
+                if (!next) return false;
                 npc->SetFaceTexture(next);
-            } else if (on) {
-                return false;
+                return true;
+            }
+            const auto next = Logic::VanillaFaceTexture(current, ubeMade, ubeSets, FaceTextures(vanilla),
+                                                        ubeFace->defaultFaceDetailsTextureSet,
+                                                        vanilla->defaultFaceDetailsTextureSet);
+            if (!next) return false;  // not a UBE set, or already its own vanilla counterpart
+            if (*next) {
+                npc->SetFaceTexture(*next);
             } else {
                 npc->headRelatedData->faceDetails = nullptr;  // vanilla race without a default: the engine's default
             }
             return true;
+        }
+
+        std::chrono::steady_clock::time_point g_lastFaceCheck;  // main thread (PollFaceTexture)
+
+        // STATUS.md item 39: PollFaceTexture (main thread) reads the UBE state and corrects the face texture set; Apply
+        // (Papyrus VM) and ReapplyForRace switch state, head parts and set. Held from the state check or switch through
+        // SyncFaceTexture, never across RebuildPlayerLayers. Lock order: g_faceLock first, then Eyes' g_mutex
+        // (FilterRaceMenu) or TintSwap's locks (ReleaseMenuHold; RealFaceData takes g_lock); never the reverse.
+        std::mutex g_faceLock;
+
+        // Run 15 (2026-11-12): UBE on/off put the race's default parts on, so the chosen lashes (00UBE_EyeLashesBrit),
+        // the eye wetness and the hair were lost, and a scar of the vanilla head stayed on the UBE head. Each head keeps
+        // the parts it wore when the player last left it: [0] vanilla, [1] UBE. Guarded by g_faceLock; co-save (State).
+        struct HeadMemory {
+            RE::FormID race = 0;
+            std::vector<RE::BGSHeadPart*> parts;  // never nullptr
+        };
+        std::array<HeadMemory, 2> g_heads;
+
+        constexpr RE::FormID kNoScarFemale = 0x000EC1B2;  // MarksFemaleHumanoid00NoGash (Skyrim.esm), no model
+
+        std::vector<RE::BGSHeadPart*> WornParts(const RE::TESNPC* npc) {
+            std::vector<RE::BGSHeadPart*> out;
+            for (std::int8_t i = 0; npc->headParts && i < npc->numHeadParts; ++i)
+                if (npc->headParts[i]) out.push_back(npc->headParts[i]);
+            return out;
+        }
+
+        // Replaces the NPC's head part list, extra parts included (they are entries of it). A list no longer than the
+        // old one is written in place, as RemoveUbeParts does; a longer one gets a new game-heap array and the old one
+        // is not freed: a loader thread may still read it (a few bytes per switch). The game frees the current array.
+        void SetHeadParts(RE::TESNPC* npc, const std::vector<RE::BGSHeadPart*>& parts) {
+            const auto count = static_cast<std::int8_t>(std::min<std::size_t>(parts.size(), 127));
+            if (count > 0 && (!npc->headParts || count > npc->numHeadParts)) {
+                auto* array = static_cast<RE::BGSHeadPart**>(RE::malloc(sizeof(RE::BGSHeadPart*) * count));
+                if (!array) return;
+                std::copy_n(parts.begin(), count, array);
+                npc->headParts = array;
+            } else if (count > 0) {
+                std::copy_n(parts.begin(), count, npc->headParts);
+            }
+            npc->numHeadParts = count;
+        }
+
+        void Remember(const RE::TESNPC* npc, bool ube) {
+            g_heads[ube] = {npc->race ? npc->race->GetFormID() : 0, WornParts(npc)};
+            logger::info("BodySwap: {} head parts of the {} head remembered", g_heads[ube].parts.size(), ube ? "UBE" : "vanilla");
+        }
+
+        // Puts the remembered parts of that head back (Logic::UsableHeadMemory); false if there are none to use.
+        bool PutBack(RE::TESNPC* npc, bool ube) {
+            const auto& memory = g_heads[ube];
+            std::vector<Logic::RememberedPart> views;
+            for (auto* part : memory.parts) views.push_back({part->type.underlying(), Records::UbeMade(part)});
+            const bool sameRace = npc->race && memory.race == npc->race->GetFormID();
+            if (!Logic::UsableHeadMemory(sameRace, ube, views)) return false;
+            SetHeadParts(npc, memory.parts);
+            logger::info("BodySwap: {} remembered head parts of the {} head put back", memory.parts.size(), ube ? "UBE" : "vanilla");
+            return true;
+        }
+
+        // The hair is the same on both heads (HeadFit fits a foreign hair to the UBE head); a UBE-made hair stays with
+        // the UBE head.
+        RE::BGSHeadPart* SharedHair(const RE::TESNPC* npc) {
+            for (auto* part : WornParts(npc)) {
+                if (part->type.get() == RE::BGSHeadPart::HeadPartType::kHair && !Records::UbeMade(part)) return part;
+            }
+            return nullptr;
+        }
+
+        // Logic::NeedsScarPlaceholder: a female head without a scar gets the model-less "no scar" part. True if added.
+        bool KeepScarSlot(RE::TESNPC* npc, bool ube) {
+            auto parts = WornParts(npc);
+            std::vector<std::uint32_t> types;
+            for (auto* part : parts) types.push_back(part->type.underlying());
+            if (!Logic::NeedsScarPlaceholder(types)) return false;
+            auto* none = RE::TESForm::LookupByID<RE::BGSHeadPart>(kNoScarFemale);
+            if (!none) return false;
+            parts.push_back(none);
+            SetHeadParts(npc, parts);
+            logger::info("BodySwap: {} put on the {} head (no scar)", none->formEditorID.c_str(), ube ? "UBE" : "vanilla");
+            return true;
+        }
+
+        // Logic::LeftoverOnUbeHead: the vanilla head's scar and loose misc parts come off the UBE head. Extra parts are
+        // collected through all levels (a hair's hairline). True if the list changed.
+        bool DropLeftovers(RE::TESNPC* npc) {
+            const auto parts = WornParts(npc);
+            std::unordered_set<const RE::BGSHeadPart*> extras;
+            std::vector<const RE::BGSHeadPart*> open(parts.begin(), parts.end());
+            while (!open.empty()) {
+                const auto* part = open.back();
+                open.pop_back();
+                for (auto* extra : part->extraParts) {
+                    if (extra && extras.insert(extra).second) open.push_back(extra);
+                }
+            }
+            std::vector<RE::BGSHeadPart*> kept;
+            for (auto* part : parts) {
+                if (Logic::LeftoverOnUbeHead({.type = part->type.underlying(),
+                                              .ubeMade = Records::UbeMade(part),
+                                              .extraOfWornPart = extras.contains(part),
+                                              .hasModel = part->GetModel() && *part->GetModel()})) {
+                    logger::info("BodySwap: {} ({:08X}) taken off the UBE head (part of the vanilla head)",
+                                 part->formEditorID.c_str(), part->GetFormID());
+                    continue;
+                }
+                kept.push_back(part);
+            }
+            if (kept.size() == parts.size()) return false;
+            SetHeadParts(npc, kept);  // shorter: written in place
+            return true;
+        }
+
+        // Logic::NeedsUbeMouth: the race's UBE mouth goes back on the UBE head when a preset's foreign mouth replaced it
+        // and came off as a leftover (no teeth). True if added.
+        bool KeepUbeMouth(RE::TESNPC* npc) {
+            auto* mouth = Records::UbeDefaultPart(Records::UbeFor(npc->race), npc->GetSex(), RE::BGSHeadPart::HeadPartType::kMisc);
+            if (!mouth || !mouth->GetModel()) return false;
+            auto parts = WornParts(npc);
+            std::vector<std::string_view> models;
+            for (auto* part : parts) {
+                if (Records::UbeMade(part) && part->GetModel()) models.emplace_back(part->GetModel());
+            }
+            if (!Logic::NeedsUbeMouth(models, mouth->GetModel())) return false;
+            parts.push_back(mouth);
+            SetHeadParts(npc, parts);
+            logger::info("BodySwap: {} ({:08X}) put back on the UBE head (no UBE mouth)", mouth->formEditorID.c_str(), mouth->GetFormID());
+            return true;
+        }
+
+        // The UBE head (female): leftovers off, the UBE mouth and the scar slot kept so RaceMenu does not fill the slot
+        // with the first scar of its list. Run 17: DaedraSeducer loads its CharGen preset when RaceMenu opens, which put
+        // the vanilla scar and mouth back. Caller holds g_faceLock. True if the list changed.
+        bool CleanUbeHead(RE::TESNPC* npc) {
+            const bool dropped = DropLeftovers(npc);
+            const bool mouth = KeepUbeMouth(npc);
+            return KeepScarSlot(npc, true) || mouth || dropped;
         }
 
         // The RaceMenu slider callback: the full reset only on a real toggle (RaceMenu re-sends the value).
@@ -92,6 +240,39 @@ namespace UBEComp::BodySwap {
         return State::IsUBE() && npc && npc->GetSex() == RE::SEX::kFemale;
     }
 
+    bool PollFaceTexture() {
+        try {
+            const auto now = std::chrono::steady_clock::now();
+            if (now - g_lastFaceCheck < std::chrono::seconds(1)) return false;
+            g_lastFaceCheck = now;
+            if (!Records::Enabled()) return false;
+            const std::scoped_lock lock(g_faceLock);
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            auto* npc = player ? player->GetActorBase() : nullptr;
+            if (!npc) return false;
+            // UBE on: the UBE head (female). UBE off, female: a preset's UBE set (Daedra form) on the vanilla head goes
+            // back to its vanilla counterpart, as a toggle would. Males are left alone either way.
+            const bool on = UbeHead();
+            if (!on && (State::IsUBE() || npc->GetSex() != RE::SEX::kFemale)) return false;
+            // The same preset brings the vanilla head's scar and mouth (run 17); not in beast form.
+            const bool cleaned = on && Records::UbeFor(player->GetRace()) && CleanUbeHead(npc);
+            if (cleaned) npc->AddChange(RE::TESNPC::ChangeFlags::kFace);
+            const auto* before = npc->headRelatedData ? npc->headRelatedData->faceDetails : nullptr;
+            if (!SyncFaceTexture(npc, on)) return cleaned;  // also false for a race without a UBE race
+            const auto* after = npc->headRelatedData ? npc->headRelatedData->faceDetails : nullptr;
+            npc->AddChange(RE::TESNPC::ChangeFlags::kFace);  // as Apply: the save keeps the corrected set
+            logger::info("BodySwap: face texture {} ({:08X}) on the {} head replaced by {} ({:08X}) after an outside change",
+                         before ? before->GetFormEditorID() : "none", before ? before->GetFormID() : 0, on ? "UBE" : "vanilla",
+                         after ? after->GetFormEditorID() : "none", after ? after->GetFormID() : 0);
+            return true;
+        } catch (const std::exception& e) {
+            logger::error("BodySwap: exception in PollFaceTexture: {}", e.what());
+        } catch (...) {
+            logger::error("BodySwap: unknown exception in PollFaceTexture");
+        }
+        return false;
+    }
+
     void Rebuild3D() {
         SKSE::GetTaskInterface()->AddTask([] {
             try {
@@ -117,6 +298,7 @@ namespace UBEComp::BodySwap {
                 logger::error("BodySwap: armor hooks missing, UBE refused");
                 return false;
             }
+            std::unique_lock faceLock(g_faceLock);  // through SyncFaceTexture, not across RebuildPlayerLayers
             State::SetUBE(on);
             Records::FilterRaceMenu(UbeHead());
             // Off: the open menu's swap points the vanilla slot at the UBE face data; drop it before the
@@ -127,19 +309,30 @@ namespace UBEComp::BodySwap {
             const bool wearsUbeParts = npc->headParts &&
                 std::any_of(npc->headParts, npc->headParts + npc->numHeadParts, Records::UbeMade);
             if (on ? UbeHead() : npc->GetSex() == RE::SEX::kFemale || wearsUbeParts) {
-                // Off: the NPC's own race, so a save made in beast form gets the vanilla race defaults back.
-                SwapHeadParts(npc, on ? ube : npc->race);
-                if (!on) {
-                    RemoveUbeParts(npc);
-                } else if (auto* eyes = Records::UbeDefaultEyes(ube, npc->GetSex())) {
-                    npc->ChangeHeadPart(eyes);  // races without UBE default eyes would keep the vanilla eyes
+                // The head being left keeps its parts for the switch back; the other head gets its own back, or the
+                // race defaults the first time. The hair goes along.
+                if (on != wearsUbeParts) Remember(npc, wearsUbeParts);
+                auto* hair = SharedHair(npc);
+                if (!PutBack(npc, on)) {
+                    // Off: the NPC's own race, so a save made in beast form gets the vanilla race defaults back.
+                    SwapHeadParts(npc, on ? ube : npc->race);
+                    if (!on) {
+                        RemoveUbeParts(npc);
+                    } else if (auto* eyes = Records::UbeDefaultEyes(ube, npc->GetSex())) {
+                        npc->ChangeHeadPart(eyes);  // races without UBE default eyes would keep the vanilla eyes
+                    }
                 }
+                if (hair && SharedHair(npc) != hair) npc->ChangeHeadPart(hair);  // replaces the hair and its extra parts
+                if (on) CleanUbeHead(npc);  // also cleans a UBE memory saved before run 16
+                if (!on && npc->GetSex() == RE::SEX::kFemale) KeepScarSlot(npc, false);
                 SyncFaceTexture(npc, on);
+                faceLock.unlock();
                 TintSwap::RebuildPlayerLayers(on ? ube : npc->race);
                 TintSwap::RegenerateFace();
                 ResetFaceMorphs(npc);
                 npc->AddChange(RE::TESNPC::ChangeFlags::kFace);  // RaceMenu: MarkChanged(0x800), saves head parts
             }
+            if (faceLock.owns_lock()) faceLock.unlock();
             Eyes::Sync();
             Rebuild3D();
             on ? Figure::Refresh() : Figure::Clear();
@@ -153,6 +346,29 @@ namespace UBEComp::BodySwap {
         return false;
     }
 
+    std::vector<std::uint8_t> SaveHeadParts(bool ube) {
+        const std::scoped_lock lock(g_faceLock);
+        Logic::HeadPartMemory memory{g_heads[ube].race, {}};
+        for (auto* part : g_heads[ube].parts) memory.parts.push_back(part->GetFormID());
+        return Logic::EncodeHeadParts(memory);
+    }
+
+    void LoadHeadParts(bool ube, RE::FormID race, std::span<const RE::FormID> parts) {
+        const std::scoped_lock lock(g_faceLock);
+        auto& memory = g_heads[ube];
+        memory = {race, {}};
+        for (const auto id : parts) {
+            if (auto* part = RE::TESForm::LookupByID<RE::BGSHeadPart>(id)) memory.parts.push_back(part);
+        }
+        logger::info("BodySwap: {} of {} remembered head parts of the {} head loaded", memory.parts.size(), parts.size(),
+                     ube ? "UBE" : "vanilla");
+    }
+
+    void ClearHeadParts() {
+        const std::scoped_lock lock(g_faceLock);
+        g_heads = {};
+    }
+
     void ReapplyForRace() {
         try {
             auto* player = RE::PlayerCharacter::GetSingleton();
@@ -160,8 +376,10 @@ namespace UBEComp::BodySwap {
             auto* race = player ? player->GetRace() : nullptr;
             auto* ube = Records::UbeFor(race);
             if (!Records::Enabled() || !npc || !ube) return;
+            std::unique_lock faceLock(g_faceLock);  // through SyncFaceTexture, not across RemapAfterLoad
             npc->skin = Records::UbeSkin();
             if (!UbeHead()) {  // male: body only
+                faceLock.unlock();
                 Rebuild3D();
                 logger::info("BodySwap: UBE body reapplied for {}", race->GetFormEditorID());
                 return;
@@ -181,26 +399,40 @@ namespace UBEComp::BodySwap {
                 if (auto* eyes = Records::UbeDefaultEyes(ube, npc->GetSex())) defaults.push_back(eyes);
             }
             std::vector<Logic::HeadPartRef> current;
+            // A custom race (DaedraSeducerRace -> 00UBE_NordRace) is offered the parts of the UBE race's vanilla
+            // counterpart (NordRace); for a vanilla race the counterpart is the race itself.
+            const auto* counterpart = Records::VanillaFor(ube);
             for (std::int8_t i = 0; npc->headParts && i < npc->numHeadParts; ++i) {
                 auto* part = npc->headParts[i];
                 if (!part) continue;
                 const auto* valid = part->validRaces;
                 // Head mesh and eyes must belong to the UBE race: Records adds the vanilla race to UBE lists,
                 // so "lists the vanilla race" would accept the vanilla defaults RaceMenu installs on a race change.
-                const auto type = part->type.get();
-                const bool ubeOnly = type == RE::BGSHeadPart::HeadPartType::kFace || type == RE::BGSHeadPart::HeadPartType::kEyes;
-                // Compatible foreign eyes (Spec C) stay too, but only if valid for the new (vanilla) race.
-                const bool usable = !valid || valid->HasForm(ube) || (!ubeOnly && valid->HasForm(race)) ||
-                                    (type == RE::BGSHeadPart::HeadPartType::kEyes && Eyes::UbeCompatible(part) &&
-                                     valid && valid->HasForm(race));
+                // Compatible foreign eyes (Spec C) stay too. Base-game eyes are not in that set (STATUS.md item 39):
+                // they take the UBE default as before.
+                const bool usable = Logic::ValidAfterRaceSwitch(
+                    {.type = part->type.underlying(),
+                     .hasList = valid != nullptr,
+                     .listsUbe = valid && valid->HasForm(ube),
+                     .listsRace = valid && valid->HasForm(race),
+                     .listsCounterpart = valid && counterpart && valid->HasForm(counterpart),
+                     .ubeCompatible = part->type.get() == RE::BGSHeadPart::HeadPartType::kEyes && Eyes::UbeCompatible(part),
+                     .hasModel = part->GetModel() && *part->GetModel()});
+                if (!usable) {
+                    logger::info("BodySwap: {} ({:08X}) not valid for {} after the race switch", part->formEditorID.c_str(),
+                                 part->GetFormID(), race->GetFormEditorID());
+                }
                 current.push_back({part->type.underlying(), usable});
             }
             std::vector<std::uint32_t> defaultTypes;
             for (auto* part : defaults) defaultTypes.push_back(part->type.underlying());
             const auto replace = Logic::HeadPartsToReplace(current, defaultTypes);
             for (const auto pos : replace) npc->ChangeHeadPart(defaults[pos]);  // replaces the part of its type
+            // A CharGen preset (DS form switch) can bring the vanilla head's scar and mouth along.
+            const bool dropped = CleanUbeHead(npc);
             // A race change sets the new vanilla race's face texture.
-            if (SyncFaceTexture(npc, true) || !replace.empty()) npc->AddChange(RE::TESNPC::ChangeFlags::kFace);
+            if (SyncFaceTexture(npc, true) || !replace.empty() || dropped) npc->AddChange(RE::TESNPC::ChangeFlags::kFace);
+            faceLock.unlock();
 
             // Tints keep their alpha; masks the engine put on vanilla assets move to the UBE race.
             TintSwap::RemapAfterLoad();
@@ -228,7 +460,14 @@ namespace UBEComp::BodySwap {
         Records::FilterRaceMenu(UbeHead());  // the loaded save or new game decides the lists
         // The loaded save decides which eye mesh compatible parts use; saves from before the face texture sync carry
         // a vanilla face texture in UBE mode. Both run (no short-circuit).
-        if (Eyes::Sync() | SyncFaceTexture(npc, UbeHead())) Rebuild3D();
+        const bool face = [npc, player] {
+            const std::scoped_lock lock(g_faceLock);
+            // Saves from before run 16 carry the vanilla head's scar and mouth on the UBE head (not in beast form).
+            const bool dropped = UbeHead() && Records::UbeFor(player->GetRace()) && CleanUbeHead(npc);
+            if (dropped) npc->AddChange(RE::TESNPC::ChangeFlags::kFace);
+            return SyncFaceTexture(npc, UbeHead()) | dropped;
+        }();
+        if (Eyes::Sync() | face) Rebuild3D();
         State::IsUBE() ? Figure::Refresh() : Figure::Clear();  // a save made in the other state carries the other morphs
         if (State::IsUBE() && !ArmorSelect::Installed()) {
             // Saved with UBE on, but the armor hooks are unavailable now (e.g. DDNG added): the slider

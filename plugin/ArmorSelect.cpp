@@ -209,7 +209,7 @@ namespace UBEComp::ArmorSelect {
         // DIAG (STATUS.md item 8): who rebuilds the player's armor while RaceMenu sliders move; module+offset per
         // frame on its first call, then its number per call.
         void DiagStack(RE::TESObjectREFR* owner) {
-            if (!owner || !owner->IsPlayerRef()) return;
+            if (!State::GetSettings().diag || !owner || !owner->IsPlayerRef()) return;
             void* frames[32];
             const auto n = RtlCaptureStackBackTrace(1, 32, frames, nullptr);
             std::string line;

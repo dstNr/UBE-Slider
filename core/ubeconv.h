@@ -415,14 +415,31 @@ PartHeights MeasurePart(const HeadSurface& vanilla, const std::vector<Vector3>& 
 // vertices of triangles whose inner points sank under their measured height (the denser UBE head pokes through
 // between vertices) are lifted along the UBE normal by the largest deficit. Only for points less than 0.5 above
 // the vanilla head (thin parts on the skin such as brows, scars and hairlines) and deficits below 0.2.
+// `smooth` > 0 (hair): the per-vertex offsets are evened out over the part's own mesh for that many rounds
+// (SmoothOffsets), then what sank under the skin is pushed back out to its measured height (at most kHairGap) as a
+// smooth field: each push moves the hair around it too (a Gaussian over nearby points, other cards included), over a
+// few rounds, and there is no lift band. Pushed point by point, hair crumples where the heads' ears differ.
+// `skin` (with smooth > 0): the real UBE head when `ube` and the measure are evened heads (EvenHead). The real skin
+// decides what is under; hair near an ear (where real and evened normals differ) is not pushed: the ear may show.
 std::vector<Vector3> FitPart(const HeadSurface& ube, const PartHeights& part, const std::vector<Vector3>& verts,
-                             float fadeStart, float fadeEnd);
+                             float fadeStart, float fadeEnd, int smooth = 0, const HeadSurface* skin = nullptr);
+// A head with its ears and other small bumps evened out: each point moves to the Gaussian (radius `blur`) and area
+// weighted mean of its `near` nearest points. Hair is fitted on such heads: per point, the closest real skin jumps
+// between ear and skull, and hair that passes behind or over an ear takes the ear's shape and crumples.
+// The defaults are measured on Apachii hair: 1.5 leaves crumples at the ears, 3.5 puffs the hair up.
+std::vector<Vector3> EvenHead(const std::vector<Vector3>& verts, const std::vector<nifly::Triangle>& tris, float blur = 2.5f,
+                              std::size_t near = 500);
+// Laplacian smoothing of per-vertex offsets over a mesh: each round moves every offset halfway to the mean of its
+// edge neighbours'. An even offset stays as it is.
+void SmoothOffsets(const std::vector<nifly::Triangle>& tris, std::vector<Vector3>& offsets, int rounds);
 // FitPart for a part on a morphed UBE head (`ube`, same triangles as `ref`, the unmorphed UBE head): the unmorphed part
 // (PartHeights::rest) is fitted to `ref`, follows the head's move from `ref` to `ube` (FollowHead), adds its own morph
 // (`verts` - rest, CombineMoves), then FitPart on `ube`. A plain FitPart moves only along the normal and so loses the
 // head's sideways moves (a brow angle slider on the head, not on the brows).
+// `skin`: the real morphed UBE head for evened `ref` and `ube`, as FitPart's.
 std::vector<Vector3> FitPartMorphed(const HeadSurface& ref, const HeadSurface& ube, const PartHeights& part,
-                                    const std::vector<Vector3>& verts, float fadeStart, float fadeEnd);
+                                    const std::vector<Vector3>& verts, float fadeStart, float fadeEnd, int smooth = 0,
+                                    const HeadSurface* skin = nullptr);
 // Offsets that lay lashes made for the vanilla head onto UBE's own lashes (`reference`), per eye (x < 0, x >= 0):
 // each side's bounding box onto the reference side's. The vanilla head has closed lids and UBE open eyes, so the
 // skin height does not place lashes. Zero for a side either shape lacks.
