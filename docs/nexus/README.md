@@ -18,7 +18,9 @@ Everything for the Nexus Mods page of **UBE Unbound**. The upload itself is done
 
 `UBEComp.esp`, `SKSE\Plugins\UBEComp.dll` and `UBEComp.ini`, `Scripts\*.pex` with sources, the
 `facegenmorphs\UBEComp.esp\races.ini`, `tools\ubeconv-cli.exe` (offline prebuild), `README.md`, `LICENSE`.
-No UBE, 3BA or vanilla assets: every converted or fitted mesh is generated on the user's machine.
+No UBE, 3BA or vanilla assets. The UBE body, hands and feet come from the user's own BodySlide build (a requirement);
+converted armour and fitted head parts are generated on the user's machine. Stronger UBE expression TRIs
+(`ubeconv-cli expressions`) are an optional local step and are not shipped, because they derive from other mods' assets.
 
 ## Changelog
 
