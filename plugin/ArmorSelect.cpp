@@ -102,7 +102,7 @@ namespace UBEComp::ArmorSelect {
                 std::lock_guard lock(g_logLock);
                 if (!g_logged.insert(normalized).second) return;
                 if (auto dir = SKSE::log::log_directory()) {
-                    std::ofstream out(*dir / "UBEComp_Unconverted.txt", std::ios::app);
+                    std::ofstream out(*dir / "UBESlider_Unconverted.txt", std::ios::app);
                     const auto* file = armor->GetFile(0);
                     out << (file ? file->GetFilename() : "?"sv) << '\t' << std::format("{:08X}", armor->GetFormID()) << '\t'
                         << armor->GetName() << '\t' << normalized << '\n';

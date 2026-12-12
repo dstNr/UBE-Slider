@@ -118,7 +118,7 @@ namespace UBEComp::AutoConvert {
         }
 
         void LoadManifest() {
-            g_manifest = ReadManifest(GenDir() / "UBEComp.manifest");
+            g_manifest = ReadManifest(GenDir() / "UBEComp.manifest");  // old name kept so existing caches stay valid
             logger::info("AutoConvert: manifest has {} entries", g_manifest.size());
             g_prebuild = ReadManifest(GenDir() / "UBEComp.prebuild.manifest");
             logger::info("AutoConvert: prebuild manifest has {} entries", g_prebuild.size());
@@ -181,7 +181,7 @@ namespace UBEComp::AutoConvert {
                     logger::warn("AutoConvert: {} is not a zeroed build; build the UBE body with the Zeroed Sliders "
                                  "preset and Build Morphs, or converted armor will not fit",
                                  PathText(file));
-                    Notify("UBEComp: UBE body not built with Zeroed Sliders + Morphs - converted armor may not fit");
+                    Notify("UBE Slider: UBE body not built with Zeroed Sliders + Morphs - converted armor may not fit");
                     return;
                 }
             }
@@ -197,7 +197,7 @@ namespace UBEComp::AutoConvert {
             if (!Guarded([&] { assets = ubeconv::LoadAssets({bodySlide}); }, error)) {
                 logger::error("AutoConvert: conversion references missing ({}), auto conversion off", error);
                 g_off = true;
-                Notify("UBEComp: UBE conversion references missing - auto conversion off");
+                Notify("UBE Slider: UBE conversion references missing - auto conversion off");
                 return false;
             }
             const auto& a = *assets;

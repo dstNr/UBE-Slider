@@ -474,7 +474,7 @@ namespace UBEComp::BodySwap {
             // is hidden, so switch the body back instead of leaving the player half UBE.
             logger::error("BodySwap: armor hooks unavailable, switching UBE off");
             if (Apply(false)) {
-                RE::SendHUDMessage::ShowHUDMessage("UBEComp: armor hooks unavailable - UBE body switched off");
+                RE::SendHUDMessage::ShowHUDMessage("UBE Slider: armor hooks unavailable - UBE body switched off");
             } else {
                 logger::error("BodySwap: switching UBE off failed");
             }
@@ -497,9 +497,9 @@ namespace UBEComp::BodySwap {
 
     void RegisterPapyrus() {
         const bool ok = SKSE::GetPapyrusInterface()->Register([](RE::BSScript::IVirtualMachine* vm) {
-            vm->RegisterFunction("SetUBE"sv, "UBEComp"sv, SetUBE);
-            vm->RegisterFunction("IsUBE"sv, "UBEComp"sv, IsUBE);
-            vm->RegisterFunction("IsSupported"sv, "UBEComp"sv, IsSupported);
+            vm->RegisterFunction("SetUBE"sv, "UBESlider"sv, SetUBE);
+            vm->RegisterFunction("IsUBE"sv, "UBESlider"sv, IsUBE);
+            vm->RegisterFunction("IsSupported"sv, "UBESlider"sv, IsSupported);
             return true;
         });
         if (!ok) logger::error("BodySwap: Papyrus registration failed");

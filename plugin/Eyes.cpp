@@ -20,7 +20,7 @@ namespace UBEComp::Eyes {
     namespace {
         using Type = RE::BGSHeadPart::HeadPartType;
 
-        // Guards g_kinds and g_written. Taken alone: nothing is called under it that takes another UBEComp lock.
+        // Guards g_kinds and g_written. Taken alone: nothing is called under it that takes another UBESlider lock.
         std::mutex g_mutex;
 
         // Model plus the three TRI paths: they must change together (foreign eye TRIs have 176/186 vertices,

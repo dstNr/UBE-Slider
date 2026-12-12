@@ -24,7 +24,7 @@ namespace UBEComp::Figure {
     namespace {
         namespace fs = std::filesystem;
         using Clock = std::chrono::steady_clock;
-        constexpr const char* kKey = "UBEComp";
+        constexpr const char* kKey = "UBEComp";  // kept from the old name: BodyFitPhysics and saved presets read this key
         constexpr const char* kClotheKey = "OClothe";  // OBody's clothed refit (ORefit), 3BA sliders
 
         std::atomic<const ubeconv::FigureTable*> g_table = nullptr;  // set once by the worker, never freed
@@ -218,7 +218,7 @@ namespace UBEComp::Figure {
             }
         }
 
-        // SKSE mod event "UBEComp_FigureChanged" (sender: the actor, numArg: UBE morphs now under kKey, 0 when removed),
+        // SKSE mod event "UBEComp_FigureChanged" (old name kept, BodyFitPhysics listens for it) (sender: the actor, numArg: UBE morphs now under kKey, 0 when removed),
         // sent right after the morphs changed. Readers of the morphs (BodyFitPhysics) need not poll for the late write.
         void Announce(RE::Actor* actor, std::size_t count) {
             SKSE::ModCallbackEvent e{"UBEComp_FigureChanged", "", static_cast<float>(count), actor};

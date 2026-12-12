@@ -5,7 +5,7 @@
 ![Skyrim](https://img.shields.io/badge/Skyrim-SE%20%2F%20AE%20up%20to%201.7.104-0b2942?style=flat-square)
 ![SKSE64](https://img.shields.io/badge/requires-SKSE64-1f4e79?style=flat-square)
 ![CommonLibSSE-NG](https://img.shields.io/badge/built%20with-CommonLibSSE--NG-2d82c8?style=flat-square)
-![Version](https://img.shields.io/badge/version-0.1.0%20early%20release-e3b341?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.2.0%20early%20release-e3b341?style=flat-square)
 ![Licence](https://img.shields.io/badge/licence-GPL--3.0-3fb950?style=flat-square)
 
 **UBE 2.0 body and head for the vanilla races, without a custom race** — a native
@@ -23,7 +23,7 @@ that lets the UBE 2.0 body work with vanilla races, custom races built on them, 
 
 > [!WARNING]
 > **Early release.** UBE Slider is new and may still contain bugs. Keep a save from before you install it,
-> and please report problems with your `UBEComp.log` (see [Installation](#installation)).
+> and please report problems with your `UBESlider.log` (see [Installation](#installation)).
 
 ---
 
@@ -35,7 +35,7 @@ In RaceMenu, set the **"UBE Body"** slider in the Body category to `1` (UBE) or 
 
 The setting is saved with the game. UBE's standalone races are hidden from the RaceMenu race list so you cannot pick one by mistake (UBE's *"UBE_Preset"* category is UBE's own preset loader, not this toggle).
 
-<sub>The files keep the technical name `UBEComp` (`UBEComp.dll`, `UBEComp.esp`, `UBEComp.ini`, `UBEComp.log`) so existing saves stay compatible.</sub>
+<sub>**Updating from 0.1.0:** version 0.2.0 renamed every file from `UBEComp` to `UBESlider` (`UBESlider.dll`, `.esp`, `.ini`, `.log`, scripts). Remove 0.1.0 completely and start a new game; saves made with 0.1.0 lose the UBE setting. The figure morph key and the `UBEComp_FigureChanged` mod event keep their old names so companion mods keep working.</sub>
 
 ### Automatic background 3BA → UBE armour conversion
 
@@ -59,7 +59,7 @@ The transfer assumes RaceMenu's default additive body morph mode (`iBodyMorphMod
 
 **Prerequisites:**
 - **[CBBE 3BA](https://www.nexusmods.com/skyrimspecialedition/mods/30174)** installed, with BodySlide project `CBBE 3BBB Body Amazing`.
-- **UBE 2.0 body** built in BodySlide with **Zeroed Sliders** and **Build Morphs** (`UBEComp` logs a warning if the body was built from a baked preset).
+- **UBE 2.0 body** built in BodySlide with **Zeroed Sliders** and **Build Morphs** (`UBESlider` logs a warning if the body was built from a baked preset).
 - **BodySlide conversion references** for *"3BA to UBE 2.0"* installed (the same references used for armour auto-conversion).
 
 **Limit:** A body shape baked directly into the 3BA `.nif` (built with a BodySlide preset instead of Zeroed Sliders) exists only as vertex positions, not as runtime SKEE morphs, and cannot be transferred.
@@ -80,7 +80,7 @@ Mods authored for the vanilla head normally clip into or vanish on the UBE head.
 
 ### Custom races
 
-Any playable custom race whose `MorphRace` is a vanilla race (most human and elf race mods use Nord) gets that race's UBE race automatically, and its vampire variant (`<race>Vampire`) gets the corresponding UBE vampire race. Non-playable races or custom overrides can be mapped in `UBEComp.ini` under `[Races]`.
+Any playable custom race whose `MorphRace` is a vanilla race (most human and elf race mods use Nord) gets that race's UBE race automatically, and its vampire variant (`<race>Vampire`) gets the corresponding UBE vampire race. Non-playable races or custom overrides can be mapped in `UBESlider.ini` under `[Races]`.
 
 ---
 
@@ -100,19 +100,19 @@ Any playable custom race whose `MorphRace` is a vanilla race (most human and elf
 
 ## Installation
 
-1. Install the archive with your mod manager (MO2, Vortex) and enable `UBEComp.esp`.
+1. Install the archive with your mod manager (MO2, Vortex) and enable `UBESlider.esp`.
 2. Build the UBE body in BodySlide as described above.
 3. In game, open RaceMenu and set the **"UBE Body"** slider (Body category) to `1`.
 
 **Uninstall:** set the slider to `0`, save, then remove the mod. Generated meshes in `meshes\!UBEGen` can be deleted afterwards.
 
-**Bug reports:** please attach `Documents\My Games\Skyrim Special Edition\SKSE\UBEComp.log` (GOG: `Skyrim Special Edition GOG`). Armour that could not be converted is listed in `UBEComp_Unconverted.txt` next to it.
+**Bug reports:** please attach `Documents\My Games\Skyrim Special Edition\SKSE\UBESlider.log` (GOG: `Skyrim Special Edition GOG`). Armour that could not be converted is listed in `UBESlider_Unconverted.txt` next to it.
 
 ---
 
 ## Usage & Configuration
 
-Settings live in `Data\SKSE\Plugins\UBEComp.ini` (delete any line to restore its default):
+Settings live in `Data\SKSE\Plugins\UBESlider.ini` (delete any line to restore its default):
 
 | Section | Key | Default | Description |
 |---|---|---|---|
@@ -126,7 +126,7 @@ Settings live in `Data\SKSE\Plugins\UBEComp.ini` (delete any line to restore its
 | `[Brows]` | `bEnabled` / `fUVIoU` | `1` / `0.6` | Swap compatible brow mods onto the UBE brow mesh & TRIs in UBE mode |
 | `[HeadFit]` | `bEnabled` / `fFadeStart` / `fFadeEnd` | `1` / `2` / `6` | Fit foreign hair and head parts to the UBE head with distance fade-out |
 | `[HeadFit]` | `iHairSmooth` | `30` | Hair is fitted over an evened head without the ear shapes and pushed out of the skin as one smooth surface, so it lies smooth around the ears (the ear may show through). `0` = fit to the real head shape point by point |
-| `[Debug]` | `bDiag` | `0` | `1`: extra `DIAG` lines in `UBEComp.log` (grows fast) |
+| `[Debug]` | `bDiag` | `0` | `1`: extra `DIAG` lines in `UBESlider.log` (grows fast) |
 | `[Races]` | `<RaceEditorID>` | *(auto)* | Map a custom race to a UBE race (`MyCustomRace = 00UBE_DarkElfRace`) or exclude it (`= none`) |
 
 **Converting before the game (prebuild):** `ubeconv-cli prebuild` converts, outside the game, every armour the game or an earlier prebuild converted (`UBEComp.manifest`, `UBEComp.prebuild.manifest`) plus any you list, into a mod folder of its own. In game those armours are then up to date and skipped, so they need no slot and no rebuild. Add it as an MO2 executable (Program: `tools\ubeconv-cli.exe` in the UBE Slider mod folder) with these arguments and run it from MO2 after BodySlide:
@@ -174,7 +174,7 @@ build.bat
 
 The recursive update is required (`CommonLibSSE-NG` has a nested `openvr` submodule). `build.bat` configures, builds and runs the unit test suite (`BUILD_OK`).
 
-Logs are written to `Documents\My Games\Skyrim Special Edition\SKSE\UBEComp.log` (see [Installation](#installation)), even under MO2 setups that redirect `Skyrim.INI`.
+Logs are written to `Documents\My Games\Skyrim Special Edition\SKSE\UBESlider.log` (see [Installation](#installation)), even under MO2 setups that redirect `Skyrim.INI`.
 
 <details>
 <summary><b>Papyrus compilation, packaging and the offline CLI (<code>ubeconv-cli.exe</code>)</b></summary>
@@ -187,7 +187,7 @@ The Papyrus scripts require `RaceMenuBase.psc`, extracted from `RaceMenu.bsa` wi
 - `PAPYRUS_IMPORTS` — semicolon-separated import folders: this repo's `papyrus`, extracted RaceMenu sources, SKSE script sources and base game script sources
 - `UBECOMP_DEPLOY` — optional MO2 mod folder to copy the build into
 
-Without `PAPYRUS_COMPILER` only the ESP is built. `package.ps1` builds `dist\UBEComp-<version>.7z` after `tools/privacy-check-dist.sh` prints `CLEAN`.
+Without `PAPYRUS_COMPILER` only the ESP is built. `package.ps1` builds `dist\UBE-Slider-<version>.7z` after `tools/privacy-check-dist.sh` prints `CLEAN`.
 
 Offline diagnostic and conversion CLI (`build\ubeconv-cli.exe`; the release archive ships it as `tools\ubeconv-cli.exe`):
 
@@ -209,10 +209,10 @@ ubeconv-cli clip --root <BodySlide dir> [--root ...] <3BA nif> [<converted nif>]
 | Path | Contents |
 |---|---|
 | `core/` | Game-free conversion & fitting library (`ubeconv`): BodySlide OSD/OSP/NIF reader, 3BA → UBE mesh converter, weight transfer, UV matcher, least-squares figure solver, head-part fitter |
-| `plugin/` | SKSE plugin (`UBEComp.dll`): RaceMenu slider & body swap, background armour auto-converter, eye/brow runtime head-part swap, head-part fitter, figure transfer, custom-race mapper |
+| `plugin/` | SKSE plugin (`UBESlider.dll`): RaceMenu slider & body swap, background armour auto-converter, eye/brow runtime head-part swap, head-part fitter, figure transfer, custom-race mapper |
 | `cli/` | Offline CLI (`ubeconv-cli.exe`) for dry runs, preset conversion, expression TRI transfer and mesh inspection |
 | `papyrus/` | RaceMenu callback script sources |
-| `data/` | Shipped `SKSE\Plugins\UBEComp.ini` and `facegenmorphs\UBEComp.esp\races.ini` |
+| `data/` | Shipped `SKSE\Plugins\UBESlider.ini` and `facegenmorphs\UBESlider.esp\races.ini` |
 | `docs/` | Development notes, partly in German: engine research, working status, in-game test checklist, design specs and the Nexus page text |
 
 ---

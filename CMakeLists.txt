@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(UBEComp VERSION 0.1.0 LANGUAGES CXX)
+project(UBESlider VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -66,7 +66,7 @@ include(${COMMONLIB_SRC_DIR}/cmake/CommonLibSSE.cmake)
 find_path(SIMPLEINI_INCLUDE_DIRS "SimpleIni.h" REQUIRED)
 
 add_commonlibsse_plugin(
-    UBEComp
+    UBESlider
     AUTHOR "dstNr"
     SOURCES
         plugin/ArmorSelect.cpp
@@ -97,12 +97,12 @@ add_commonlibsse_plugin(
         plugin/TintSwap.cpp
         plugin/TintSwap.h
 )
-target_compile_features(UBEComp PRIVATE cxx_std_23)
-target_link_libraries(UBEComp PRIVATE ubeconv)
-target_include_directories(UBEComp PRIVATE plugin ${SIMPLEINI_INCLUDE_DIRS})
-target_precompile_headers(UBEComp PRIVATE plugin/PCH.h)
-target_compile_definitions(UBEComp PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_features(UBESlider PRIVATE cxx_std_23)
+target_link_libraries(UBESlider PRIVATE ubeconv)
+target_include_directories(UBESlider PRIVATE plugin ${SIMPLEINI_INCLUDE_DIRS})
+target_precompile_headers(UBESlider PRIVATE plugin/PCH.h)
+target_compile_definitions(UBESlider PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 if (MSVC)
-    target_compile_options(UBEComp PRIVATE /permissive- /Zc:preprocessor /utf-8)
-    target_link_options(UBEComp PRIVATE /PDBALTPATH:%_PDB%)
+    target_compile_options(UBESlider PRIVATE /permissive- /Zc:preprocessor /utf-8)
+    target_link_options(UBESlider PRIVATE /PDBALTPATH:%_PDB%)
 endif()

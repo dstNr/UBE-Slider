@@ -1,15 +1,15 @@
-Scriptname UBEComp_RaceMenu extends RaceMenuBase
+Scriptname UBESlider_RaceMenu extends RaceMenuBase
 
 ; Papyrus names are case-insensitive: a property named CALLBACK would be shadowed by the event parameter "callback".
-String Property UBE_BODY_CALLBACK = "UBEComp_UBEBody" AutoReadOnly
+String Property UBE_BODY_CALLBACK = "UBESlider_UBEBody" AutoReadOnly
 
 Event OnSliderRequest(Actor player, ActorBase playerBase, Race actorRace, Bool isFemale)
 	; RaceMenuBase never flushes the slider buffer after a sliders-only data request, so every such
 	; request would send the earlier entries again plus a new one: start from an empty buffer.
 	FlushBuffer(BUFFER_SLIDERS)
-	If UBEComp.IsSupported()
+	If UBESlider.IsSupported()
 		Float value = 0.0
-		If UBEComp.IsUBE()
+		If UBESlider.IsUBE()
 			value = 1.0
 		EndIf
 		AddSlider("UBE Body", CATEGORY_BODY, UBE_BODY_CALLBACK, 0.0, 1.0, 1.0, value)
@@ -18,6 +18,6 @@ EndEvent
 
 Event OnSliderChanged(String callback, Float value)
 	If callback == UBE_BODY_CALLBACK
-		UBEComp.SetUBE(value >= 0.5)
+		UBESlider.SetUBE(value >= 0.5)
 	EndIf
 EndEvent

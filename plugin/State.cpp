@@ -120,8 +120,8 @@ namespace UBEComp::State {
     void LoadSettings() {
         CSimpleIniA ini;
         // A missing file keeps the defaults; the shipped ini only documents them.
-        if (ini.LoadFile("Data/SKSE/Plugins/UBEComp.ini") < 0) {
-            logger::info("Settings: UBEComp.ini not found, using defaults");
+        if (ini.LoadFile("Data/SKSE/Plugins/UBESlider.ini") < 0) {
+            logger::info("Settings: UBESlider.ini not found, using defaults");
         }
         g_settings.slot53Rule = ini.GetBoolValue("General", "bSlot53Rule", g_settings.slot53Rule);
         g_settings.autoConvert = ini.GetBoolValue("AutoConvert", "bEnabled", g_settings.autoConvert);

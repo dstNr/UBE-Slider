@@ -65,10 +65,10 @@ namespace {
         return false;
     }
 
-    // [AutoConvert] bConvertUnknown of the first UBEComp.ini; the plugin's default (State.h) without one.
+    // [AutoConvert] bConvertUnknown of the first UBESlider.ini; the plugin's default (State.h) without one.
     bool ConvertUnknown(const std::vector<fs::path>& roots) {
         for (const auto& r : roots) {
-            std::ifstream in(r / "SKSE" / "Plugins" / "UBEComp.ini");
+            std::ifstream in(r / "SKSE" / "Plugins" / "UBESlider.ini");
             if (!in) continue;
             std::string line, section;
             while (std::getline(in, line)) {

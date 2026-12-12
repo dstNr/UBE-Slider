@@ -1,4 +1,4 @@
-"""Writes UBEComp.esp: one start-game-enabled quest carrying the UBEComp_RaceMenu script.
+"""Writes UBESlider.esp: one start-game-enabled quest carrying the UBESlider_RaceMenu script.
 
 Record layout per UESP (Skyrim mod file format: TES4, GRUP, QUST, VMAD).
 """
@@ -41,16 +41,16 @@ def build() -> bytes:
                   + sub(b"MAST", zstr("Skyrim.esm")) + sub(b"DATA", struct.pack("<Q", 0)))
     # DNAM: flags uint16 (0x0001 start game enabled), priority, unknown, unknown int32, quest type
     dnam = struct.pack("<HBBIi", 0x0001, 0, 0, 0, 0)
-    qust = record(b"QUST", 0, QUEST_FORM_ID, sub(b"EDID", zstr("UBEComp_RaceMenuQuest"))
-                  + sub(b"VMAD", vmad("UBEComp_RaceMenu"))
-                  + sub(b"FULL", zstr("UBEComp RaceMenu"))
+    qust = record(b"QUST", 0, QUEST_FORM_ID, sub(b"EDID", zstr("UBESlider_RaceMenuQuest"))
+                  + sub(b"VMAD", vmad("UBESlider_RaceMenu"))
+                  + sub(b"FULL", zstr("UBE Slider RaceMenu"))
                   + sub(b"DNAM", dnam)
                   + sub(b"NEXT", b""))
     return tes4 + group(b"QUST", qust)
 
 
 if __name__ == "__main__":
-    out = sys.argv[1] if len(sys.argv) > 1 else "UBEComp.esp"
+    out = sys.argv[1] if len(sys.argv) > 1 else "UBESlider.esp"
     with open(out, "wb") as f:
         f.write(build())
     print("wrote", out)

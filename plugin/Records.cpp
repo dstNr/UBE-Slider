@@ -201,12 +201,12 @@ namespace UBEComp::Records {
     bool Init() {
         auto* dh = RE::TESDataHandler::GetSingleton();
         if (!dh->LookupModByName(kUbePlugin)) {
-            logger::error("Records: {} not loaded, UBEComp disabled", kUbePlugin);
+            logger::error("Records: {} not loaded, UBESlider disabled", kUbePlugin);
             return false;
         }
         g_skin = dh->LookupForm<RE::TESObjectARMO>(kUbeSkinLocal, kUbePlugin);
         if (!g_skin) {
-            logger::error("Records: 00UBE_SkinNaked not found, UBEComp disabled");
+            logger::error("Records: 00UBE_SkinNaked not found, UBESlider disabled");
             return false;
         }
         std::unordered_map<std::string, RE::TESRace*> ubeByEdid;  // lowercase EditorID
@@ -250,7 +250,7 @@ namespace UBEComp::Records {
             }
         }
         if (g_map.empty()) {
-            logger::error("Records: no UBE races found, UBEComp disabled");
+            logger::error("Records: no UBE races found, UBESlider disabled");
             g_skin = nullptr;
             return false;
         }

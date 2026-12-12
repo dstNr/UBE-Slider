@@ -17,7 +17,7 @@ namespace {
         try {
             auto path = SKSE::log::log_directory();
             if (!path) return;
-            *path /= "UBEComp.log";
+            *path /= "UBESlider.log";
             // Leaked on purpose: spdlog's registry outlives static teardown and still holds the stream.
             auto& file = *new std::ofstream(*path, std::ios::trunc);
             if (!file) return;
@@ -53,7 +53,7 @@ namespace {
             bool enabled = false;
             TryInstall("Records", [&] { enabled = UBEComp::Records::Init(); });
             if (enabled) {
-                logger::info("Records: UBEComp enabled");
+                logger::info("Records: UBESlider enabled");
                 // The callback is set before the armor hooks go live; if this fails, ArmorSelect runs without one.
                 TryInstall("AutoConvert", UBEComp::AutoConvert::Install);
                 // A throw leaves ArmorSelect::Installed() false, so BodySwap refuses UBE as with missing hooks.
@@ -109,16 +109,16 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse) {
         // Documents path, which would terminate. InitLogger provides the log instead.
         SKSE::Init(a_skse, { .log = false });
         InitLogger();
-        logger::info("UBEComp loaded, runtime {}", a_skse->RuntimeVersion().string());
+        logger::info("UBESlider loaded, runtime {}", a_skse->RuntimeVersion().string());
         SKSE::AllocTrampoline(1 << 8);  // 14 bytes per hooked call site (Tasks 6 and 7), with reserve
         UBEComp::State::LoadSettings();
         UBEComp::State::Install();
         UBEComp::BodySwap::RegisterPapyrus();
         SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
     } catch (const std::exception& e) {
-        logger::error("UBEComp: exception during plugin load, running degraded: {}", e.what());
+        logger::error("UBESlider: exception during plugin load, running degraded: {}", e.what());
     } catch (...) {
-        logger::error("UBEComp: unknown exception during plugin load, running degraded");
+        logger::error("UBESlider: unknown exception during plugin load, running degraded");
     }
     return true;
 }
