@@ -1,6 +1,6 @@
 <div align="center">
 
-# UBE Unbound
+# UBE Slider
 
 ![Skyrim](https://img.shields.io/badge/Skyrim-SE%20%2F%20AE%20up%20to%201.7.104-0b2942?style=flat-square)
 ![SKSE64](https://img.shields.io/badge/requires-SKSE64-1f4e79?style=flat-square)
@@ -22,7 +22,7 @@ that lets the UBE 2.0 body work with vanilla races, custom races built on them, 
 </div>
 
 > [!WARNING]
-> **Early release.** UBE Unbound is new and may still contain bugs. Keep a save from before you install it,
+> **Early release.** UBE Slider is new and may still contain bugs. Keep a save from before you install it,
 > and please report problems with your `UBEComp.log` (see [Installation](#installation)).
 
 ---
@@ -68,9 +68,9 @@ The transfer assumes RaceMenu's default additive body morph mode (`iBodyMorphMod
 
 ### Eyes, brows and head parts from vanilla/3BA mods
 
-Mods authored for the vanilla head normally clip into or vanish on the UBE head. `UBE Unbound` handles them automatically in UBE mode:
+Mods authored for the vanilla head normally clip into or vanish on the UBE head. `UBE Slider` handles them automatically in UBE mode:
 
-| Head Part Type | How UBE Unbound handles it |
+| Head Part Type | How UBE Slider handles it |
 |---|---|
 | **Eyes (`[Eyes]`)** | Eye mods whose UV layout overlaps the vanilla eyes (`fUVIoU >= 0.6`) are listed in RaceMenu. While the player wears one, its record carries the **UBE eye mesh & TRIs** and keeps the mod's textures. Base-game eyes the player wears (e.g. from a CharGen preset) get the same treatment, except the vanilla races' default eyes |
 | **Brows (`[Brows]`)** | Brow mods whose texture layout fits the UBE default brows (`fUVIoU >= 0.6`, e.g. vanilla/HPH layouts): while the player wears one, its record carries the **UBE brow mesh & TRIs** so it moves with the UBE face during expressions |
@@ -129,10 +129,10 @@ Settings live in `Data\SKSE\Plugins\UBEComp.ini` (delete any line to restore its
 | `[Debug]` | `bDiag` | `0` | `1`: extra `DIAG` lines in `UBEComp.log` (grows fast) |
 | `[Races]` | `<RaceEditorID>` | *(auto)* | Map a custom race to a UBE race (`MyCustomRace = 00UBE_DarkElfRace`) or exclude it (`= none`) |
 
-**Converting before the game (prebuild):** `ubeconv-cli prebuild` converts, outside the game, every armour the game or an earlier prebuild converted (`UBEComp.manifest`, `UBEComp.prebuild.manifest`) plus any you list, into a mod folder of its own. In game those armours are then up to date and skipped, so they need no slot and no rebuild. Add it as an MO2 executable (Program: `tools\ubeconv-cli.exe` in the UBE Unbound mod folder) with these arguments and run it from MO2 after BodySlide:
+**Converting before the game (prebuild):** `ubeconv-cli prebuild` converts, outside the game, every armour the game or an earlier prebuild converted (`UBEComp.manifest`, `UBEComp.prebuild.manifest`) plus any you list, into a mod folder of its own. In game those armours are then up to date and skipped, so they need no slot and no rebuild. Add it as an MO2 executable (Program: `tools\ubeconv-cli.exe` in the UBE Slider mod folder) with these arguments and run it from MO2 after BodySlide:
 
 ```
-prebuild --mo2 "<instance>" --profile "<profile>" --data "<Game Root>\Data" --out "<instance>\mods\UBE Unbound - Prebuilt Armour"
+prebuild --mo2 "<instance>" --profile "<profile>" --data "<Game Root>\Data" --out "<instance>\mods\UBE Slider - Prebuilt Armour"
 ```
 
 - `--list <file>`: also convert these meshes (one game path per line, e.g. `armor\foo\cuirass_1.nif`; `#` starts a comment).
@@ -166,8 +166,8 @@ prebuild --mo2 "<instance>" --profile "<profile>" --data "<Game Root>\Data" --ou
 Toolchain: **Visual Studio 2022 Build Tools** (MSVC + CMake + Ninja) and **vcpkg** (`VCPKG_ROOT`, default `%USERPROFILE%\vcpkg`, triplet `x64-windows-static-md`).
 
 ```bat
-git clone https://github.com/dstNr/UBE-Unbound.git
-cd UBE-Unbound
+git clone https://github.com/dstNr/UBE-Slider.git
+cd UBE-Slider
 git submodule update --init --recursive
 build.bat
 ```

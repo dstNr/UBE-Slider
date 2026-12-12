@@ -1,10 +1,10 @@
 # Nexus release material
 
-Everything for the Nexus Mods page of **UBE Unbound**. The upload itself is done by hand on Nexus.
+Everything for the Nexus Mods page of **UBE Slider**. The upload itself is done by hand on Nexus.
 
 | Field | Value |
 |---|---|
-| Name | UBE Unbound |
+| Name | UBE Slider |
 | Version | 0.1.0 (early release, may still contain bugs) |
 | Category | Body, Face, and Hair |
 | Adult content | yes (UBE 2.0 itself is marked adult) |
@@ -12,7 +12,7 @@ Everything for the Nexus Mods page of **UBE Unbound**. The upload itself is done
 | Description | [description.bbcode](description.bbcode) (paste in the BBCode editor) |
 | Main file | `dist\UBEComp-0.1.0.7z`, built by `package.ps1` |
 | Requirements | SKSE64 (30379), Address Library (32444), RaceMenu (19080), UBE 2.0 (92989), CBBE 3BA (30174), BodySlide and Outfit Studio (201) |
-| Permissions | GPL-3.0; source link github.com/dstNr/UBE-Unbound (the repository must be public before the upload) |
+| Permissions | GPL-3.0; source link github.com/dstNr/UBE-Slider (the repository must be public before the upload) |
 
 ## Archive contents
 
