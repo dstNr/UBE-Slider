@@ -18,6 +18,8 @@ function Put($src, $dst) {
   Copy-Item $src $dst
 }
 Put build\UBEComp.dll $plugins
+New-Item -ItemType Directory -Force "$stage\tools" | Out-Null
+Put build\ubeconv-cli.exe "$stage\tools"
 Put data\SKSE\Plugins\UBEComp.ini $plugins
 Put build\UBEComp.esp $stage
 # The compiler writes the Windows user name and machine name into the .pex header; scrub them.
