@@ -44,6 +44,8 @@ namespace {
         std::filesystem::path shapesOf;  // --shapes-of: the user's built mesh (ConvertOptions::armorShapes)
         std::filesystem::path materialOf;  // --material-of: the game mesh (ConvertOptions::materialSource)
         std::filesystem::path save;      // --save: morphclip writes the nif as the last preset shaped it
+        std::string headTri, headMorph;  // --head-morph <tri> <name>: headfit on the UBE head with that slider at 1
+        bool oldEven = false;            // --old-even: headfit evens a morphed head as before 0.2.1 (for comparison)
     };
 
     Args Parse(int argc, char** argv) {
@@ -61,6 +63,11 @@ namespace {
                 a.materialOf = argv[++i];
             } else if (!std::strcmp(argv[i], "--save") && i + 1 < argc) {
                 a.save = argv[++i];
+            } else if (!std::strcmp(argv[i], "--head-morph") && i + 2 < argc) {
+                a.headTri = argv[++i];
+                a.headMorph = argv[++i];
+            } else if (!std::strcmp(argv[i], "--old-even")) {
+                a.oldEven = true;
             } else if (!std::strcmp(argv[i], "--no-weights")) {
                 a.noWeights = true;
             } else {
@@ -80,7 +87,7 @@ namespace {
                      "  ubeconv-cli convert --root <dir> [--root ...] <in.nif> <out.nif> <out.tri> <bodyTriPath> [--cut D] [--built <torso.nif>] [--no-weights] [--shapes-of <built.nif>] [--material-of <game.nif>]\n"
                      "  ubeconv-cli compare <a.nif> <b.nif>\n"
                      "  ubeconv-cli eyes <reference.nif> <nif> [<nif> ...]\n"
-                     "  ubeconv-cli headfit <vanilla head.nif> <ube head.nif> <part.nif> <out.nif> [<fadeStart> <fadeEnd> [<smooth rounds>]]\n"
+                     "  ubeconv-cli headfit <vanilla head.nif> <ube head.nif> <part.nif> <out.nif> [<fadeStart> <fadeEnd> [<smooth rounds>]] [--head-morph <ube head.tri> <morph> [--old-even]]\n"
                      "  ubeconv-cli expressions <vanilla head.nif> <vanilla.tri> <ube head.nif> <ube.tri> <out dir> <brows.nif> <brows.tri> [<part.nif> <part.tri> ...]\n"
                      "  ubeconv-cli clip --root <dir> [--root ...] <a.nif> [<b.nif>]\n"
                      "  ubeconv-cli dryrun --mo2 <instance> --profile <name> --data <game Data> --out <dir>"
@@ -577,6 +584,8 @@ namespace {
         return HeadSurface(std::move(verts), tris);
     }
 
+    nifly::MatTransform TriToHeadBone(const std::string& nifPath, FaceTri& tri);
+
     // Calibration for Spec E: fits every shape of a head part nif from the vanilla head onto the UBE head and writes it.
     // Everything in head-bone space. near = vertices closer than fadeEnd to the vanilla head; sitErr = mean over them
     // of |height over the UBE head - height over the vanilla head|: 0 means the part sits on the UBE head exactly as
@@ -599,13 +608,51 @@ namespace {
             clock = now;
             return d;
         };
-        const auto ube = Surface(ubeNif);
+        const auto ubeRef = Surface(ubeNif);
         std::printf("UBE head surface %.1f ms\n", ms());
+        // --head-morph: the UBE head with a RaceMenu slider at 1, hair fitted as in game (FitPartMorphed).
+        std::optional<HeadSurface> morphed;
+        if (!a.headTri.empty()) {
+            auto tri = ReadFaceTri(a.headTri);
+            TriToHeadBone(a.positional[1], tri);
+            const auto m = std::ranges::find(tri.morphs, a.headMorph, &FaceMorph::name);
+            if (m == tri.morphs.end()) throw std::runtime_error("no morph " + a.headMorph + " in " + a.headTri);
+            auto pts = ubeRef.Points();
+            for (std::size_t i = 0; i < pts.size(); ++i) pts[i] += m->deltas[i];
+            morphed.emplace(std::move(pts), ubeRef.Triangles());
+            if (!a.save.empty()) {  // --save: the morphed UBE head, to look at
+                const auto raw = ReadFaceTri(a.headTri);
+                const auto rm = std::ranges::find(raw.morphs, a.headMorph, &FaceMorph::name);
+                auto* shape = LargestShape(ubeNif);
+                auto v = *ubeNif.GetVertsForShape(shape);
+                for (std::size_t i = 0; i < v.size(); ++i) v[i] += rm->deltas[i];
+                ubeNif.SetVertsForShape(shape, v);
+                if (ubeNif.Save(a.save) != 0) throw std::runtime_error("cannot save " + a.save.string());
+            }
+        }
+        const auto& ube = morphed ? *morphed : ubeRef;
         // Hair (smooth rounds) is fitted on evened heads with the real UBE skin as guard, as in game.
-        std::optional<HeadSurface> vanillaEven, ubeEven;
+        std::optional<HeadSurface> vanillaEven, ubeEven, refEven;
         if (smooth > 0) {
             vanillaEven.emplace(EvenHead(vanilla.Points(), vanilla.Triangles()), vanilla.Triangles());
-            ubeEven.emplace(EvenHead(ube.Points(), ube.Triangles()), ube.Triangles());
+            ms();
+            const auto refEvenPts = EvenHead(ubeRef.Points(), ubeRef.Triangles());
+            refEven.emplace(refEvenPts, ubeRef.Triangles());
+            std::printf("evened reference %.1f ms\n", ms());
+            if (!morphed) {
+                ubeEven.emplace(refEvenPts, ubeRef.Triangles());
+            } else if (a.oldEven) {
+                auto pts = refEvenPts;
+                for (std::size_t i = 0; i < pts.size(); ++i) pts[i] += morphed->Points()[i] - ubeRef.Points()[i];
+                ubeEven.emplace(std::move(pts), ubeRef.Triangles());
+            } else {
+                const auto ear = EarPoints(ubeRef, *refEven);
+                std::printf("ear points %zd of %zu, %.1f ms\n", std::ranges::count(ear, true), ear.size(), ms());
+                const EvenMorph evenMorph(ubeRef, refEvenPts, ear);
+                std::printf("evened morph weights %.1f ms\n", ms());
+                ubeEven.emplace(evenMorph.Apply(morphed->Points()), ubeRef.Triangles());
+                std::printf("evened morph %.1f ms\n", ms());
+            }
             std::printf("evened heads %.1f ms\n", ms());
         }
         std::printf("fade %.2f..%.2f\n%-40s %7s %7s %12s %12s %10s\n", fadeStart, fadeEnd, "shape", "verts", "near",
@@ -620,8 +667,10 @@ namespace {
             s->GetTriangles(tris);
             const auto real = MeasurePart(vanilla, verts, tris);
             ms();
-            const auto offsets = smooth > 0 ? FitPart(*ubeEven, MeasurePart(*vanillaEven, verts, tris), verts, fadeStart, fadeEnd, smooth, &ube)
-                                            : FitPart(ube, real, verts, fadeStart, fadeEnd);
+            const auto offsets = smooth > 0 && morphed ? FitPartMorphed(*refEven, *ubeEven, MeasurePart(*vanillaEven, verts, tris), verts, fadeStart, fadeEnd, smooth, &ube)
+                                 : smooth > 0      ? FitPart(*ubeEven, MeasurePart(*vanillaEven, verts, tris), verts, fadeStart, fadeEnd, smooth, &ube)
+                                 : morphed         ? FitPartMorphed(ubeRef, ube, real, verts, fadeStart, fadeEnd)
+                                                   : FitPart(ube, real, verts, fadeStart, fadeEnd);
             const double fitMs = ms();
             const auto original = verts;
             std::size_t n = 0, under = 0;

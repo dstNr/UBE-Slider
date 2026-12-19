@@ -255,6 +255,91 @@ TEST(FitPart_EvenHeadsDrapeHairOverAnEarAndKeepItOffTheSkull) {
     }
 }
 
+namespace {
+    // Skull of radius 10 with an ear at +x, its vertices after the skull's: a thin flap (two sheets facing +-y) that
+    // stands out sideways, a fold like a real ear.
+    struct EarHead {
+        Mesh head;
+        std::size_t skull = 0;
+    };
+    EarHead MakeEarHead() {
+        const auto skull = SphereMesh(10.0f, 48, 96);
+        EarHead e{skull, skull.verts.size()};
+        constexpr int nx = 8, nz = 16;
+        for (const float y : {0.15f, -0.15f}) {
+            const auto first = static_cast<std::uint16_t>(e.head.verts.size());
+            for (int i = 0; i < nx; ++i)
+                for (int k = 0; k < nz; ++k) e.head.verts.emplace_back(9.8f + 1.7f * i / (nx - 1), y, -1.5f + 3.0f * k / (nz - 1));
+            const auto at = [&](int i, int k) { return static_cast<std::uint16_t>(first + i * nz + k); };
+            for (int i = 0; i + 1 < nx; ++i) {
+                for (int k = 0; k + 1 < nz; ++k) {
+                    e.head.tris.emplace_back(at(i, k), at(i + 1, k), at(i + 1, k + 1));
+                    e.head.tris.emplace_back(at(i, k), at(i + 1, k + 1), at(i, k + 1));
+                }
+            }
+        }
+        return e;
+    }
+    // An elf ear slider: the ear stretched up to a long tip.
+    std::vector<Vector3> ElfEar(const EarHead& e, std::vector<Vector3> verts) {
+        for (std::size_t i = e.skull; i < verts.size(); ++i) verts[i].z += (e.head.verts[i].z + 1.5f) * 1.5f;
+        return verts;
+    }
+}  // namespace
+
+TEST(EvenMorph_HairDoesNotWrapAroundAnElfEar) {
+    // In game: with an elf ear slider the hair wrapped around the ear, because the evened head carried the ear morph.
+    const auto e = MakeEarHead();
+    const auto skull = SphereMesh(10.0f, 48, 96);
+    const HeadSurface vanillaEven(EvenHead(skull.verts, skull.tris), skull.tris);
+    const HeadSurface ref(e.head.verts, e.head.tris);
+    const auto refEvenPts = EvenHead(e.head.verts, e.head.tris);
+    const HeadSurface refEven(refEvenPts, e.head.tris);
+    std::vector<bool> ear(e.head.verts.size(), false);  // the flap (the real UBE ears are found by EarPoints)
+    for (std::size_t i = e.skull; i < ear.size(); ++i) ear[i] = true;
+
+    const auto morphed = ElfEar(e, e.head.verts);
+    const auto evened = EvenMorph(ref, refEvenPts, ear).Apply(morphed);
+    for (std::size_t i = 0; i < evened.size(); ++i) CHECK(Length(evened[i] - refEvenPts[i]) < 1e-5f);
+    // The hair on it (without the skin guard, whose ear test needs a real ear) sits as without the slider; on the
+    // evened head as before (reference evened plus the morph) it follows the stretched ear.
+    const HeadSurface ubeEven(evened, e.head.tris);
+    auto before = refEvenPts;
+    for (std::size_t i = 0; i < before.size(); ++i) before[i] += morphed[i] - e.head.verts[i];
+    const HeadSurface ubeEvenBefore(before, e.head.tris);
+    const auto hair = Patch(11.0f, 25, 0.35f);
+    const auto measured = MeasurePart(vanillaEven, hair.verts, hair.tris);
+    const auto plain = FitPartMorphed(refEven, refEven, measured, hair.verts, 2.0f, 6.0f, 20);
+    const auto elf = FitPartMorphed(refEven, ubeEven, measured, hair.verts, 2.0f, 6.0f, 20);
+    const auto wrapped = FitPartMorphed(refEven, ubeEvenBefore, measured, hair.verts, 2.0f, 6.0f, 20);
+    float worst = 0.0f, worstBefore = 0.0f;
+    for (std::size_t i = 0; i < hair.verts.size(); ++i) {
+        worst = std::max(worst, Length(elf[i] - plain[i]));
+        worstBefore = std::max(worstBefore, Length(wrapped[i] - plain[i]));
+    }
+    CHECK(worst < 1e-4f);
+    CHECK(worstBefore > 0.5f);
+}
+
+TEST(EvenMorph_FollowsHeadWideMorphs) {
+    // A slider that makes the whole head 10% larger, together with the elf ear: the evened head grows with it.
+    const auto e = MakeEarHead();
+    const HeadSurface ref(e.head.verts, e.head.tris);
+    const auto refEvenPts = EvenHead(e.head.verts, e.head.tris);
+    std::vector<bool> ear(e.head.verts.size(), false);
+    for (std::size_t i = e.skull; i < ear.size(); ++i) ear[i] = true;
+    auto morphed = ElfEar(e, e.head.verts);
+    for (auto& v : morphed) v = v * 1.1f;
+    const auto even = EvenMorph(ref, refEvenPts, ear).Apply(morphed);
+    for (std::size_t i = 0; i < e.skull; ++i) CHECK(Length(even[i] - refEvenPts[i] * 1.1f) < 0.05f);
+    // The ear points move as the skull at the ear (about 1 outward, z scaled), without the elf ear's stretch (up to 5 in z).
+    for (std::size_t i = e.skull; i < even.size(); ++i) {
+        const auto move = even[i] - refEvenPts[i];
+        CHECK(move.x > 0.8f && move.x < 1.2f);
+        CHECK(std::fabs(move.z - 0.1f * e.head.verts[i].z) < 0.1f);
+    }
+}
+
 TEST(FitLashes_MapsEachSideOntoTheReferenceBox) {
     // Two lash sides; the reference is shifted by (0, 1, -1) and half as deep in y.
     const std::vector<Vector3> lashes{Vector3(1, 0, 0), Vector3(3, 2, 1), Vector3(-1, 0, 0), Vector3(-3, 2, 1)};

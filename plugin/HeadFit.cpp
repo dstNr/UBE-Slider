@@ -35,6 +35,8 @@ namespace UBEComp::HeadFit {
             // Both heads evened out (ubeconv::EvenHead): hair is measured and fitted on them, so it does not take the
             // shape of the ears.
             std::optional<ubeconv::HeadSurface> vanillaEven, ubeRefEven;
+            // The player's evened head (morphs in, ear sliders out): hair is fitted to it and follows it.
+            std::optional<ubeconv::EvenMorph> evenMorph;
             // Main thread only. A Job reads the PartHeights it points to on the ticker thread; entries are never erased.
             bool checked = false;  // the player's UBE head was compared with `ube`
             std::unordered_map<std::string, std::optional<ubeconv::PartHeights>> parts;  // "part nif|vertex count" -> Measure
@@ -58,6 +60,7 @@ namespace UBEComp::HeadFit {
             std::vector<RE::NiPoint3> fullBase;  // our base then: the part's own chargen morph since is base minus this
             std::vector<ubeconv::HeadBinding> bind;
             std::shared_ptr<const std::vector<ubeconv::Vector3>> boundHead;
+            bool even = false;  // bound to the evened head (hair), not the real one
         };
         std::unordered_map<const RE::BSGeometry*, Done> g_done;  // shape -> its FOD after our last write (engine notes §12.4)
         std::unordered_set<std::string> g_skipLogged;
@@ -211,6 +214,7 @@ namespace UBEComp::HeadFit {
             std::shared_ptr<Fit> fit;
             Head head;  // its verts moved into headVerts
             std::shared_ptr<const std::vector<ubeconv::Vector3>> headVerts;
+            std::shared_ptr<const std::vector<ubeconv::Vector3>> headEven;  // EvenMorph of headVerts, if a part is hair
             float fadeStart = 0.0f, fadeEnd = 0.0f;
             struct Part {
                 const RE::BSGeometry* geo = nullptr;  // compared only, never dereferenced off the main thread
@@ -434,6 +438,13 @@ namespace UBEComp::HeadFit {
                     g_headSince = now;
                 }
 
+                // Hair follows the evened head (EvenMorph, a few ms), worked out once per tick when needed.
+                std::optional<std::vector<ubeconv::Vector3>> headEven;
+                const auto HeadEven = [&]() -> const std::vector<ubeconv::Vector3>& {
+                    if (!headEven) headEven = fit->evenMorph->Apply(head->verts);
+                    return *headEven;
+                };
+
                 auto job = std::make_shared<Job>();
                 std::unordered_set<const RE::BSGeometry*> seen;
                 for (auto& child : face->GetChildren()) {
@@ -481,7 +492,7 @@ namespace UBEComp::HeadFit {
                         Done next = *prev;
                         if (next.boundHead && next.boundHead->size() == head->verts.size() && next.fullFitted.size() == base.size() &&
                             next.fullBase.size() == base.size() && next.bind.size() == base.size()) {
-                            const auto move = ubeconv::FollowHead(next.bind, fit->ubeTris, *next.boundHead, head->verts);
+                            const auto move = ubeconv::FollowHead(next.bind, fit->ubeTris, *next.boundHead, next.even ? HeadEven() : head->verts);
                             const auto toShape = toBone->Invert();
                             double dOwn = 0, dHead = 0, dBoth = 0, dCos = 0;  // DIAG
                             std::size_t dN = 0;
@@ -538,12 +549,10 @@ namespace UBEComp::HeadFit {
                 const ubeconv::HeadSurface ube(*job.headVerts, job.fit->ubeTris);
                 std::optional<ubeconv::HeadSurface> ubeEven;
                 if (std::ranges::any_of(job.parts, [](const auto& p) { return p.measured && p.smooth > 0; })) {
-                    // The evened reference plus the player's morphs: evening the morphed head itself takes about half a second.
-                    const auto& ref = job.fit->ubeRef.Points();
-                    const auto& even = job.fit->ubeRefEven->Points();
-                    std::vector<ubeconv::Vector3> verts(job.headVerts->size());
-                    for (std::size_t i = 0; i < verts.size(); ++i) verts[i] = even[i] + ((*job.headVerts)[i] - ref[i]);
-                    ubeEven.emplace(std::move(verts), job.fit->ubeTris);
+                    // The evened reference plus the player's morphs, but not the ear sliders': with them in, the hair
+                    // followed an elf ear and wrapped around it.
+                    job.headEven = std::make_shared<const std::vector<ubeconv::Vector3>>(job.fit->evenMorph->Apply(*job.headVerts));
+                    ubeEven.emplace(*job.headEven, job.fit->ubeTris);
                 }
                 for (auto& part : job.parts) {
                     const auto verts = HeadBone(part.toBone, part.base.data(), part.base.size());
@@ -557,7 +566,7 @@ namespace UBEComp::HeadFit {
                     part.bind.resize(fit.size());
                     for (std::size_t i = 0; i < fit.size(); ++i) {
                         part.offset[i] = toShape.rotate * (RE::NiPoint3(fit[i].x, fit[i].y, fit[i].z) * toShape.scale);
-                        part.bind[i] = ube.Bind(verts[i] + fit[i], job.fadeStart, job.fadeEnd);
+                        part.bind[i] = (even && part.measured ? *ubeEven : ube).Bind(verts[i] + fit[i], job.fadeStart, job.fadeEnd);
                     }
                 }
             } catch (const std::exception& e) {
@@ -593,7 +602,8 @@ namespace UBEComp::HeadFit {
                         next.offset = std::move(part->offset);
 
                         next.bind = std::move(part->bind);
-                        next.boundHead = job->headVerts;
+                        next.even = part->smooth > 0 && part->measured;
+                        next.boundHead = next.even ? job->headEven : job->headVerts;
                         for (std::size_t i = 0; i < next.offset.size(); ++i) fod->vertexData[i] = part->base[i] + next.offset[i];
                         next.fitted.assign(fod->vertexData, fod->vertexData + fod->vertexCount);
                         next.fullFitted = next.fitted;
@@ -676,6 +686,7 @@ namespace UBEComp::HeadFit {
                                       ubeconv::PointIndex(ubeHead->verts), ubeconv::HeadSurface(std::move(ubeHead->verts), ubeHead->tris)});
                     fit->vanillaEven.emplace(ubeconv::EvenHead(fit->vanilla.Points(), fit->vanilla.Triangles()), fit->vanilla.Triangles());
                     fit->ubeRefEven.emplace(ubeconv::EvenHead(fit->ubeRef.Points(), fit->ubeRef.Triangles()), fit->ubeRef.Triangles());
+                    fit->evenMorph.emplace(fit->ubeRef, fit->ubeRefEven->Points(), ubeconv::EarPoints(fit->ubeRef, *fit->ubeRefEven));
                 };
                 if (vanillaHead && ubeHead && !Guarded(build, error)) {
                     logger::error("HeadFit: {}: {}", key, error);

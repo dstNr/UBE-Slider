@@ -394,6 +394,28 @@ std::vector<Vector3> FitPart(const HeadSurface& ube, const PartHeights& part, co
 // The defaults are measured on Apachii hair: 1.5 leaves crumples at the ears, 3.5 puffs the hair up.
 std::vector<Vector3> EvenHead(const std::vector<Vector3>& verts, const std::vector<nifly::Triangle>& tris, float blur = 2.5f,
                               std::size_t near = 500);
+// The ear points of `head` (a vertex mask): within `zone` of skin that turns away from `even` (its EvenHead) by more
+// than about 45 degrees. An ear is a fold.
+std::vector<bool> EarPoints(const HeadSurface& head, const HeadSurface& even, float zone = 2.0f);
+// The evened head of a morphed UBE head (same vertices as `ref`): `refEven` (EvenHead of ref) plus the morph's moves,
+// where the `ear` points (EarPoints of ref) move as the skin around them (Gaussian `blur`, area weighted, over their
+// `near` nearest points off the ear). Ear sliders (elf ears) do not move it, so hair fitted on it and following it does
+// not wrap around them; head sliders do. The weights are computed once: Apply takes a few milliseconds.
+class EvenMorph {
+public:
+    EvenMorph(const HeadSurface& ref, std::vector<Vector3> refEven, const std::vector<bool>& ear, float blur = 2.5f,
+              std::size_t near = 64);
+    std::vector<Vector3> Apply(const std::vector<Vector3>& morphed) const;
+
+private:
+    struct Ear {
+        std::uint32_t point, first, last;  // [first, last) in from_ and weight_
+    };
+    std::vector<Vector3> ref_, refEven_;
+    std::vector<Ear> ears_;
+    std::vector<std::uint32_t> from_;
+    std::vector<float> weight_;
+};
 // Laplacian smoothing of per-vertex offsets over a mesh: each round moves every offset halfway to the mean of its
 // edge neighbours'. An even offset stays as it is.
 void SmoothOffsets(const std::vector<nifly::Triangle>& tris, std::vector<Vector3>& offsets, int rounds);

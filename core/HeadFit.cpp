@@ -244,6 +244,71 @@ std::vector<Vector3> EvenHead(const std::vector<Vector3>& verts, const std::vect
     return out;
 }
 
+std::vector<bool> EarPoints(const HeadSurface& head, const HeadSurface& even, float zone) {
+    constexpr float kEarTurn = 0.7f;  // as in FitPart
+    const auto& pts = head.Points();
+    if (even.Points().size() != pts.size()) throw std::invalid_argument("EarPoints: heads differ");
+    std::vector<Vector3> fold;
+    for (std::size_t k = 0; k < pts.size(); ++k) {
+        Vector3 n, nEven;
+        head.Height(pts[k], &n);
+        even.Height(even.Points()[k], &nEven);
+        if (n.dot(nEven) < kEarTurn) fold.push_back(pts[k]);
+    }
+    std::vector<bool> ear(pts.size(), false);
+    if (fold.empty()) return ear;
+    const PointIndex index(std::move(fold));
+    for (std::size_t k = 0; k < pts.size(); ++k) ear[k] = index.NearestDistance(pts[k]) < zone;
+    return ear;
+}
+
+EvenMorph::EvenMorph(const HeadSurface& ref, std::vector<Vector3> refEven, const std::vector<bool>& ear, float blur, std::size_t near)
+    : ref_(ref.Points()), refEven_(std::move(refEven)) {
+    if (refEven_.size() != ref_.size() || ear.size() != ref_.size()) throw std::invalid_argument("EvenMorph: heads differ");
+    // Area weights as in EvenHead, on the reference (a morph moves points a little, the weights hardly change).
+    std::vector<float> area(ref_.size(), 0.0f);
+    for (const auto& t : ref.Triangles()) {
+        const float a = (ref_[t.p2] - ref_[t.p1]).cross(ref_[t.p3] - ref_[t.p1]).length() / 6.0f;
+        for (const auto i : {t.p1, t.p2, t.p3}) area[i] += a;
+    }
+    std::vector<Vector3> skullPts;
+    std::vector<std::uint32_t> skullIdx;
+    for (std::uint32_t i = 0; i < ref_.size(); ++i) {
+        if (!ear[i]) skullPts.push_back(ref_[i]), skullIdx.push_back(i);
+    }
+    if (skullPts.empty()) throw std::invalid_argument("EvenMorph: the whole head is ear");
+    const PointIndex skull(std::move(skullPts));
+    for (std::uint32_t i = 0; i < ref_.size(); ++i) {
+        if (!ear[i]) continue;
+        const auto first = from_.size();
+        float total = 0.0f;
+        for (const auto j : skull.Nearest(ref_[i], near)) {
+            const float r = skull.Points()[j].DistanceTo(ref_[i]) / blur;
+            const float w = std::exp(-r * r) * area[skullIdx[j]];
+            if (!(w > 0.0f)) continue;
+            from_.push_back(skullIdx[j]);
+            weight_.push_back(w);
+            total += w;
+        }
+        for (auto k = first; k < from_.size(); ++k) weight_[k] /= total;
+        ears_.push_back({i, static_cast<std::uint32_t>(first), static_cast<std::uint32_t>(from_.size())});
+    }
+}
+
+std::vector<Vector3> EvenMorph::Apply(const std::vector<Vector3>& morphed) const {
+    if (morphed.size() != ref_.size()) throw std::invalid_argument("EvenMorph: the morphed head has other vertices");
+    // Off the ear the evened head moves as the head (head sliders are smooth at the scale of the blur); the ear points
+    // move as the skin around them, so their own morph (an elf ear) is left out.
+    auto out = refEven_;
+    for (std::size_t i = 0; i < out.size(); ++i) out[i] += morphed[i] - ref_[i];
+    for (const auto& e : ears_) {
+        Vector3 move;
+        for (auto k = e.first; k < e.last; ++k) move += (morphed[from_[k]] - ref_[from_[k]]) * weight_[k];
+        out[e.point] = refEven_[e.point] + move;
+    }
+    return out;
+}
+
 void SmoothOffsets(const std::vector<nifly::Triangle>& tris, std::vector<Vector3>& offsets, int rounds) {
     std::vector<std::vector<std::uint32_t>> next(offsets.size());
     for (const auto& t : tris) {
