@@ -157,6 +157,7 @@ SliderBody LoadSliderBody(const std::vector<std::filesystem::path>& roots, const
         const auto value = [&](float v) { return slider.invert ? 1.0f - v / 100.0f : v / 100.0f; };
         const std::array<float, 2> d{value(slider.smallValue), value(slider.big)};
         if (body.sliders.contains(slider.name) && (d[0] != 0.0f || d[1] != 0.0f)) body.defaults[slider.name] = d;
+        if (slider.hidden) body.hidden.push_back(slider.name);
     }
     return body;
 }
@@ -190,6 +191,7 @@ SliderBody MergeBodies(const std::vector<const SliderBody*>& bodies) {
             for (const auto& [i, d] : diff) out[i + offset] = d;
         }
         merged.defaults.insert(b->defaults.begin(), b->defaults.end());
+        merged.hidden.insert(merged.hidden.end(), b->hidden.begin(), b->hidden.end());
         std::vector<std::uint16_t> remap(b->bones.size());
         for (std::size_t j = 0; j < b->bones.size(); ++j) {
             const auto it = std::find(merged.bones.begin(), merged.bones.end(), b->bones[j]);

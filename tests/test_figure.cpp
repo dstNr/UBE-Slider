@@ -144,6 +144,23 @@ TEST(Figure_NoInputNoMorphs) {
     CHECK(ConvertFigure(t, {{"Unknown", 1.0f}}).empty());
 }
 
+TEST(Figure_BuildDefaultsComeBackBlendedByWeight) {
+    // 3BA AnkleSize: small="100" big="0". OBody NG 5.3.3 sends preset minus that default; the built body has it.
+    const auto ube = Body({{"U1", {{0, Vector3(1, 0, 0)}}}});
+    auto src = Body({{"AnkleSize", {{0, Vector3(1, 0, 0)}}}, {"NeckSeam", {{3, Vector3(1, 0, 0)}}}, {"S2", {{1, Vector3(1, 0, 0)}}}});
+    src.defaults = {{"AnkleSize", {1.0f, 0.0f}}, {"NeckSeam", {1.0f, 0.0f}}};
+    src.hidden = {"NeckSeam"};  // a helper slider no preset sets: OBody leaves it alone
+    const auto t = Table(ube, src);
+    CHECK(t.defaults.size() == 1 && t.defaults.contains("AnkleSize"));
+    // AnkleSize 0 in the preset: OBody sends -1 at weight 0, the built body shows 0.
+    CHECK(WithBuildDefaults(t, {{"AnkleSize", -1.0f}}, 0.0f).empty());
+    CHECK_NEAR(Get(WithBuildDefaults(t, {{"AnkleSize", -0.5f}}, 0.5f), "AnkleSize"), 0.0f, 1e-6f);
+    const auto other = WithBuildDefaults(t, {{"S2", 0.3f}}, 0.25f);
+    CHECK_NEAR(Get(other, "AnkleSize"), 0.75f, 1e-6f);
+    CHECK_NEAR(Get(other, "S2"), 0.3f, 1e-6f);
+    CHECK(WithBuildDefaults(t, {}, 0.0f).empty());  // no 3BA morphs: nothing to convert
+}
+
 TEST(ReadPresets_BigAndSmallValues) {
     const auto file = std::filesystem::temp_directory_path() / "ubeconv_presets.xml";
     {

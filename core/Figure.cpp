@@ -35,6 +35,8 @@ FigureTable BuildFigureTable(const SliderBody& ube, const SliderBody& src, const
         t.src.push_back(name);
         srcDiffs.push_back(&diff);
     }
+    for (const auto& [name, d] : src.defaults)
+        if (std::ranges::binary_search(t.src, name) && std::ranges::find(src.hidden, name) == src.hidden.end()) t.defaults[name] = d;
 
     // A UBE vertex's 3BA-space position: the unmoved reference blended over its neighbours in the moved one.
     std::vector<Vector3> moved = ref.base;
@@ -146,6 +148,16 @@ std::map<std::string, float> ConvertFigure(const FigureTable& t, const std::map<
         if (std::abs(w) > 1e-4f) result[t.ube[i]] = w;
     }
     return result;
+}
+
+std::map<std::string, float> WithBuildDefaults(const FigureTable& t, std::map<std::string, float> input, float weight) {
+    if (input.empty()) return input;
+    for (const auto& [name, d] : t.defaults) {
+        auto& v = input[name];
+        v += d[0] * (1.0f - weight) + d[1] * weight;
+        if (std::abs(v) <= 1e-6f) input.erase(name);
+    }
+    return input;
 }
 
 bool UbeNative(const FigureTable& t, const std::map<std::string, float>& morphs) {

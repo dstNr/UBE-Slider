@@ -310,7 +310,11 @@ namespace UBEComp::Figure {
                     g_nativeLogged.erase(actor->GetFormID());  // back to a UBE preset logs again
                 }
                 b.native = native;
-                if (native) input = std::move(clothe);
+                // A 3BA preset: the AnkleSize/WristSize defaults OBody NG 5.3.3 subtracts come back (the 3BA body has them
+                // built in, the zeroed UBE body does not), blended by weight as between the _0 and _1 mesh.
+                const auto* base = actor->GetActorBase();
+                const float weight = base ? std::clamp(base->weight / 100.0f, 0.0f, 1.0f) : 0.0f;
+                input = native ? std::move(clothe) : ubeconv::WithBuildDefaults(*table, std::move(input), weight);
                 // OBody applying the same preset again removed our key, the input stayed the same (STATUS.md item 10).
                 if (b.applied && b.lastCount > 0 && !morphs->HasBodyMorphKey(actor, kKey)) {
                     logger::info("Figure: {}the UBE morphs were removed by someone else, converted again", Who(actor));
@@ -331,7 +335,7 @@ namespace UBEComp::Figure {
                 for (const auto& [name, value] : out) morphs->SetMorph(actor, name.c_str(), kKey, value);
                 Apply(actor);
                 Announce(actor, out.size());
-                logger::info("Figure: {}{} 3BA morphs -> {} UBE morphs", Who(actor), input.size(), out.size());
+                logger::info("Figure: {}{} 3BA morphs -> {} UBE morphs, weight {:.0f}", Who(actor), input.size(), out.size(), weight * 100.0f);
                 b.last = std::move(input);
                 b.lastCount = out.size();
                 b.applied = true;

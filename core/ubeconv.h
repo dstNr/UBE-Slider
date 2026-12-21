@@ -45,6 +45,7 @@ struct OspSlider {
     float big = 0.0f;    // percent 0..100, used for the _1 mesh
     bool invert = false;
     bool uv = false;  // uv="true": a texture-coordinate slider, not a vertex offset
+    bool hidden = false;  // hidden="true": a helper slider (NeckSeam) that presets never set
     std::vector<OspData> data;
 };
 struct OspShape {
@@ -150,6 +151,7 @@ struct SliderBody {
     // Sliders BodySlide applies even with every preset value at 0 ("small"/"big" in the project, inverted where the
     // project says so): effective value for the _0 and the _1 mesh. Only sliders with a value other than 0.
     std::map<std::string, std::array<float, 2>> defaults;
+    std::vector<std::string> hidden;  // names of the hidden sliders (OspSlider::hidden)
     std::vector<std::string> bones;                // bone names of the shape
     std::vector<nifly::MatTransform> globalToBone;  // per bone: global space -> bone space in the bind pose
     std::vector<std::vector<std::pair<std::uint16_t, float>>> weights;  // per vertex: (index into bones, weight)
@@ -488,6 +490,8 @@ struct FigureTable {
     std::vector<double> nippleDiag;  // per UBE slider: its diagonal for the nipple stage, 0 if no nipple slider
     // 3BA sliders as offsets on the UBE body's vertices; only FigureError needs them, the plugin clears them.
     std::map<std::string, SparseDiff> transferred;
+    // src.defaults without the hidden sliders: what a BodySlide build of the 3BA body bakes in, for the _0 and _1 mesh.
+    std::map<std::string, std::array<float, 2>> defaults;
 };
 // `ube`: the UBE torso; `src`: the 3BA body; `ref`, `refOffsets`, `refSign`: the "3BA to UBE" reference as in Assets.
 FigureTable BuildFigureTable(const SliderBody& ube, const SliderBody& src, const SliderBody& ref, const SparseDiff& refOffsets,
@@ -500,6 +504,10 @@ std::map<std::string, float> ConvertFigure(const FigureTable& table, const std::
 // them than sliders only 3BA has. Such morphs act on the UBE body as they are and must not be converted. On 198
 // presets: UBE presets 35..129 UBE-only and no 3BA-only sliders, 3BA presets at most 2 UBE-only.
 bool UbeNative(const FigureTable& table, const std::map<std::string, float>& morphs);
+// The 3BA input as the built 3BA body shows it: `input` plus the build defaults blended by `weight` (0 = _0, 1 = _1).
+// OBody NG 5.3.3 sends preset value minus default (the default is in the mesh); ConvertFigure measures from the bare
+// 3BA base. Empty input stays empty: without 3BA morphs nothing is converted, as before.
+std::map<std::string, float> WithBuildDefaults(const FigureTable& table, std::map<std::string, float> input, float weight);
 struct FigureErrorStat {
     float mean = 0.0f;         // per UBE vertex, game units
     float max = 0.0f;
