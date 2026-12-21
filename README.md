@@ -5,7 +5,7 @@
 ![Skyrim](https://img.shields.io/badge/Skyrim-SE%20%2F%20AE%20up%20to%201.7.104-0b2942?style=flat-square)
 ![SKSE64](https://img.shields.io/badge/requires-SKSE64-1f4e79?style=flat-square)
 ![CommonLibSSE-NG](https://img.shields.io/badge/built%20with-CommonLibSSE--NG-2d82c8?style=flat-square)
-![Version](https://img.shields.io/badge/version-0.2.3%20early%20release-e3b341?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.2.4%20early%20release-e3b341?style=flat-square)
 ![Licence](https://img.shields.io/badge/licence-GPL--3.0-3fb950?style=flat-square)
 
 **UBE 2.0 body and head for the vanilla races, without a custom race** — a native

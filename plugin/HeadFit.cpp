@@ -190,6 +190,15 @@ namespace UBEComp::HeadFit {
             return base;
         }
 
+        // The FOD holds `base` (to float noise): a rebuild made it from the same part and chargen morphs.
+        bool Holds(const RE::BSFaceGenBaseMorphExtraData* fod, const std::vector<RE::NiPoint3>& base) {
+            if (base.size() != fod->vertexCount) return false;
+            for (std::size_t i = 0; i < base.size(); ++i) {
+                if (fod->vertexData[i].GetDistance(base[i]) > 1e-4f) return false;
+            }
+            return true;
+        }
+
         std::vector<ubeconv::Vector3> HeadBone(const RE::NiTransform& toBone, const RE::NiPoint3* data, std::size_t count) {
             std::vector<ubeconv::Vector3> out;
             out.reserve(count);
@@ -447,6 +456,7 @@ namespace UBEComp::HeadFit {
 
                 auto job = std::make_shared<Job>();
                 std::unordered_set<const RE::BSGeometry*> seen;
+                std::size_t kept = 0;
                 for (auto& child : face->GetChildren()) {
                     const auto it = child ? parts.find(child->name.c_str()) : parts.end();
                     if (it == parts.end() || Records::UbeMade(it->second)) continue;
@@ -485,6 +495,25 @@ namespace UBEComp::HeadFit {
                         if (old != g_done.end()) last = g_done.emplace(geo, old->second).first;
                     }
                     const Done* prev = last != g_done.end() ? &last->second : nullptr;
+                    // A 3D rebuild (equipping, RaceMenu) gives the shape a fresh FOD. If it holds what the last full fit
+                    // started from and the head is the one that fit was for, a new full fit would compute the same (about
+                    // 800 ms on the ticker thread for hair): the last one is written again at once.
+                    if (prev && prev->data != fod->vertexData && prev->head == head->sum &&
+                        prev->fullFitted.size() == fod->vertexCount && Holds(fod, prev->fullBase)) {
+                        Done next = *prev;
+                        next.data = fod->vertexData;
+                        std::ranges::copy(next.fullFitted, fod->vertexData);
+                        next.fitted = next.fullFitted;
+                        next.offset.resize(next.fullFitted.size());
+                        for (std::size_t i = 0; i < next.offset.size(); ++i) next.offset[i] = next.fullFitted[i] - next.fullBase[i];
+                        next.sum = Checksum(fod->vertexData, fod->vertexCount);
+                        next.followed = head->sum;
+                        next.provisional = false;
+                        g_done[geo] = std::move(next);  // prev is gone from here on
+                        UpdateModelFace(geo);
+                        ++kept;
+                        continue;
+                    }
                     const bool held = prev && prev->data == fod->vertexData && prev->sum == sum;
                     if (held && !prev->provisional && prev->head == head->sum && prev->followed == head->sum) continue;
                     auto base = Base(fod, prev);
@@ -526,6 +555,7 @@ namespace UBEComp::HeadFit {
                     }
                 }
                 std::erase_if(g_done, [&](const auto& e) { return !seen.contains(e.first); });
+                if (kept) logger::info("HeadFit: {} head part shapes kept their fit after a 3D rebuild", kept);
                 if (job->parts.empty() || g_busy || now - g_headSince < std::chrono::milliseconds(200)) return;
                 const auto& s = State::GetSettings();
                 job->fit = fit;
