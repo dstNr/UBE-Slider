@@ -79,7 +79,25 @@ namespace {
             for (std::uint32_t i = 0; i < parent->childRefs.GetSize(); ++i)
                 if (parent->childRefs.GetBlockRef(i) == oldId) parent->childRefs.SetBlockRef(i, id);
         }
+        // Its extra data goes along (DeleteShape would delete it): high-heel shoes carry RaceMenu's height (SDTA) on the
+        // feet. A BODYTRI among it is replaced later (SetBodyTri).
+        for (const auto& ref : old->extraDataRefs) shape->extraDataRefs.AddBlockRef(ref.index);
+        old->extraDataRefs.Clear();
         nif.DeleteShape(old);
+    }
+
+    // Area-weighted vertex normals of `verts` over `tris` where `moved`; elsewhere `normals` stay (the seams as built).
+    std::vector<Vector3> MovedNormals(const std::vector<Vector3>& verts, const std::vector<nifly::Triangle>& tris,
+                                      std::vector<Vector3> normals, const std::vector<bool>& moved) {
+        std::vector<Vector3> sum(verts.size());
+        for (const auto& t : tris) {
+            if (t.p1 >= verts.size() || t.p2 >= verts.size() || t.p3 >= verts.size()) continue;
+            const auto n = (verts[t.p2] - verts[t.p1]).cross(verts[t.p3] - verts[t.p1]);
+            for (const auto p : {t.p1, t.p2, t.p3}) sum[p] += n;
+        }
+        for (std::size_t i = 0; i < verts.size() && i < normals.size(); ++i)
+            if (moved[i] && sum[i].length() > 0.0f) normals[i] = sum[i] / sum[i].length();
+        return normals;
     }
 
     // `block` of `src` with its children added to `nif`; returns its block id.
@@ -122,8 +140,9 @@ namespace {
 
     // Splices the UBE part into `nif` in place of `old` without the `dropped` vertices (CutAway) and returns its morphs.
     // Taken from `built` (the user's built body, same topology) when it fits, else from the ShapeData nif.
+    // `pose`: a slider of `part` applied in full first (kHeelSlider), or null.
     TriShape SpliceBody(nifly::NifFile& nif, nifly::NiShape* old, const SliderBody& part,
-                        const std::vector<std::uint32_t>& dropped, const std::filesystem::path& built) {
+                        const std::vector<std::uint32_t>& dropped, const std::filesystem::path& built, const SparseDiff* pose) {
         nifly::NifFile builtNif, dataNif;
         nifly::NifFile* src = &builtNif;
         nifly::NiShape* srcShape = nullptr;
@@ -154,6 +173,19 @@ namespace {
         auto* shape = nif.CloneShape(srcShape, part.shape, src);
         if (!shape) throw std::runtime_error("cloning UBE shape failed: " + part.shape);
         TakePlace(nif, shape, old);
+        if (pose) {
+            auto verts = *nif.GetVertsForShape(shape);
+            std::vector<bool> moved(verts.size(), false);
+            for (const auto& [i, d] : *pose)
+                if (i < verts.size() && d.length() > 1e-4f) verts[i] += OffsetToSkin(nif, shape, d), moved[i] = true;
+            std::vector<nifly::Triangle> tris;
+            shape->GetTriangles(tris);
+            const auto* had = nif.GetNormalsForShape(shape);
+            const std::vector<Vector3> normals = had ? *had : std::vector<Vector3>{};
+            nif.SetVertsForShape(shape, verts);
+            if (!normals.empty()) nif.SetNormalsForShape(shape, MovedNormals(verts, tris, normals, moved));
+            nif.CalcTangentsForShape(shape);
+        }
 
         const auto keep = KeepMap(part.base.size(), dropped);
         if (!dropped.empty()) {
@@ -475,6 +507,30 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
             std::ranges::copy(n, skin.normals.begin());
         }
     }
+    // High-heel feet: the UBE feet take kHeelSlider when that pose lies closer to the replaced 3BA feet than the flat
+    // one. The armor then sits on, and the cut follows, the posed feet.
+    const SparseDiff* heelPose = nullptr;
+    std::vector<Vector3> ubeBase = a.ube.base;  // the UBE reference, feet posed when heelPose
+    if (const auto heel = a.feet.sliders.find(kHeelSlider);
+        heel != a.feet.sliders.end() && !cutClouds[static_cast<std::size_t>(PartKind::Feet)].empty()) {
+        const std::size_t at = a.torso.base.size() + a.hands.base.size();  // a.ube is torso, hands, feet
+        const PointIndex replaced(cutClouds[static_cast<std::size_t>(PartKind::Feet)]);
+        std::vector<Vector3> posed = a.feet.base;
+        std::vector<bool> moved(posed.size(), false);
+        for (const auto& [i, d] : heel->second)
+            if (i < posed.size() && d.length() > 1e-4f) posed[i] += d, moved[i] = true;
+        double flat = 0.0, heeled = 0.0;
+        for (std::size_t i = 0; i < posed.size(); ++i)
+            flat += replaced.NearestDistance(a.feet.base[i]), heeled += replaced.NearestDistance(posed[i]);
+        if (heeled < flat) {
+            heelPose = &heel->second;
+            report.heels = true;
+            const auto normals = MovedNormals(posed, a.feet.tris, a.feet.normals, moved);
+            std::ranges::copy(posed, ubeBase.begin() + static_cast<std::ptrdiff_t>(at));
+            std::ranges::copy(posed, skin.base.begin() + static_cast<std::ptrdiff_t>(at));
+            std::ranges::copy(normals, skin.normals.begin() + static_cast<std::ptrdiff_t>(at));
+        }
+    }
     const PointIndex skinIndex(skin.base);
 
     // What of each replaced UBE part is cut away like the 3BA original (spliced in step 3). a.ube is torso, hands, feet.
@@ -489,7 +545,7 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
             if (!bodyShapes[k].empty()) {
                 // The UBE reference, where the cut cloud lies: the same for both weight variants. On the built torso of
                 // each weight the cuts differed, and the engine blending _0 and _1 by index tore the skin.
-                const std::vector<Vector3> pos(a.ube.base.begin() + offset, a.ube.base.begin() + offset + part->base.size());
+                const std::vector<Vector3> pos(ubeBase.begin() + offset, ubeBase.begin() + offset + part->base.size());
                 dropped[k] = CutAway(*part, pos, std::move(cutClouds[k]), a.refSurface, opt.cutDistance);
                 for (const auto i : dropped[k]) gone[offset + i] = true;
             }
@@ -564,7 +620,8 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
         for (auto* s : bodyShapes[k]) report.replacedBody.push_back(s->name.get());
         for (std::size_t i = 1; i < bodyShapes[k].size(); ++i) bodyShapes[k][i]->flags |= kHidden;
         tri.push_back(SpliceBody(nif, bodyShapes[k].front(), *part, dropped[k],
-                                 kind == PartKind::Torso ? opt.builtTorso : std::filesystem::path()));
+                                 kind == PartKind::Torso ? opt.builtTorso : std::filesystem::path(),
+                                 kind == PartKind::Feet ? heelPose : nullptr));
     }
 
     // Step 3b: the armor's body bones move like the UBE body's.

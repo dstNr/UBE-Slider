@@ -404,9 +404,9 @@ namespace UBEComp::AutoConvert {
             const auto& report = r.report;
             if (!r.detail.empty()) logger::info("AutoConvert: {}: {}", meshText, r.detail);
             logger::info("AutoConvert: converted {} ({} shapes, {} with UBE body weights, {} body parts replaced, {} left out as in the "
-                         "built mesh, {} with the material of the game mesh, {} without breast physics under a rigid armor) -> {}",
+                         "built mesh, {} with the material of the game mesh, {} without breast physics under a rigid armor{}) -> {}",
                          meshText, report.converted.size(), report.weighted.size(), report.replacedBody.size(), report.left.size(),
-                         report.material.size(), report.folded.size(), PathText(first));
+                         report.material.size(), report.folded.size(), report.heels ? ", high-heel feet" : "", PathText(first));
             // Files first written during a session stay invisible to the engine until the next start (STATUS.md items 13,
             // 20 and 25): this session shows a slot copy the engine loads once here. Without one the earlier conversion
             // stays this session, else the original. The next start picks the new files (Logic::PickGenerated).

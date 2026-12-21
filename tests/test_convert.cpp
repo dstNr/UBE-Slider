@@ -541,3 +541,49 @@ TEST(AdoptPartitionSlots_ForeignSlotsTakeTheReplacedBodysMain) {
     // Another main slot (a body split into 32 and 49 by the armor author).
     CHECK((AdoptPartitionSlots({32, 53}, {49}, 49) == std::vector<std::uint16_t>{49, 49}));
 }
+
+// High-heel shoes with built-in 3BA feet (BDO Reborn Selaine): the UBE feet take the high-heel pose and the replaced
+// feet's RaceMenu height (SDTA) stays. Flat UBE feet stuck out of the shoe, and without SDTA it sank into the ground.
+TEST(Integration_HighHeelFeetKeepPoseAndHeight) {
+    const char* root = std::getenv("UBECOMP_TESTDATA");
+    if (!root) {
+        std::printf("  skipped: UBECOMP_TESTDATA not set\n");
+        return;
+    }
+    const std::filesystem::path d(root);
+    const auto src = d / "hh/s_shoes_1.nif";
+    if (!std::filesystem::exists(src)) {
+        std::printf("  skipped: %s missing\n", PathText(src).c_str());
+        return;
+    }
+    const std::vector<std::filesystem::path> roots{d / "ube/0base/CalienteTools/Bodyslide", d / "refs/CalienteTools/Bodyslide"};
+    const auto assets = LoadAssets(roots);
+    const auto out = std::filesystem::temp_directory_path() / "ubeconv_it_heels.nif";
+    const auto outTri = std::filesystem::path(out).replace_extension(".tri");
+    const auto r = Convert(*assets, src, out, outTri, ConvertOptions{});
+    CHECK(r.heels);
+    nifly::NifFile nif;
+    CHECK(nif.Load(out) == 0);
+    std::string sdta;
+    for (auto* s : nif.GetShapes())
+        for (auto& ref : s->extraDataRefs)
+            if (auto* e = nif.GetHeader().GetBlock<nifly::NiStringExtraData>(ref); e && e->name.get() == "SDTA") sdta = e->stringData.get();
+    CHECK(sdta.find("\"pos\"") != std::string::npos);
+    // Left foot: the toes sit far below the heel, as on the 3BA high-heel feet (heel -1.3, toes -8.1).
+    auto* feet = nif.FindBlockByName<nifly::NiShape>(assets->feet.shape);
+    CHECK(feet != nullptr);
+    if (!feet) return;
+    const auto v = GlobalVerts(nif, feet);
+    float y0 = 1e9f, y1 = -1e9f;
+    for (const auto& p : v) if (p.x > 0) y0 = std::min(y0, p.y), y1 = std::max(y1, p.y);
+    float heel = 1e9f, toe = 1e9f;
+    for (const auto& p : v) {
+        if (p.x <= 0) continue;
+        if (p.y < y0 + 0.15f * (y1 - y0)) heel = std::min(heel, p.z);
+        if (p.y > y1 - 0.15f * (y1 - y0)) toe = std::min(toe, p.z);
+    }
+    CHECK(toe < heel - 5.0f);
+    std::error_code ec;
+    std::filesystem::remove(out, ec);
+    std::filesystem::remove(outTri, ec);
+}

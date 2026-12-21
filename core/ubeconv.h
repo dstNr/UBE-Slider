@@ -170,6 +170,8 @@ SliderBody MergeBodies(const std::vector<const SliderBody*>& bodies);
 // ---- Which shapes of an armor are a built-in 3BA body ----
 enum class PartKind { Armor, Torso, Hands, Feet };
 inline constexpr float kFeetMaxZ = 20.0f;  // centroid height below which a body-textured shape is feet
+// UBE's hidden feet slider that poses its feet like 3BA's high-heel feet (UBE SE 2.0 Release Feet.osp).
+inline constexpr const char* kHeelSlider = "HiHeelz_CBBE";
 // By diffuse texture, not vertex count: built-in bodies are often cut.
 PartKind ClassifyTexture(std::string diffusePath, float centroidZ);
 PartKind ClassifyShape(nifly::NifFile& nif, nifly::NiShape* shape);
@@ -217,6 +219,7 @@ struct ConvertReport {
     std::vector<std::string> folded;        // shapes whose breast weights went to kBreastTarget
     std::vector<std::string> material;      // armor shapes whose material came from ConvertOptions::materialSource
     float breastCover = 0.0f;               // share of the body copy's breast vertices under rigid shapes
+    bool heels = false;                     // the replaced feet were high-heel feet: the UBE feet got kHeelSlider
     float refSign = 1.0f;
 };
 ConvertReport Convert(const Assets& assets, const std::filesystem::path& inNif, const std::filesystem::path& outNif,
