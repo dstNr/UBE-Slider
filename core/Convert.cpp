@@ -571,7 +571,7 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
     if (opt.field) {
         const auto& f = *opt.field;
         const auto& fitted = f.verts.at(static_cast<std::size_t>(opt.variant));
-        bool same = f.names.size() == armorShapes.size() && fitted.size() == armorShapes.size();
+        bool same = f.names.size() == armorShapes.size() && fitted.size() == armorShapes.size() && f.morphs.size() == armorShapes.size();
         for (std::size_t s = 0; same && s < armorShapes.size(); ++s)
             same = f.names[s] == armorShapes[s]->name.get() && fitted[s].size() == armorVerts[s].size();
         if (!same) throw std::runtime_error("the field fit was made for other shapes than " + PathText(inNif));
@@ -615,6 +615,19 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
         nif.CalcTangentsForShape(shape);
 
         // Step 2: carry the UBE body sliders over as morphs.
+        const auto toSkin = [&](const Vector3& d) { return OffsetToSkin(nif, shape, d); };
+        if (opt.field) {
+            TriShape ts{shape->name.get(), {}};
+            for (const auto& [name, diff] : opt.field->morphs.at(s)) {
+                TriMorph m{name, {}};
+                for (const auto& [i, d] : diff) m.diff[i] = toSkin(d);
+                ts.morphs.push_back(std::move(m));
+            }
+            if (!ts.morphs.empty()) tri.push_back(std::move(ts));
+            report.converted.push_back(shape->name.get());
+            armor.emplace_back(shape, std::move(verts));
+            continue;
+        }
         std::vector<std::vector<PointIndex::Hit>> hits(verts.size());
         std::vector<Cover> cover(verts.size());
         for (std::size_t i = 0; i < verts.size(); ++i) {
@@ -628,8 +641,7 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
             cover[i].under = skinIndex.Nearest(foot, 16);
             std::erase_if(cover[i].under, [&](std::uint32_t m) { return (skin.base[m] - foot).length() > kCoverRadius; });
         }
-        auto ts = MorphsFor(shape->name.get(), hits, a.ube.sliders,
-                            [&](const Vector3& d) { return OffsetToSkin(nif, shape, d); }, cover);
+        auto ts = MorphsFor(shape->name.get(), hits, a.ube.sliders, toSkin, cover);
         if (!ts.morphs.empty()) tri.push_back(std::move(ts));
         report.converted.push_back(shape->name.get());
         armor.emplace_back(shape, std::move(verts));

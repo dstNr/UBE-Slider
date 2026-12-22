@@ -240,6 +240,98 @@ TEST(FitShapes_AShapeWithoutTrianglesOnlyGoesAlong) {
     CHECK((fit.verts[1].at(0)[0] - Vector3(0.5f, 6, 0)).length() < 0.1f);
 }
 
+namespace {
+    // Every vertex within 0.4 of (x, y) moves up by `up`.
+    void Bump(SparseDiff& to, const Mesh& skin, float x, float y, float up) {
+        for (std::uint32_t i = 0; i < skin.verts.size(); ++i)
+            if (std::hypot(skin.verts[i].x - x, skin.verts[i].y - y) < 0.4f) to[i] = Vector3(0, 0, up);
+    }
+    std::vector<Vector3> With(std::vector<Vector3> v, const SparseDiff& d, float value) {
+        for (const auto& [i, x] : d) v[i] += x * value;
+        return v;
+    }
+    std::vector<Vector3> Scaled(std::vector<Vector3> v, float value) {
+        for (auto& x : v) x *= value;
+        return v;
+    }
+    // A ball whose slider "Out" lifts a spot around (0, 5, 0) of radius 1.2, "Up" the same spot again.
+    Assets BallWithSliders(float lift) {
+        auto a = Balls([](const Vector3&) { return Vector3(); });
+        for (std::uint32_t i = 0; i < a.ube.base.size(); ++i) {
+            const auto& v = a.ube.base[i];
+            if (v.DistanceTo(Vector3(0, 5, 0)) < 1.2f) a.ube.sliders["Out"][i] = a.ube.sliders["Up"][i] = v * (lift / 5.0f);
+            a.ube.sliders["Tiny"][i] = Vector3(0, 0, 0.0004f);
+        }
+        return a;
+    }
+}
+
+TEST(GuardSlider_ABumpFromOneSliderStaysUnder) {
+    const auto flat = Skin(0.0f);
+    const HeadSurface skin(flat.verts, flat.tris);
+    const auto cloth = Shaped("cloth", Cloth(0.1f));
+    const FieldGuard g({cloth}, skin);
+    SparseDiff slider;
+    Bump(slider, flat, 4.3f, 1.7f, 0.6f);
+    const std::vector<Vector3> none(cloth.from.size());
+    const HeadSurface out(With(flat.verts, slider, 1.0f), flat.tris);
+    CHECK(Through(cloth, cloth.from, out) > 0);
+    const auto m = GuardSlider(g, cloth.from, Up(none.size()), g.Under(cloth.from, skin), none, flat.verts, flat.tris, slider, {});
+    CHECK(Through(cloth, Add(cloth.from, m), out) == 0);
+}
+
+TEST(GuardSlider_NegativeValueGetsNoWorse) {
+    const auto flat = Skin(0.0f);
+    const HeadSurface skin(flat.verts, flat.tris);
+    const auto cloth = Shaped("cloth", Cloth(0.1f));
+    const FieldGuard g({cloth}, skin);
+    SparseDiff slider;
+    Bump(slider, flat, 4.3f, 1.7f, 0.6f);
+    Bump(slider, flat, 3.7f, 3.3f, -0.12f);  // at -1 it comes up to just over the cloth's face
+    const std::vector<Vector3> none(cloth.from.size());
+    const HeadSurface in(With(flat.verts, slider, -1.0f), flat.tris);
+    const int before = Through(cloth, cloth.from, in);
+    const auto m = GuardSlider(g, cloth.from, Up(none.size()), g.Under(cloth.from, skin), none, flat.verts, flat.tris, slider, {});
+    CHECK(Through(cloth, Add(cloth.from, Scaled(m, -1.0f)), in) <= before);
+}
+
+TEST(FitShapes_MorphOfARigidPieceKeepsItRigid) {
+    const auto a = BallWithSliders(1.0f);
+    const auto cube = Shifted(Cube(), Vector3(0.9f, 6.0f, 0));
+    const auto fit = FitShapes(a, {Shaped("buckle", cube)}, {a.ube.base, a.ube.base}, {});
+    const auto& morph = fit.morphs.at(0).at("Out");
+    CHECK(!morph.empty());
+    const auto& rest = fit.verts[1].at(0);
+    CHECK(EdgeError({rest, cube.tris}, With(rest, morph, 0.1f)) < 1e-2f);
+}
+
+TEST(FitShapes_DropsTinyMorphOffsets) {
+    const auto a = BallWithSliders(0.3f);
+    const auto fit = FitShapes(a, {Shaped("shell", SphereMesh(5.3f, 24, 32))}, {a.ube.base, a.ube.base}, {});
+    CHECK(fit.morphs.at(0).contains("Out") && !fit.morphs.at(0).contains("Tiny"));
+    for (const auto& [name, diff] : fit.morphs.at(0)) {
+        CHECK(!diff.empty());
+        for (const auto& [i, d] : diff) CHECK(d.length() >= 0.001f);
+    }
+}
+
+TEST(FitShapes_APresetAsAWholeIsClean) {
+    // Each slider alone is checked at 1; three times both is more than either showed.
+    const auto a = BallWithSliders(0.25f);
+    const auto shell = Shaped("shell", SphereMesh(5.3f, 24, 32));
+    const std::map<std::string, float> values{{"Out", 3.0f}, {"Up", 3.0f}};
+    const auto worn = [&](const FieldFit& fit) {
+        auto skin = a.ube.base, cloth = fit.verts[1].at(0);
+        for (const auto& [name, v] : values) skin = With(skin, a.ube.sliders.at(name), v), cloth = With(cloth, fit.morphs.at(0).at(name), v);
+        return Through(shell, cloth, HeadSurface(skin, a.torso.tris));
+    };
+    const auto plain = FitShapes(a, {shell}, {a.ube.base, a.ube.base}, {});
+    CHECK(worn(plain) > 0);
+    const auto fit = FitShapes(a, {shell}, {a.ube.base, a.ube.base}, {.presets = {{"both", values}}});
+    CHECK(worn(fit) < worn(plain));
+    for (std::size_t i = 0; i < shell.from.size(); ++i) CHECK(fit.verts[1][0][i].DistanceTo(plain.verts[1][0][i]) < 0.501f);
+}
+
 TEST(Integration_FitField_ShlhCuirass) {
     const char* root = std::getenv("UBECOMP_TESTDATA");
     if (!root) {

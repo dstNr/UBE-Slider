@@ -13,6 +13,9 @@
 namespace ubeconv {
 
 namespace {
+    constexpr float kFieldFarSide = -2.5f;  // deeper than this the closest skin is the other side of the body
+    constexpr float kFieldStill = 0.02f;    // a slider moving skin and armor less than this needs no check
+
     Vector3 Unit(const Vector3& v) {
         const float l = v.length();
         return l > 1e-9f ? v / l : Vector3();
@@ -173,8 +176,12 @@ namespace {
         void Spread(std::vector<Vector3>& points, std::size_t first, std::size_t last) const {
             if (at.empty()) return;
             const PointIndex index(at);
+            Vector3 lo = at.front(), hi = lo;
+            for (const auto& p : at)
+                for (int k = 0; k < 3; ++k) lo[k] = std::min(lo[k], p[k] - 3 * kFieldSpread), hi[k] = std::max(hi[k], p[k] + 3 * kFieldSpread);
             ParallelFor(last - first, [&](std::size_t j) {
                 auto& p = points[first + j];
+                if (p.x < lo.x || p.y < lo.y || p.z < lo.z || p.x > hi.x || p.y > hi.y || p.z > hi.z) return;
                 float sum = 0.0f, most = 0.0f;
                 Vector3 move;
                 for (const auto i : index.Nearest(p, std::min<std::size_t>(48, at.size()))) {
@@ -295,25 +302,94 @@ FieldGuard::FieldGuard(const std::vector<FieldShape>& shapes, const HeadSurface&
 
 void FieldGuard::KeepRigid(std::vector<Vector3>& points) const { Rigidify(from_, points, rigid_); }
 
+bool FieldGuard::Gone(const Vector3& p, const HeadSurface& skin, const std::vector<bool>& gone) {
+    if (gone.empty()) return false;
+    const auto at = skin.Bind(p, 1.0f, 2.0f);
+    const auto& t = skin.Triangles()[at.tri];
+    const auto most = std::ranges::max_element(at.w) - at.w.begin();
+    return gone[most == 0 ? t.p1 : most == 1 ? t.p2 : t.p3];
+}
+
+std::vector<std::uint32_t> FieldGuard::Under(const std::vector<Vector3>& points, const HeadSurface& skin) const {
+    std::vector<std::uint32_t> under(spots_.size());
+    ParallelFor(spots_.size(), [&](std::size_t i) { under[i] = skin.Bind(At(spots_[i], points), 1.0f, 2.0f).tri; });
+    return under;
+}
+
+std::vector<char> FieldGuard::Touched(const std::vector<std::uint32_t>& under, const std::vector<nifly::Triangle>& tris,
+                                      const SparseDiff& slider, const std::vector<Vector3>& morph) const {
+    std::vector<char> out(spots_.size(), 0);
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        const auto& t = tris[under[i]];
+        for (const std::uint32_t v : {t.p1, t.p2, t.p3})
+            if (const auto it = slider.find(v); it != slider.end() && it->second.length() > kFieldStill) out[i] = 1;
+        for (const auto p : spots_[i].points) out[i] |= morph[p].length() > kFieldStill;
+    }
+    return out;
+}
+
+std::set<std::uint32_t> FieldGuard::NewlyThrough(const std::vector<Vector3>& points, const std::vector<Vector3>& before,
+                                                 const HeadSurface& skin, const std::vector<bool>& gone, const std::vector<char>& only) const {
+    std::set<std::uint32_t> out;
+    std::mutex lock;
+    ParallelFor(spots_.size(), [&](std::size_t i) {
+        const auto& s = spots_[i];
+        if (!only[i]) return;
+        const auto p = At(s, points), was = At(s, before);
+        if (p.DistanceTo(was) < 1e-4f) return;
+        const float h = skin.Height(p);
+        if (!(h < 0.0f && h > kFieldFarSide) || skin.Height(was) < 0.0f || Gone(p, skin, gone)) return;
+        const std::lock_guard g(lock);
+        out.insert(s.points.begin(), s.points.end());
+    });
+    return out;
+}
+
+void FieldGuard::KeepMorphRigid(const std::vector<Vector3>& points, std::vector<Vector3>& morph) const {
+    for (const auto& piece : rigid_) {
+        const auto n = static_cast<float>(piece.size());
+        Vector3 middle, shift;
+        for (const auto i : piece) middle += points[i] / n, shift += morph[i] / n;
+        // Least squares for d = shift + turn x r.
+        nifly::Matrix3 m{Vector3(), Vector3(), Vector3()};
+        Vector3 b;
+        float size = 0.0f;
+        for (const auto i : piece) {
+            const auto r = points[i] - middle;
+            const float l = r.dot(r);
+            size += l;
+            for (int x = 0; x < 3; ++x)
+                for (int y = 0; y < 3; ++y) m[x][y] += (x == y ? l : 0.0f) - r[x] * r[y];
+            b += r.cross(morph[i] - shift);
+        }
+        for (int x = 0; x < 3; ++x) m[x][x] += 1e-4f * size + 1e-9f;  // a straight piece has no turn about itself
+        nifly::Matrix3 inverse;
+        const auto turn = m.Invert(&inverse) ? inverse * b : Vector3();
+        for (const auto i : piece) morph[i] = shift + turn.cross(points[i] - middle);
+    }
+}
+
 std::vector<Vector3> FieldGuard::PushOut(const std::vector<Vector3>& points, const HeadSurface& skin, const std::vector<Vector3>& outward,
-                                         const std::vector<bool>& gone, int rounds, bool layers) const {
+                                         const std::vector<bool>& gone, int rounds, bool layers, const std::vector<char>* only) const {
     auto now = points;
-    const auto isGone = [&](const Vector3& p) {
-        if (gone.empty()) return false;
-        const auto at = skin.Bind(p, 1.0f, 2.0f);
-        const auto& t = skin.Triangles()[at.tri];
-        const auto most = std::ranges::max_element(at.w) - at.w.begin();
-        return static_cast<bool>(gone[most == 0 ? t.p1 : most == 1 ? t.p2 : t.p3]);
-    };
+    std::vector<std::size_t> look;
+    for (std::size_t i = 0; i < spots_.size(); ++i)
+        if (!only || (*only)[i]) look.push_back(i);
     for (int round = 0; round < rounds; ++round) {
         std::mutex lock;
         std::vector<std::pair<std::size_t, Vector3>> low;  // spot, push
-        ParallelFor(spots_.size(), [&](std::size_t i) {
+        ParallelFor(look.size(), [&](std::size_t k) {
+            const auto i = look[k];
             const auto p = At(spots_[i], now);
             const float h = skin.Height(p);
-            // Deeper than this the closest skin is the other side of the body.
-            if (!(h < kFieldLimit && h > -2.5f) || isGone(p)) return;
-            const auto push = Unit(At(spots_[i], outward)) * (kFieldTarget - h);
+            if (!(h < kFieldLimit && h > kFieldFarSide) || Gone(p, skin, gone)) return;
+            // On a coarse face the corners take only a part of the push (Spread): ask for more.
+            float arrives = 0.0f;
+            for (int c = 0; c < 3; ++c) {
+                const float d = p.DistanceTo(now[spots_[i].points[c]]);
+                arrives += spots_[i].part[c] * std::exp(-d * d / (2 * kFieldSpread * kFieldSpread));
+            }
+            const auto push = Unit(At(spots_[i], outward)) * ((kFieldTarget - h) / std::max(arrives, 0.3f));
             const std::lock_guard g(lock);
             low.emplace_back(i, push);
         });
@@ -415,6 +491,36 @@ namespace {
     }
 }  // namespace
 
+std::vector<Vector3> GuardSlider(const FieldGuard& g, const std::vector<Vector3>& points, const std::vector<Vector3>& outward,
+                                 const std::vector<std::uint32_t>& under, const std::vector<Vector3>& morph,
+                                 const std::vector<Vector3>& skin, const std::vector<nifly::Triangle>& tris,
+                                 const SparseDiff& slider, const std::vector<bool>& gone) {
+    const auto only = g.Touched(under, tris, slider, morph);
+    if (std::ranges::count(only, 1) == 0) return morph;
+    const auto skinAt = [&](float value) {
+        auto v = skin;
+        for (const auto& [i, d] : slider)
+            if (i < v.size()) v[i] += d * value;
+        return HeadSurface(std::move(v), tris);
+    };
+    const auto worn = [&](const std::vector<Vector3>* push, float value) {
+        auto v = points;
+        for (std::size_t i = 0; i < v.size(); ++i) v[i] += (push ? morph[i] + (*push)[i] : morph[i]) * value;
+        return v;
+    };
+    auto push = g.PushOut(worn(nullptr, 1.0f), skinAt(1.0f), outward, gone, kFieldSliderRounds, false, &only);
+    if (std::ranges::all_of(push, [](const Vector3& d) { return d.length() < 1e-5f; })) return morph;
+    const auto in = skinAt(-1.0f);
+    const auto plain = worn(nullptr, -1.0f);
+    for (int round = 0; round < 3; ++round) {
+        const auto bad = g.NewlyThrough(worn(&push, -1.0f), plain, in, gone, only);
+        if (bad.empty()) break;
+        for (const auto i : bad) push[i] = Vector3();
+    }
+    for (std::size_t i = 0; i < push.size(); ++i) push[i] += morph[i];
+    return push;
+}
+
 FieldFit FitShapes(const Assets& a, const std::vector<FieldShape>& shapes, const std::array<std::vector<Vector3>, 2>& skins,
                    const FieldOptions& opt) {
     const auto tris = UbeTriangles(a);
@@ -430,25 +536,91 @@ FieldFit FitShapes(const Assets& a, const std::vector<FieldShape>& shapes, const
     GoAlong(along, SkinField(a.ref.base, a.ref.tris), moves);
     const SkinField ube(a.ube.base, tris);
 
-    FieldFit fit;
-    for (const auto& s : shapes) fit.names.push_back(s.name);
-    for (std::size_t variant = 0; variant < 2; ++variant) {
-        const auto& base = skins[variant];
-        auto points = along;
+    struct Variant {
+        std::vector<Vector3> points, outward;
+        std::vector<std::uint32_t> under;
+    };
+    std::array<Variant, 2> rest;
+    for (std::size_t k = 0; k < 2; ++k) {
+        auto& points = rest[k].points = along;
         // ... and to the body the user built.
-        std::vector<Vector3> built(base.size());
-        for (std::size_t i = 0; i < base.size(); ++i) built[i] = base[i] - a.ube.base[i];
+        std::vector<Vector3> built(skins[k].size());
+        for (std::size_t i = 0; i < built.size(); ++i) built[i] = skins[k][i] - a.ube.base[i];
         GoAlong(points, ube, built);
         guard.KeepRigid(points);
-        const HeadSurface skin(base, tris);
-        const SkinField field(base, tris);
+        const HeadSurface skin(skins[k], tris);
+        const SkinField field(skins[k], tris);
         RestoreHeights(points, guard, field, skin, opt.gone);
-        const auto push = guard.PushOut(points, skin, OutwardAt(points, field, 0.7f), opt.gone, kFieldRestRounds, true);
-        std::size_t at = 0;
-        for (const auto& s : shapes) {
-            auto& out = fit.verts[variant].emplace_back(s.from.size());
-            for (auto& v : out) v = points[at] + push[at], ++at;
+        rest[k].outward = OutwardAt(points, field, 0.7f);
+        const auto push = guard.PushOut(points, skin, rest[k].outward, opt.gone, kFieldRestRounds, true);
+        for (std::size_t i = 0; i < points.size(); ++i) points[i] += push[i];
+        rest[k].under = guard.Under(points, skin);
+    }
+
+    // The sliders at the heavy variant (one .tri serves both), each checked against both bodies.
+    std::vector<std::string> names;
+    std::vector<const SparseDiff*> sliders;
+    for (const auto& [name, diff] : a.ube.sliders) names.push_back(name), sliders.push_back(&diff);
+    std::vector<std::vector<Vector3>> morphs(names.size(), std::vector<Vector3>(along.size()));
+    {
+        std::vector<std::vector<std::pair<std::uint32_t, Vector3>>> at(a.ube.base.size());  // per skin vertex: slider, move
+        for (std::uint32_t k = 0; k < sliders.size(); ++k)
+            for (const auto& [i, d] : *sliders[k])
+                if (i < at.size()) at[i].emplace_back(k, d);
+        const SkinField field(skins[1], tris);
+        ParallelFor(along.size(), [&](std::size_t p) {
+            for (const auto& h : field.At(rest[1].points[p], kFieldSliderEps))
+                for (const auto& [k, d] : at[h.index]) morphs[k][p] += d * h.weight;
+        });
+    }
+    ParallelFor(names.size(), [&](std::size_t k) {
+        auto& morph = morphs[k];
+        guard.KeepMorphRigid(rest[1].points, morph);
+        const auto plain = morph;
+        for (std::size_t v = 0; v < 2; ++v) {
+            const auto guarded = GuardSlider(guard, rest[v].points, rest[v].outward, rest[v].under, plain, skins[v], tris, *sliders[k], opt.gone);
+            for (std::size_t i = 0; i < morph.size(); ++i)
+                if (guarded[i].DistanceTo(plain[i]) > morph[i].DistanceTo(plain[i])) morph[i] = guarded[i];
         }
+        guard.KeepMorphRigid(rest[1].points, morph);
+    });
+
+    // Each preset as a whole: what still comes through lifts the rest shape.
+    for (std::size_t v = 0; v < 2; ++v) {
+        auto& points = rest[v].points;
+        const auto start = points;
+        for (const auto& preset : opt.presets) {
+            auto skin = skins[v];
+            auto worn = points;
+            for (std::size_t k = 0; k < names.size(); ++k) {
+                const auto value = preset.values.find(names[k]);
+                if (value == preset.values.end()) continue;
+                for (const auto& [i, d] : *sliders[k])
+                    if (i < skin.size()) skin[i] += d * value->second;
+                for (std::size_t i = 0; i < worn.size(); ++i) worn[i] += morphs[k][i] * value->second;
+            }
+            const auto push = guard.PushOut(worn, HeadSurface(std::move(skin), tris), rest[v].outward, opt.gone, kFieldSliderRounds, true);
+            for (std::size_t i = 0; i < points.size(); ++i) {
+                const auto lift = points[i] + push[i] - start[i];
+                points[i] = start[i] + lift * std::min(1.0f, kFieldLiftMost / std::max(static_cast<float>(lift.length()), 1e-6f));
+            }
+        }
+    }
+
+    FieldFit fit;
+    std::size_t first = 0;
+    for (const auto& s : shapes) {
+        fit.names.push_back(s.name);
+        for (std::size_t v = 0; v < 2; ++v)
+            fit.verts[v].emplace_back(rest[v].points.begin() + first, rest[v].points.begin() + first + s.from.size());
+        auto& mine = fit.morphs.emplace_back();
+        for (std::size_t k = 0; k < names.size(); ++k) {
+            SparseDiff diff;
+            for (std::uint32_t i = 0; i < s.from.size(); ++i)
+                if (const auto& d = morphs[k][first + i]; d.length() >= kFieldMorphLeast) diff[i] = d;
+            if (!diff.empty()) mine[names[k]] = std::move(diff);
+        }
+        first += s.from.size();
     }
     return fit;
 }

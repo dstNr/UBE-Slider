@@ -7,6 +7,7 @@
 #include <array>
 #include <filesystem>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,10 @@ inline constexpr float kFieldLimit = 0.05f;       // a spot lower than this is p
 inline constexpr float kFieldTarget = 0.06f;      // ... to here
 inline constexpr float kFieldSpread = 0.8f;       // Gaussian radius of a push
 inline constexpr int kFieldRestRounds = 12;
+inline constexpr float kFieldSliderEps = 0.6f;    // softening radius of the field that carries the sliders over
+inline constexpr int kFieldSliderRounds = 5;      // per slider and per preset
+inline constexpr float kFieldMorphLeast = 0.001f; // shorter morph offsets are dropped
+inline constexpr float kFieldLiftMost = 0.5f;     // presets and poses together lift the rest shape at most this far
 inline constexpr float kFieldRigidSize = 3.0f;    // a loose piece with a smaller bounding box diagonal is rigid; at 6 the buckles and
                                                   // zips on the curved chest cut through the cloth under them
 
@@ -71,8 +76,19 @@ public:
     FieldGuard(const std::vector<FieldShape>& shapes, const HeadSurface& skin3ba);
     // The move of each point until no skin comes through that the original hides and, with `layers`, no layer crosses
     // another, or `rounds` are over. `outward`: per point. `gone` (empty: none): skin vertices the outfit cuts away.
+    // `only` (null: all): per spot whether to look at it.
     std::vector<Vector3> PushOut(const std::vector<Vector3>& points, const HeadSurface& skin, const std::vector<Vector3>& outward,
-                                 const std::vector<bool>& gone, int rounds, bool layers) const;
+                                 const std::vector<bool>& gone, int rounds, bool layers, const std::vector<char>* only = nullptr) const;
+    // Per spot the closest skin triangle.
+    std::vector<std::uint32_t> Under(const std::vector<Vector3>& points, const HeadSurface& skin) const;
+    // The spots (see Under) that `slider` moves, or `morph` their points.
+    std::vector<char> Touched(const std::vector<std::uint32_t>& under, const std::vector<nifly::Triangle>& tris,
+                              const SparseDiff& slider, const std::vector<Vector3>& morph) const;
+    // The points of the faces, among those of `only`, that skin comes through with `points` but not with `before`.
+    std::set<std::uint32_t> NewlyThrough(const std::vector<Vector3>& points, const std::vector<Vector3>& before,
+                                         const HeadSurface& skin, const std::vector<bool>& gone, const std::vector<char>& only) const;
+    // Makes a morph move every rigid piece as a whole: a shift plus a linearized turn (SKEE adds morphs up linearly).
+    void KeepMorphRigid(const std::vector<Vector3>& points, std::vector<Vector3>& morph) const;
     const std::vector<float>& Heights() const { return heights_; }  // per point over the 3BA skin, NaN at its open edges
     // Rigidify for every shape, against the original.
     void KeepRigid(std::vector<Vector3>& points) const;
@@ -89,6 +105,7 @@ private:
         bool pointOuter;  // the point's shape is the outer one, else the face's
         std::size_t shape;  // the outer shape
     };
+    static bool Gone(const Vector3& p, const HeadSurface& skin, const std::vector<bool>& gone);
     static Vector3 At(const Spot& s, const std::vector<Vector3>& v) {
         return v[s.points[0]] * s.part[0] + v[s.points[1]] * s.part[1] + v[s.points[2]] * s.part[2];
     }
@@ -101,15 +118,24 @@ private:
     std::vector<std::vector<std::uint32_t>> rigid_;
 };
 
+// `morph` (the armor's move for a slider) corrected so that the skin moved by `slider` stays under the armor at 1. Where
+// the correction would let skin through at -1, it is taken back. `under`: FieldGuard::Under at rest.
+std::vector<Vector3> GuardSlider(const FieldGuard& g, const std::vector<Vector3>& points, const std::vector<Vector3>& outward,
+                                 const std::vector<std::uint32_t>& under, const std::vector<Vector3>& morph,
+                                 const std::vector<Vector3>& skin, const std::vector<nifly::Triangle>& tris,
+                                 const SparseDiff& slider, const std::vector<bool>& gone);
+
 // A finished fit for Convert (ConvertOptions::field), per armor shape in nif order (KeptArmorShapes).
 struct FieldFit {
     std::vector<std::string> names;
     std::array<std::vector<std::vector<Vector3>>, 2> verts;  // [weight variant][shape], global
+    std::vector<std::map<std::string, SparseDiff>> morphs;     // [shape], slider -> global offsets, for both variants
 };
 struct FieldOptions {
     std::array<std::filesystem::path, 2> builtTorso;  // _0, _1; like ConvertOptions::builtTorso
     std::vector<std::string> armorShapes;             // like ConvertOptions::armorShapes
     std::vector<bool> gone;                           // ConvertReport::gone of the usual conversion
+    std::vector<FitPreset> presets;                   // to look good with, each as a whole
 };
 FieldFit FitField(const Assets& a, const std::filesystem::path& inNif, const FieldOptions& opt);
 // The same for shapes already read. `skins`: the UBE body per weight variant, vertices like a.ube.
