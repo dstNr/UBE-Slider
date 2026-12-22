@@ -46,7 +46,8 @@ Die ersten zehn sind die Proberüstungen.
 ## Die drei schlechtesten Ergebnisse
 
 1. **Silver Desire (Oberteil):** verliert mit 8 → 16 getauschten Lagenpunkten. Es sind Schnallen, die schon im Original im
-   Gürtel stecken. In allen anderen Werten ist Field weit besser (Arme 579 → 0 Hautflächen, Dehnung mit Preset 6182 → 849).
+   Gürtel stecken. Vor der letzten Änderung (Formen, die sich durchdringen) waren es 10; sie half dem Marika-Gürtel (95 → 21)
+   und schadete hier. In allen anderen Werten ist Field weit besser (Arme 579 → 0 Hautflächen, Dehnung mit Preset 6182 → 849).
 2. **Marika-Slip:** 43 Hautflächen beim Anheben des linken Beins, mehr als bei jeder anderen Rüstung (Fast: 77). Verliert mit
    3 → 4 getauschten Punkten und hält damit das ganze Outfit bei Fast.
 3. **Nereid:** eine Kante unter der Brust dehnt sich mit dem Preset auf das 5,4-Fache (Fast: 5,2-Fache). Dort treffen Brust
@@ -124,7 +125,12 @@ Zahlen in `core/Field.h`:
 | `kFieldCrossSpread` | – | 0,3 | Schub zwischen Formen, die sich im Original durchdringen |
 | `kFieldSliderEps` | 0,6 | 0,6 | 0,8 versucht und verworfen: 10 neue Hautflächen beim Slip |
 
-Die meisten Verluste kamen aber aus Fehlern im Verfahren. Sie sind behoben, mit Tests; nur für die Mittelung und
+**Abweichungen vom Plan:** Vorgesehen war, nur Zahlen zu ändern, in höchstens fünf Durchgängen. Es wurden sechs volle
+Durchgänge und ein Wiederholungslauf nach der Korrektur der Messung, und der größte Teil sind Änderungen am Verfahren
+(`core/Field.cpp`, rund 180 Zeilen). Eine weicht vom Entwurf ab: Er sagt, die innere Lage wird nie hineingedrückt. Wo sich
+zwei Formen schon im Original durchdringen, gibt es keine innere; dort weichen jetzt beide je zur Hälfte.
+
+Die meisten Verluste kamen aus Fehlern im Verfahren. Sie sind behoben, mit Tests; nur für die Mittelung und
 das gemeinsame Anheben der Lagen zeigt den Unterschied allein die Messung oben, die Tests dazu bestanden auch vorher:
 
 - Stellen wurden immer bis 0,06 über die Haut geschoben, auch Futter und Plattenränder, die im Original in den Körper laufen.
@@ -134,7 +140,8 @@ das gemeinsame Anheben der Lagen zeigt den Unterschied allein die Messung oben, 
 - Das Anheben für Presets und Bewegungen verbog harte Teile und hob Lagen einzeln, durcheinander durch.
 - Große Flächen wurden zu grob geprüft und ließen sich von der Mitte aus nicht anheben.
 - Haut, die es am 3BA-Körper der Datei nicht gab (Halsausschnitt), wurde nicht abgedeckt.
-- Die Messung nahm bei Teilen ohne eigenen Körper den Referenzkörper statt des gebauten. Das galt für beide Verfahren.
+- Die Messung nahm bei Teilen ohne eigenen Körper den Referenzkörper statt des gebauten. Das galt für beide Verfahren und
+  ändert auch Werte von Fast (Halsketten: 0 → 37,6 % abstehend).
 
 ## Bekannte Schwächen der Messung
 
@@ -149,6 +156,7 @@ Nicht geändert, weil die Regeln beim Einstellen fest bleiben:
 
 ## Laufzeit
 
-Field braucht je Rüstung 1 bis 51 s, Fast und beide Messungen eingerechnet bis 75 s, bei drei Läufen nebeneinander. Der
-Referenzsatz dauert so rund dreieinhalb Minuten, also 14 s je Rüstung; die 15 meist kleineren Teile der beiden Outfits liegen
-darunter. Für die 416 Rüstungen im Manifest dieser Installation ergibt das hochgerechnet ein bis eineinhalb Stunden, einmalig.
+Alle 15 Rüstungen zusammen brauchen 448 s Rechenzeit (Fast, Field und beide Messungen), also 30 s je Rüstung, die größte 75 s.
+Bei drei Läufen nebeneinander dauerte der Satz rund dreieinhalb Minuten, also 14 s je Rüstung. Für die 416 Rüstungen im
+Manifest dieser Installation ergibt das etwa 1,6 Stunden bei drei Läufen nebeneinander und bis zu 3,5 Stunden bei einem,
+einmalig. Der Satz enthält viele große Rüstungen, die Schätzung ist also eher hoch.
