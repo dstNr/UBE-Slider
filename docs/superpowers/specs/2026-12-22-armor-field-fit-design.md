@@ -1,6 +1,6 @@
 # Rüstungsanpassung über ein Feld um die Haut (fit Field): Design
 
-Stand 2026-12-22 · Status: Entwurf zur Freigabe. Baut auf dem Vorab-Bau auf
+Stand 2026-12-22 · Status: vom Nutzer freigegeben. Baut auf dem Vorab-Bau auf
 ([`2026-11-06-prebuild-design.md`](2026-11-06-prebuild-design.md)). Der Löser aus
 [`2026-11-06-armor-fit-solve-design.md`](2026-11-06-armor-fit-solve-design.md) bleibt geparkt und wird nicht gebraucht.
 
@@ -134,8 +134,8 @@ Punkt zusammen höchstens 0,5 anheben, damit nichts absteht. Was danach übrig i
 `prebuild` rechnet jede Rüstung mit Fast und mit Field, misst beide gegen das 3BA-Original und behält eine Fassung für die
 ganze Rüstung, also beide Varianten und die `.tri`.
 
-**Teile, die zusammen getragen werden** (offen, Entscheidung des Nutzers): Fast hebt um etwa 0,25 ab, Field um 0,04. Liegt
-ein Fast-Höschen unter einem Field-Kleid, kann es durchkommen. Vorschlag: Alle Rüstungen aus demselben Mesh-Ordner
+**Teile, die zusammen getragen werden** (Entscheidung des Nutzers: gemeinsam): Fast hebt um etwa 0,25 ab, Field um 0,04. Liegt
+ein Fast-Höschen unter einem Field-Kleid, kann es durchkommen. Deshalb gilt: Alle Rüstungen aus demselben Mesh-Ordner
 bekommen dieselbe Fassung, Field also nur, wenn keine davon schlechter wird. High Heels und Kopfbedeckungen zählen dabei nicht mit.
 Der Preis: Ein schlechtes Teil hält das ganze Outfit bei Fast.
 
@@ -171,7 +171,7 @@ Der Preis: Ein schlechtes Teil hält das ganze Outfit bei Fast.
 - **Ablauf:** `Pipeline::Env` bekommt dieselbe Wahl. Bei Field rechnet und misst `ConvertMesh` beide Fassungen in
   `.tmp`-Dateien. `prebuild` wählt, sobald alle Rüstungen der Gruppe gemessen sind, und veröffentlicht nur die gewählte Fassung.
   Ein Abbruch mitten in einer Gruppe lässt die alten Dateien stehen, die Gruppe wird beim nächsten Lauf neu gerechnet.
-- **CLI:** `prebuild --fit field|fast` (Standard field), `--preset`, und `fitcheck <mesh>`, das die Messwerte
+- **CLI:** `prebuild --fit field|fast` (Standard field), `--preset`, `--group <Text>` (nur diese Outfits) und `fitcheck <mesh>`, das die Messwerte
   beider Fassungen für eine Rüstung ausgibt.
 - **Plugin:** keine Änderung nötig, es rechnet immer Fast. Eine vorab gebaute Rüstung gilt für das Spiel wie bisher als
   aktuell. Ändert sich ihre Quelle, baut das Spiel sie mit Fast neu, bis `prebuild` wieder läuft.
