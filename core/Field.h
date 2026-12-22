@@ -24,6 +24,7 @@ inline constexpr float kFieldShown = 0.3f;        // ... blending to kFieldGap a
 inline constexpr float kFieldLimit = 0.05f;       // a spot lower than this and than in the original is pushed out
 inline constexpr float kFieldOver = 0.01f;        // ... to this much above the limit
 inline constexpr float kFieldSpread = 0.8f;       // Gaussian radius of a push
+inline constexpr float kFieldCrossSpread = 0.3f;  // ... of a push between two shapes that run through each other
 inline constexpr int kFieldRestRounds = 12;
 inline constexpr float kFieldSliderEps = 0.6f;    // softening radius of the field that carries the sliders over
 inline constexpr int kFieldSliderRounds = 5;      // per slider, preset and pose
@@ -110,6 +111,8 @@ private:
         float side;       // 1 or -1: the side of the face the point lies on
         bool pointOuter;  // the point's shape is the outer one, else the face's
         std::size_t shape;  // the outer shape
+        std::size_t inner;
+        bool crossing = false;  // the shapes run through each other about here: neither is the outer one
     };
     static bool Gone(const Vector3& p, const HeadSurface& skin, const std::vector<bool>& gone);
     static Vector3 At(const Spot& s, const std::vector<Vector3>& v) {

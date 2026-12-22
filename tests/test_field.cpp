@@ -295,6 +295,28 @@ TEST(FitShapes_LayersOfDifferentDensityMoveAlike) {
                         {{"i", in, inner.tris}, {"o", fit.verts[1].at(1), outer.tris}}) == 0);
 }
 
+TEST(PushOut_CrossingLayersGetTheirOrderBack) {
+    // One sheet runs slanted through the other: neither is the outer one, both give way by half.
+    const auto flat = Skin(0.0f);
+    const HeadSurface was(flat.verts, flat.tris);
+    const auto sheet = [](float slope) {
+        return Shifted(GridMesh(25, 0.25f, [slope](float x, float) { return 0.5f + slope * (x - 3.0f); }), Vector3(1, 1, 0));
+    };
+    const auto a = Shaped("a", sheet(0.0f)), b = Shaped("b", sheet(0.15f));
+    const FieldGuard g({a, b}, was);
+    auto points = a.from;
+    for (const auto& v : b.from) points.push_back(v + Vector3(0, 0, 0.2f * std::sin(5.0f * v.y)));
+    const auto swapped = [&](const std::vector<Vector3>& v) {
+        const auto n = a.from.size();
+        return SwappedPoints({{"a", a.from, a.tris}, {"b", b.from, b.tris}},
+                             {{"a", {v.begin(), v.begin() + n}, a.tris}, {"b", {v.begin() + n, v.end()}, b.tris}});
+    };
+    const auto d = g.PushOut(points, was, Up(points.size()), {}, 12, true);
+    CHECK(swapped(points) > 20);
+    CHECK(swapped(Add(points, d)) * 5 < swapped(points));
+    for (const auto& v : d) CHECK(v.length() < 0.25f);
+}
+
 TEST(PushOut_GivesUpWhereAPushDoesNotHelp) {
     // Outward is wrong here: it runs along the skin. Pushing on would carry the cloth away.
     const auto flat = Skin(0.0f);

@@ -218,15 +218,15 @@ namespace {
     // largest weight, so one push fades with the distance and many do not add up.
     struct Pushes {
         std::vector<Vector3> at, by;
-        void Spread(std::vector<Vector3>& points, std::size_t first, std::size_t last) const {
+        void Spread(std::vector<Vector3>& points, std::size_t first, std::size_t last, float radius = kFieldSpread) const {
             if (at.empty()) return;
             std::vector<float> strong(at.size());  // the strong ones count more, else the many weak ones around hold them back
             std::ranges::transform(by, strong.begin(), [](const Vector3& v) { return static_cast<float>(v.length()); });
-            const Merged merged(at, by, &strong, kFieldSpread / 2);
+            const Merged merged(at, by, &strong, radius / 2);
             const PointIndex index(merged.at);
             Vector3 lo = at.front(), hi = lo;
             for (const auto& p : at)
-                for (int k = 0; k < 3; ++k) lo[k] = std::min(lo[k], p[k] - 3 * kFieldSpread), hi[k] = std::max(hi[k], p[k] + 3 * kFieldSpread);
+                for (int k = 0; k < 3; ++k) lo[k] = std::min(lo[k], p[k] - 3 * radius), hi[k] = std::max(hi[k], p[k] + 3 * radius);
             ParallelFor(last - first, [&](std::size_t j) {
                 auto& p = points[first + j];
                 if (p.x < lo.x || p.y < lo.y || p.z < lo.z || p.x > hi.x || p.y > hi.y || p.z > hi.z) return;
@@ -234,8 +234,8 @@ namespace {
                 Vector3 move;
                 for (const auto i : index.Nearest(p, std::min(kAround, merged.at.size()))) {
                     const float d = p.DistanceTo(merged.at[i]);
-                    if (d > 3 * kFieldSpread) break;
-                    const float g = std::exp(-d * d / (2 * kFieldSpread * kFieldSpread));
+                    if (d > 3 * radius) break;
+                    const float g = std::exp(-d * d / (2 * radius * radius));
                     sum += g * merged.weight[i], most = std::max(most, g), move += merged.by[i] * g;
                 }
                 if (sum > 0.0f) p += move * (most / sum);
@@ -324,34 +324,24 @@ FieldGuard::FieldGuard(const std::vector<FieldShape>& shapes, const HeadSurface&
                 const float mine = heights_[start_[p] + i], other = skin3ba.Height(At(spot, from_));
                 if (std::isnan(mine) || std::isnan(other)) return;
                 if (std::abs(mine - other) < 0.5f * std::abs(*d)) return;  // side by side, not one over the other
-                found[i] = Contact{static_cast<std::uint32_t>(start_[p] + i), spot, *d < 0 ? -1.0f : 1.0f, mine >= other, mine >= other ? p : q};
+                found[i] = Contact{static_cast<std::uint32_t>(start_[p] + i), spot, *d < 0 ? -1.0f : 1.0f, mine >= other, mine >= other ? p : q, mine >= other ? q : p};
             });
             for (const auto& c : found)
                 if (c) contacts_.push_back(*c);
         }
     }
     // Where two shapes run through each other in the original, each is the outer one in places and both would climb
-    // over the other round by round. There is no order to keep there.
+    // over the other round by round.
     std::map<std::pair<std::size_t, std::size_t>, std::vector<std::size_t>> pairs;  // outer shape, inner shape -> contacts
-    const auto shapeOf = [&](std::uint32_t point) {
-        return static_cast<std::size_t>(std::ranges::upper_bound(start_, point) - start_.begin()) - 1;
-    };
-    for (std::size_t i = 0; i < contacts_.size(); ++i) {
-        const auto& c = contacts_[i];
-        const auto p = shapeOf(c.point), q = shapeOf(c.spot.points[0]);
-        pairs[{c.shape, c.shape == p ? q : p}].push_back(i);
-    }
-    std::vector<char> contested(contacts_.size(), 0);
+    for (std::size_t i = 0; i < contacts_.size(); ++i) pairs[{contacts_[i].shape, contacts_[i].inner}].push_back(i);
     for (const auto& [order, mine] : pairs) {
         const auto other = pairs.find({order.second, order.first});
         if (other == pairs.end()) continue;
         std::vector<Vector3> places;
         for (const auto i : other->second) places.push_back(from_[contacts_[i].point]);
         const PointIndex index(std::move(places));
-        for (const auto i : mine) contested[i] = index.NearestDistance(from_[contacts_[i].point]) < kFieldSpread;
+        for (const auto i : mine) contacts_[i].crossing = index.NearestDistance(from_[contacts_[i].point]) < kFieldSpread;
     }
-    std::size_t at = 0;
-    std::erase_if(contacts_, [&](const Contact&) { return contested[at++] != 0; });
 }
 
 void FieldGuard::KeepRigid(std::vector<Vector3>& points) const { Rigidify(from_, points, rigid_); }
@@ -463,7 +453,7 @@ std::vector<Vector3> FieldGuard::PushOut(const std::vector<Vector3>& points, con
 
         bool crossed = false;
         if (layers) {
-            std::vector<Pushes> byShape(start_.size() - 1);
+            std::vector<Pushes> byShape(start_.size() - 1), between(start_.size() - 1);
             for (std::size_t i = 0; i < contacts_.size(); ++i) {
                 const auto& c = contacts_[i];
                 const auto &a = now[c.spot.points[0]], &b = now[c.spot.points[1]], &d = now[c.spot.points[2]];
@@ -471,6 +461,15 @@ std::vector<Vector3> FieldGuard::PushOut(const std::vector<Vector3>& points, con
                 const auto foot = At(c.spot, now);
                 const float h = c.side * (now[c.point] - foot).dot(n);
                 if (h >= kFitLayerTie || h < -2.0f) continue;
+                if (c.crossing) {
+                    if (h < -kFitLayerNear || !contacts.Try(i, h, kFitLayerTie + 0.01f)) continue;
+                    const auto half = n * (c.side * (kFitLayerTie + 0.01f - h) / 2);
+                    auto &mine = between[c.pointOuter ? c.shape : c.inner], &its = between[c.pointOuter ? c.inner : c.shape];
+                    mine.at.push_back(now[c.point]), mine.by.push_back(half);
+                    its.at.push_back(foot), its.by.push_back(half * -1.0f);
+                    crossed = true;
+                    continue;
+                }
                 const auto out = Unit(c.pointOuter ? outward[c.point] : At(c.spot, outward));
                 // How much a move outward of the outer one parts them; sideways it would not help.
                 const float gain = (c.pointOuter ? c.side : -c.side) * out.dot(n);
@@ -479,7 +478,10 @@ std::vector<Vector3> FieldGuard::PushOut(const std::vector<Vector3>& points, con
                 byShape[c.shape].by.push_back(out * ((kFitLayerTie + 0.01f - h) / gain));
                 crossed = true;
             }
-            for (std::size_t s = 0; s < byShape.size(); ++s) byShape[s].Spread(now, start_[s], start_[s + 1]);
+            for (std::size_t s = 0; s < byShape.size(); ++s) {
+                byShape[s].Spread(now, start_[s], start_[s + 1]);
+                between[s].Spread(now, start_[s], start_[s + 1], kFieldCrossSpread);
+            }
         }
         if (low.empty() && !crossed) break;
         KeepRigid(now);
