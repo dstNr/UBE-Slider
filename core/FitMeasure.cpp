@@ -349,7 +349,8 @@ namespace {
 }  // namespace
 
 FitScore MeasureFit(const Assets& a, const std::filesystem::path& source, const std::filesystem::path& outNif,
-                    const std::filesystem::path& outTri, const std::vector<FitPreset>& presets) {
+                    const std::filesystem::path& outTri, const std::vector<FitPreset>& presets,
+                    const std::filesystem::path& builtTorso) {
     nifly::NifFile was, is;
     if (was.Load(source) != 0) throw std::runtime_error("cannot load " + PathText(source));
     if (is.Load(outNif) != 0) throw std::runtime_error("cannot load " + PathText(outNif));
@@ -396,6 +397,7 @@ FitScore MeasureFit(const Assets& a, const std::filesystem::path& source, const 
         from.skin.assign(1, Part{{a.ref.shape, a.ref.base, a.ref.tris}, {}, nullptr, nullptr});
         Part ube;
         for (const auto* p : {&a.torso, &a.hands, &a.feet}) Append(ube.mesh, p->base, p->tris);
+        std::ranges::copy(SkinUnder(a, builtTorso).base, ube.mesh.verts.begin());
         ube.weights = NamedWeights(a.ube);
         for (const auto& [name, diff] : a.ube.sliders) bodyMorphs.morphs.push_back({name, diff});
         ube.morphs = &bodyMorphs;

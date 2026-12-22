@@ -112,8 +112,10 @@ std::vector<FitPreset> LoadFitPresets(const std::filesystem::path& xml, float we
 // Measures a finished conversion (`outNif`, `outTri`) against its 3BA source at rest, with each preset (the worst
 // counts) and in every pose (with the preset, without one in the bind shape). A face whose skin already comes through
 // in the original, at rest or in the same pose, is not new. Without a torso in the file both sides are measured against
-// the full reference bodies; the 3BA one has no weights and counts at rest only.
+// the full reference bodies, the UBE one with the user's `builtTorso` (SkinUnder); the 3BA one has no weights and counts
+// at rest only.
 FitScore MeasureFit(const Assets& a, const std::filesystem::path& source, const std::filesystem::path& outNif,
-                    const std::filesystem::path& outTri, const std::vector<FitPreset>& presets);
+                    const std::filesystem::path& outTri, const std::vector<FitPreset>& presets,
+                    const std::filesystem::path& builtTorso = {});
 
 }  // namespace ubeconv

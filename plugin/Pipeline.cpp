@@ -220,9 +220,10 @@ namespace UBEComp::Pipeline {
         void Measure(const Env& env, const Described& d, const FieldRequest& request, Version& v) {
             const auto t0 = std::chrono::steady_clock::now();
             ubeconv::FitScore score;
-            for (const auto& f : v.files)
-                score = ubeconv::Worse(score, ubeconv::MeasureFit(*env.assets, d.source, Tmp(env.writeMeshes / fs::path(f)),
-                                                                  Tmp(env.writeMeshes / fs::path(v.tri)), request.presets));
+            for (std::size_t i = 0; i < v.files.size(); ++i)
+                score = ubeconv::Worse(score, ubeconv::MeasureFit(*env.assets, d.source, Tmp(env.writeMeshes / fs::path(v.files[i])),
+                                                                  Tmp(env.writeMeshes / fs::path(v.tri)), request.presets,
+                                                                  BuiltTorso(env, WeightVariant(d.outs.meshes[i]))));
             v.score = std::move(score);
             v.msMeasure = Since(t0);
         }

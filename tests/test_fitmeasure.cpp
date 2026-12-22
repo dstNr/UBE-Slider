@@ -199,6 +199,31 @@ TEST(PoseVerts_MixedWeightsAndTheirTurn) {
     CHECK((p.turn[1] * Vector3(1, 2, 3) - Vector3(1, 2, 3)).length() < 1e-6f);
 }
 
+TEST(MeasureFit_WithoutATorsoTheUsersBuiltBodyCounts) {
+    // A necklace on a body built thinner than the reference: it follows the skin that is there, not the reference's.
+    Assets a;
+    a.ref.base = a.torso.base = a.ube.base = a.ube.normals = SphereMesh(5.0f, 24, 32).verts;
+    a.ref.tris = a.torso.tris = SphereMesh(5.0f, 24, 32).tris;
+    a.torso.shape = "Body";
+    const auto dir = std::filesystem::temp_directory_path();
+    const auto save = [&](const char* file, const char* shape, float radius) {
+        const auto m = SphereMesh(radius, 24, 32);
+        const std::vector<nifly::Vector2> uvs(m.verts.size());
+        nifly::NifFile nif;
+        nif.Create(nifly::NiVersion::getSSE());
+        auto* s = nif.CreateShapeFromData(shape, &m.verts, &m.tris, &uvs);
+        std::string tex = "textures/a.dds";
+        nif.SetTextureSlot(s, tex, 0);
+        CHECK(nif.Save(dir / file) == 0);
+        return dir / file;
+    };
+    const auto source = save("ubeconv_fit_src.nif", "Necklace", 5.3f), out = save("ubeconv_fit_out.nif", "Necklace", 4.3f),
+               built = save("ubeconv_fit_body.nif", "Body", 4.0f), tri = dir / "ubeconv_fit_out.tri";
+    WriteTri(tri, {});
+    CHECK(MeasureFit(a, source, out, tri, {}).newSkin.at("rest") > 0);
+    CHECK(MeasureFit(a, source, out, tri, {}, built).newSkin.at("rest") == 0);
+}
+
 TEST(Integration_MeasureFit_ShlhCuirass) {
     const char* root = std::getenv("UBECOMP_TESTDATA");
     if (!root) {
