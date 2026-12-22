@@ -48,48 +48,39 @@ namespace {
         const float l = n.length();
         return l > 1e-9f ? n / l : Vector3();
     }
-
-    // Vertices at the same place (UV seams split them) share an id.
-    std::vector<int> Welded(const std::vector<Vector3>& verts) {
-        std::map<std::tuple<long, long, long>, int> ids;
-        std::vector<int> out;
-        out.reserve(verts.size());
-        for (const auto& v : verts)
-            out.push_back(ids.try_emplace({std::lround(v.x * 500), std::lround(v.y * 500), std::lround(v.z * 500)},
-                                          static_cast<int>(ids.size())).first->second);
-        return out;
-    }
-
-    // Which side of a shape a point lies on, by the shape's own winding (HeadSurface guesses the outside from the
-    // volume, which flips when an open sheet moves through the origin).
-    class Sides {
-    public:
-        explicit Sides(const FitMesh& m) : mesh_(m), surface_(m.verts, m.tris), normals_(m.verts.size()) {
-            for (const auto& t : m.tris) {
-                const auto n = (m.verts[t.p2] - m.verts[t.p1]).cross(m.verts[t.p3] - m.verts[t.p1]);
-                for (const auto i : {t.p1, t.p2, t.p3}) normals_[i] += n;
-            }
-        }
-        // Signed distance; nullopt beside the shape's border, where there is no side.
-        std::optional<float> Of(const Vector3& p) const {
-            const auto b = surface_.Bind(p, 1e6f, 2e6f);
-            const auto& t = mesh_.tris[b.tri];
-            const auto& v = mesh_.verts;
-            const auto d = p - (v[t.p1] * b.w[0] + v[t.p2] * b.w[1] + v[t.p3] * b.w[2]);
-            const auto n = normals_[t.p1] * b.w[0] + normals_[t.p2] * b.w[1] + normals_[t.p3] * b.w[2];
-            const float l = n.length(), dist = d.length();
-            if (l < 1e-9f) return std::nullopt;
-            const float h = d.dot(n) / l;
-            if (std::abs(h) < 0.5f * dist) return std::nullopt;
-            return h < 0.0f ? -dist : dist;
-        }
-
-    private:
-        const FitMesh& mesh_;
-        HeadSurface surface_;
-        std::vector<Vector3> normals_;
-    };
 }  // namespace
+
+std::vector<int> Welded(const std::vector<Vector3>& verts) {
+    std::map<std::tuple<long, long, long>, int> ids;
+    std::vector<int> out;
+    out.reserve(verts.size());
+    for (const auto& v : verts)
+        out.push_back(ids.try_emplace({std::lround(v.x * 500), std::lround(v.y * 500), std::lround(v.z * 500)},
+                                      static_cast<int>(ids.size())).first->second);
+    return out;
+}
+
+LayerSide::LayerSide(const std::vector<Vector3>& verts, const std::vector<nifly::Triangle>& tris)
+    : surface_(verts, tris), normals_(verts.size()) {
+    for (const auto& t : tris) {
+        const auto n = (verts[t.p2] - verts[t.p1]).cross(verts[t.p3] - verts[t.p1]);
+        for (const auto i : {t.p1, t.p2, t.p3}) normals_[i] += n;
+    }
+}
+
+std::optional<float> LayerSide::Of(const Vector3& p, HeadBinding* at) const {
+    const auto b = surface_.Bind(p, 1e6f, 2e6f);
+    if (at) *at = b;
+    const auto& t = surface_.Triangles()[b.tri];
+    const auto& v = surface_.Points();
+    const auto d = p - (v[t.p1] * b.w[0] + v[t.p2] * b.w[1] + v[t.p3] * b.w[2]);
+    const auto n = normals_[t.p1] * b.w[0] + normals_[t.p2] * b.w[1] + normals_[t.p3] * b.w[2];
+    const float l = n.length(), dist = d.length();
+    if (l < 1e-9f) return std::nullopt;
+    const float h = d.dot(n) / l;
+    if (std::abs(h) < 0.5f * dist) return std::nullopt;
+    return h < 0.0f ? -dist : dist;
+}
 
 std::vector<bool> SkinThrough(const FitMesh& armor, const HeadSurface& skin) {
     std::vector<char> through(armor.tris.size(), 0);
@@ -145,7 +136,7 @@ int SwappedPoints(const std::vector<FitMesh>& from, const std::vector<FitMesh>& 
     int swapped = 0;
     for (std::size_t q = 0; q < from.size(); ++q) {
         if (from[q].tris.empty()) continue;
-        const Sides was(from[q]), is(to[q]);
+        const LayerSide was(from[q].verts, from[q].tris), is(to[q].verts, to[q].tris);
         for (std::size_t p = 0; p < from.size(); ++p) {
             if (p == q) continue;
             std::atomic<int> here = 0;

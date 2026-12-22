@@ -7,6 +7,7 @@
 #include <array>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,23 @@ inline constexpr float kFitCreaseDegrees = 30.0f;  // an edge folded this much s
 inline constexpr float kFitLayerNear = 0.6f;      // points this close to another shape have an order to keep
 inline constexpr float kFitLayerTie = 0.03f;      // closer than this the order means nothing
 inline constexpr float kFitStandOff = 0.5f;       // a point this much farther off the skin than in the original stands off
+
+// Vertices at the same place (UV seams split them) share an id.
+std::vector<int> Welded(const std::vector<Vector3>& verts);
+
+// Which side of a shape a point lies on, by the shape's own winding (HeadSurface guesses the outside from the volume,
+// which flips when an open sheet moves through the origin).
+class LayerSide {
+public:
+    // Throws std::invalid_argument without triangles.
+    LayerSide(const std::vector<Vector3>& verts, const std::vector<nifly::Triangle>& tris);
+    // Signed distance; nullopt beside the shape's border, where there is no side. `at`: the closest place on it.
+    std::optional<float> Of(const Vector3& p, HeadBinding* at = nullptr) const;
+
+private:
+    HeadSurface surface_;
+    std::vector<Vector3> normals_;
+};
 
 struct FitScore {
     std::map<std::string, int> newSkin;  // state ("rest", "preset", a pose) -> faces with skin the original does not show

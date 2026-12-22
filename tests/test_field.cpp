@@ -1,0 +1,267 @@
+#include "Field.h"
+#include "check.h"
+#include "meshes.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+
+using namespace ubeconv;
+
+namespace {
+    using Tris = std::vector<nifly::Triangle>;
+
+    FieldShape Shaped(const char* name, Mesh m, bool shown = true) { return {name, std::move(m.verts), std::move(m.tris), shown}; }
+    Mesh Shifted(Mesh m, const Vector3& d) {
+        for (auto& v : m.verts) v += d;
+        return m;
+    }
+    // 8 x 8 skin at z = 0, with a bump inside one face of Cloth.
+    Mesh Skin(float bump) {
+        return GridMesh(81, 0.1f, [bump](float x, float y) { return std::hypot(x - 4.3f, y - 1.7f) < 0.4f ? bump : 0.0f; });
+    }
+    // 6 x 6, off the skin's open border.
+    Mesh Cloth(float z) { return Shifted(GridMesh(4, 2.0f, [](float, float) { return 0.0f; }), Vector3(1, 1, z)); }
+    // Two walls x = -1 and x = 1; the second wall's vertices follow the first's.
+    Mesh Walls() {
+        Mesh m;
+        for (const float x : {-1.0f, 1.0f}) {
+            const auto grid = GridMesh(9, 1.0f, [](float, float) { return 0.0f; });
+            const auto at = static_cast<std::uint16_t>(m.verts.size());
+            for (const auto& v : grid.verts) m.verts.emplace_back(x, v.x - 4.0f, v.y - 4.0f);
+            for (const auto& t : grid.tris) m.tris.emplace_back(t.p1 + at, t.p2 + at, t.p3 + at);
+        }
+        return m;
+    }
+    // A cube of edge 2 whose corners are split into three vertices each, like at UV seams.
+    Mesh Cube() {
+        Mesh m;
+        for (int axis = 0; axis < 3; ++axis)
+            for (const float side : {-1.0f, 1.0f}) {
+                const auto at = static_cast<std::uint16_t>(m.verts.size());
+                for (const auto& [u, v] : {std::pair{-1.0f, -1.0f}, std::pair{1.0f, -1.0f}, std::pair{1.0f, 1.0f}, std::pair{-1.0f, 1.0f}}) {
+                    Vector3 p;
+                    p[axis] = side, p[(axis + 1) % 3] = u, p[(axis + 2) % 3] = v;
+                    m.verts.push_back(p);
+                }
+                m.tris.emplace_back(at, at + 1, at + 2);
+                m.tris.emplace_back(at, at + 2, at + 3);
+            }
+        return m;
+    }
+    float EdgeError(const Mesh& was, const std::vector<Vector3>& is) {
+        float most = 0.0f;
+        for (const auto& t : was.tris)
+            for (const auto& [a, b] : {std::pair{t.p1, t.p2}, std::pair{t.p2, t.p3}, std::pair{t.p3, t.p1}})
+                most = std::max(most, std::abs(is[a].DistanceTo(is[b]) - was.verts[a].DistanceTo(was.verts[b])));
+        return most;
+    }
+    std::vector<Vector3> Add(std::vector<Vector3> v, const std::vector<Vector3>& d) {
+        for (std::size_t i = 0; i < v.size(); ++i) v[i] += d[i];
+        return v;
+    }
+    int Through(const FieldShape& s, const std::vector<Vector3>& verts, const HeadSurface& skin) {
+        return static_cast<int>(std::ranges::count(SkinThrough({s.name, verts, s.tris}, skin), true));
+    }
+    std::vector<Vector3> Up(std::size_t n) { return std::vector<Vector3>(n, Vector3(0, 0, 1)); }
+
+    // A sphere as 3BA body and, moved by `move`, as UBE body.
+    Assets Balls(const std::function<Vector3(const Vector3&)>& move) {
+        Assets a;
+        const auto ball = SphereMesh(5.0f, 24, 32);
+        a.ref.base = ball.verts, a.ref.tris = ball.tris;
+        for (std::uint32_t i = 0; i < ball.verts.size(); ++i) a.ref.sliders[a.refSlider][i] = move(ball.verts[i]);
+        a.torso.base = ball.verts, a.torso.tris = ball.tris;
+        for (auto& v : a.torso.base) v += move(v);
+        a.ube.base = a.torso.base;
+        return a;
+    }
+}
+
+TEST(SkinField_AUniformMoveArrivesExactly) {
+    const auto ball = SphereMesh(5.0f, 24, 32);
+    const SkinField f(ball.verts, ball.tris);
+    SparseDiff moves;
+    for (std::uint32_t i = 0; i < ball.verts.size(); ++i) moves[i] = Vector3(0.3f, -0.2f, 0.1f);
+    for (const float r : {5.5f, 9.0f})
+        CHECK((Blend(f.At(Vector3(0, r, 0), 1.0f), moves) - Vector3(0.3f, -0.2f, 0.1f)).length() < 1e-3f);
+}
+
+TEST(SkinField_OpposingWallsCancelInTheMiddle) {
+    const auto w = Walls();
+    const SkinField f(w.verts, w.tris);
+    SparseDiff moves;
+    for (std::uint32_t i = 0; i < w.verts.size(); ++i) moves[i] = Vector3(w.verts[i].x < 0 ? -0.5f : 0.5f, 0, 0);
+    CHECK(Blend(f.At(Vector3(0, 0, 0), 1.0f), moves).length() < 0.02f);
+}
+
+TEST(SkinField_MissingSliderEntriesCountAsZero) {
+    const auto w = Walls();
+    const SkinField f(w.verts, w.tris);
+    SparseDiff moves;
+    for (std::uint32_t i = 0; i < w.verts.size() / 2; ++i) moves[i] = Vector3(-0.5f, 0, 0);
+    CHECK_NEAR(Blend(f.At(Vector3(0, 0, 0), 1.0f), moves).x, -0.25f, 0.02f);
+}
+
+TEST(SkinField_OutwardIgnoresTheWindingAndNeedsTriangles) {
+    for (const bool flip : {false, true}) {
+        const auto ball = SphereMesh(5.0f, 24, 32, flip);
+        const auto n = SkinField(ball.verts, ball.tris).Outward(Vector3(0, 6, 0), 1.0f);
+        CHECK_NEAR(n.length(), 1.0f, 1e-3f);
+        CHECK(n.y > 0.99f);
+    }
+    bool threw = false;
+    try {
+        SkinField({Vector3(1, 2, 3)}, {});
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
+TEST(WantedHeight_KeepsFarAndHidden) {
+    CHECK_NEAR(WantedHeight(1.0f), 1.0f, 0.02f);
+    CHECK_NEAR(WantedHeight(0.0f), 0.1f, 1e-3f);
+    CHECK_NEAR(WantedHeight(-1.0f), -1.0f, 1e-4f);
+    for (float h = -1.5f; h < 3.0f; h += 0.05f) CHECK(WantedHeight(h + 0.05f) > WantedHeight(h));
+}
+
+TEST(Rigidify_KeepsEveryEdgeOfABuckle) {
+    const auto cube = Cube();
+    auto bent = cube.verts;
+    for (auto& v : bent) v = Vector3(v.x + 0.3f * v.z * v.z + 5.0f, v.y * 1.2f, v.z + 0.4f * v.x);
+    Rigidify(cube.verts, bent, RigidPieces(Shaped("buckle", cube)));
+    CHECK(EdgeError(cube, bent) < 1e-3f);
+    Vector3 middle;
+    for (const auto& v : bent) middle += v / static_cast<float>(bent.size());
+    CHECK(middle.x > 4.5f);  // it went along
+}
+
+TEST(Rigidify_FollowsAPureRotation) {
+    const auto cube = Cube();
+    auto turned = cube.verts;
+    for (auto& v : turned) v = Vector3(-v.y, v.x, v.z);
+    auto fitted = turned;
+    Rigidify(cube.verts, fitted, RigidPieces(Shaped("buckle", cube)));
+    for (std::size_t i = 0; i < turned.size(); ++i) CHECK(fitted[i].DistanceTo(turned[i]) < 1e-3f);
+}
+
+TEST(Rigidify_FlatAndLinePieces) {
+    const Mesh flat = GridMesh(2, 1.0f, [](float, float) { return 0.0f; });
+    const Mesh line{{Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(2, 0, 0)}, {nifly::Triangle(0, 1, 2)}};
+    for (const auto& m : {flat, line}) {
+        auto bent = m.verts;
+        for (auto& v : bent) v = Vector3(v.x * 1.3f, v.y + 0.2f * v.x * v.x, v.z + 0.5f * v.x);
+        Rigidify(m.verts, bent, RigidPieces(Shaped("x", m)));
+        for (const auto& v : bent) CHECK(std::isfinite(v.x + v.y + v.z));
+        CHECK(EdgeError(m, bent) < 1e-3f);
+    }
+}
+
+TEST(RigidPieces_JoinsUvSeamsAndSkipsCloth) {
+    CHECK(RigidPieces(Shaped("cube", Cube())).size() == 1);
+    CHECK(RigidPieces(Shaped("cube", Cube())).front().size() == 24);
+    CHECK(RigidPieces(Shaped("cloth", GridMesh(10, 1.0f, [](float, float) { return 0.0f; }))).empty());
+}
+
+TEST(PushOut_LiftsAFaceOverABump) {
+    const auto flat = Skin(0.0f), bumpy = Skin(0.3f);
+    const HeadSurface was(flat.verts, flat.tris), is(bumpy.verts, bumpy.tris);
+    const auto cloth = Shaped("cloth", Cloth(0.1f));
+    CHECK(Through(cloth, cloth.from, is) >= 1);
+    const FieldGuard g({cloth}, was);
+    const auto d = g.PushOut(cloth.from, is, Up(cloth.from.size()), {}, 12, true);
+    CHECK(Through(cloth, Add(cloth.from, d), is) == 0);
+    for (const auto& v : d) CHECK(v.z >= 0.0f && v.z < 1.0f);
+}
+
+TEST(PushOut_LeavesHiddenHemsAndCutSkin) {
+    const auto flat = Skin(0.0f), bumpy = Skin(0.3f);
+    const HeadSurface was(flat.verts, flat.tris), is(bumpy.verts, bumpy.tris);
+    const auto hem = Shaped("hem", Cloth(-1.0f)), cloth = Shaped("cloth", Cloth(0.1f));
+    for (const auto& v : FieldGuard({hem}, was).PushOut(hem.from, is, Up(hem.from.size()), {}, 12, true)) CHECK(v.length() < 1e-4f);
+    const std::vector<bool> gone(bumpy.verts.size(), true);
+    for (const auto& v : FieldGuard({cloth}, was).PushOut(cloth.from, is, Up(cloth.from.size()), gone, 12, true)) CHECK(v.length() < 1e-4f);
+}
+
+TEST(PushOut_LiftsTheOuterLayer) {
+    const auto flat = Skin(0.0f);
+    const HeadSurface was(flat.verts, flat.tris);
+    const auto inner = Shaped("inner", Cloth(0.1f)), outer = Shaped("outer", Cloth(0.25f));
+    const FieldGuard g({inner, outer}, was);
+    // The inner layer already came out to 0.4, through the outer one.
+    auto points = Cloth(0.4f).verts;
+    points.insert(points.end(), outer.from.begin(), outer.from.end());
+    const auto moved = Add(points, g.PushOut(points, was, Up(points.size()), {}, 12, true));
+    const std::size_t n = inner.from.size();
+    const std::vector<Vector3> in(moved.begin(), moved.begin() + n), out(moved.begin() + n, moved.end());
+    CHECK(SwappedPoints({{"inner", inner.from, inner.tris}, {"outer", outer.from, outer.tris}},
+                        {{"inner", in, inner.tris}, {"outer", out, outer.tris}}) == 0);
+    for (const auto& v : in) CHECK(v.z > 0.399f);
+    for (const auto& v : out) CHECK(v.z > 0.42f);
+}
+
+TEST(FitShapes_KeepsHeightAndShapeOnAMovedBody) {
+    // The UBE body: the same ball, wider by 0.5 along x.
+    const auto a = Balls([](const Vector3& v) { return Vector3(v.x * 0.1f, 0, 0); });
+    const auto shell = Shaped("shell", SphereMesh(5.3f, 24, 32));
+    const auto fit = FitShapes(a, {shell}, {a.ube.base, a.ube.base}, {});
+    CHECK(fit.names == std::vector<std::string>{"shell"});
+    const HeadSurface skin(a.ube.base, a.torso.tris);
+    for (int variant = 0; variant < 2; ++variant) {
+        const auto& v = fit.verts[variant].at(0);
+        CHECK(v.size() == shell.from.size());
+        CHECK(Through(shell, v, skin) == 0);
+        for (const auto& p : v) CHECK_NEAR(skin.Height(p), 0.32f, 0.1f);
+    }
+}
+
+TEST(FitShapes_AShapeWithoutTrianglesOnlyGoesAlong) {
+    const auto a = Balls([](const Vector3&) { return Vector3(0.5f, 0, 0); });
+    const FieldShape bare{"bare", {Vector3(0, 6, 0), Vector3(0, 0, 6)}, {}};
+    const auto fit = FitShapes(a, {bare, Shaped("shell", SphereMesh(5.3f, 24, 32))}, {a.ube.base, a.ube.base}, {});
+    CHECK((fit.verts[1].at(0)[0] - Vector3(0.5f, 6, 0)).length() < 0.1f);
+}
+
+TEST(Integration_FitField_ShlhCuirass) {
+    const char* root = std::getenv("UBECOMP_TESTDATA");
+    if (!root) {
+        std::printf("  skipped: UBECOMP_TESTDATA not set\n");
+        return;
+    }
+    const std::filesystem::path d(root);
+    const auto assets = LoadAssets({d / "ube/0base/CalienteTools/Bodyslide", d / "refs/CalienteTools/Bodyslide"});
+    const auto src = d / "shlh3ba/Sav'Har Life Hunter 2K/CalienteTools/BodySlide/ShapeData/[Zen] - SHLH Cuirass v2/[Zen] - SHLH Cuirass v2.nif";
+    const auto out = std::filesystem::temp_directory_path() / "ubeconv_it_field.nif";
+    const auto tri = std::filesystem::path(out).replace_extension(".tri");
+    ConvertOptions options;
+    const auto report = Convert(*assets, src, out, tri, options);
+    CHECK(report.gone.size() == assets->ube.base.size());
+    const auto fast = MeasureFit(*assets, src, out, tri, {});
+    auto fit = FitField(*assets, src, {.gone = report.gone});
+    options.field = &fit;
+    Convert(*assets, src, out, tri, options);
+    const auto field = MeasureFit(*assets, src, out, tri, {});
+    std::printf("  fast: max %.2f, creases %d, stand-off %.2f%%; field: rest %d, max %.2f, creases %d, swapped %d, stand-off %.2f%%\n",
+                fast.maxStretch[0], fast.creases[0], fast.standOff, field.newSkin.at("rest"), field.maxStretch[0], field.creases[0],
+                field.swapped, field.standOff);
+    CHECK(field.newSkin.at("rest") == 0);
+    CHECK(field.maxStretch[0] <= fast.maxStretch[0]);
+    nifly::NifFile nif;
+    CHECK(nif.Load(out) == 0);
+    for (std::size_t s = 0; s < fit.names.size(); ++s) {
+        const auto v = GlobalVerts(nif, FindShape(nif, fit.names[s]));
+        CHECK(v.size() == fit.verts[1][s].size());
+        for (std::size_t i = 0; i < v.size(); i += 97) CHECK(v[i].DistanceTo(fit.verts[1][s][i]) < 0.02f);
+    }
+    // A fit of another mesh is refused rather than half used.
+    fit.verts[1].front().pop_back();
+    bool threw = false;
+    try {
+        Convert(*assets, src, out, tri, options);
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+}

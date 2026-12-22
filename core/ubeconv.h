@@ -209,6 +209,10 @@ struct ConvertOptions {
     // material (shader, texture set, alpha) of its shape of the same name: a patcher (PGPatcher TruePBR) changes the
     // game mesh, never the ShapeData.
     std::filesystem::path materialSource;
+    // When set, the armor's points come from here (core/Field.h) instead of ReshapeOffset and LiftOffBody. Throws when
+    // it was made for other shapes.
+    const struct FieldFit* field = nullptr;
+    int variant = 1;  // the weight variant of `field` to take, 0 or 1
 };
 struct ConvertReport {
     std::vector<std::string> converted;     // armor shapes moved to UBE
@@ -221,7 +225,14 @@ struct ConvertReport {
     float breastCover = 0.0f;               // share of the body copy's breast vertices under rigid shapes
     bool heels = false;                     // the replaced feet were high-heel feet: the UBE feet got kHeelSlider
     float refSign = 1.0f;
+    std::vector<bool> gone;                 // per vertex of Assets::ube: cut away like the 3BA original's skin
 };
+// The armor shapes Convert keeps, in nif order: those named in `listed` (ConvertOptions::armorShapes), all of them when
+// it names none.
+std::vector<nifly::NiShape*> KeptArmorShapes(nifly::NifFile& nif, const std::vector<std::string>& listed);
+// The UBE body an armor sits on: a.ube with the user's built torso (ConvertOptions::builtTorso) when it has the same
+// vertex count. Base and normals only.
+SliderBody SkinUnder(const Assets& a, const std::filesystem::path& builtTorso);
 ConvertReport Convert(const Assets& assets, const std::filesystem::path& inNif, const std::filesystem::path& outNif,
                       const std::filesystem::path& outTri, const ConvertOptions& options);
 

@@ -1,4 +1,5 @@
 #include <fstream>
+#include "Field.h"
 #include "ubeconv.h"
 
 #include <algorithm>
@@ -425,6 +426,33 @@ TriShape MorphsFor(const std::string& shapeName, const std::vector<std::vector<P
     return ts;
 }
 
+std::vector<nifly::NiShape*> KeptArmorShapes(nifly::NifFile& nif, const std::vector<std::string>& listed) {
+    std::vector<nifly::NiShape*> all, named;
+    for (auto* s : nif.GetShapes()) {
+        if (ClassifyShape(nif, s) != PartKind::Armor) continue;
+        all.push_back(s);
+        if (std::ranges::find(listed, s->name.get()) != listed.end()) named.push_back(s);
+    }
+    // A list that names none of the armor shapes belongs to another mesh: ignored rather than dropping everything.
+    return named.empty() ? all : named;
+}
+
+SliderBody SkinUnder(const Assets& a, const std::filesystem::path& builtTorso) {
+    SliderBody skin;
+    skin.base = a.ube.base;
+    skin.normals = a.ube.normals;
+    nifly::NifFile built;
+    nifly::NiShape* s = nullptr;
+    if (!builtTorso.empty() && built.Load(builtTorso) == 0) s = FindShape(built, a.torso.shape);
+    if (s && s->GetNumVertices() == a.torso.base.size()) {
+        const auto v = GlobalVerts(built, s);
+        const auto n = GlobalNormals(built, s);
+        std::ranges::copy(v, skin.base.begin());  // the torso comes first in a.ube
+        std::ranges::copy(n, skin.normals.begin());
+    }
+    return skin;
+}
+
 ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const std::filesystem::path& outNif,
                       const std::filesystem::path& outTri, const ConvertOptions& opt) {
     nifly::NifFile nif;
@@ -441,9 +469,7 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
     std::vector<nifly::NiShape*> armorShapes;
     std::vector<std::vector<Vector3>> armorVerts;
     std::vector<bool> armorRigid;  // shown, textured (no SMP collision mesh) and without breast bones in the original
-    // A list that names none of the armor shapes belongs to another mesh: ignored rather than dropping everything.
-    const auto listed = [&](nifly::NiShape* s) { return std::ranges::find(opt.armorShapes, s->name.get()) != opt.armorShapes.end(); };
-    const bool filter = std::ranges::any_of(nif.GetShapes(), [&](nifly::NiShape* s) { return ClassifyShape(nif, s) == PartKind::Armor && listed(s); });
+    const auto kept = KeptArmorShapes(nif, opt.armorShapes);
     nifly::NifFile material;
     const bool hasMaterial = !opt.materialSource.empty() && material.Load(opt.materialSource) == 0;
     // The armor shape of that name in the game mesh, when it is the only one.
@@ -459,14 +485,15 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
     };
     for (auto* shape : nif.GetShapes()) {
         const auto kind = ClassifyShape(nif, shape);
-        if (kind == PartKind::Armor && filter && !listed(shape)) {
+        if (kind == PartKind::Armor && std::ranges::find(kept, shape) == kept.end()) {
             report.left.push_back(shape->name.get());
             nif.DeleteShape(shape);
             continue;
         }
         auto verts = GlobalVerts(nif, shape);
         // Step 1: move from 3BA shape to UBE shape.
-        for (auto& v : verts) v += ReshapeOffset(a.ref, a.refIndex, refOffsets, a.refSign, v, opt.k);
+        if (kind != PartKind::Armor || !opt.field)
+            for (auto& v : verts) v += ReshapeOffset(a.ref, a.refIndex, refOffsets, a.refSign, v, opt.k);
 
         if (kind != PartKind::Armor) {
             const auto k = static_cast<std::size_t>(kind);
@@ -491,20 +518,7 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
 
     // The body the armor sits on: the user's built torso when it fits, else the ShapeData bodies. The built one carries
     // the project defaults (NipplesShowUp), its nipples stand further out.
-    SliderBody skin;  // base and normals only
-    skin.base = a.ube.base;
-    skin.normals = a.ube.normals;
-    {
-        nifly::NifFile built;
-        nifly::NiShape* s = nullptr;
-        if (!opt.builtTorso.empty() && built.Load(opt.builtTorso) == 0) s = FindShape(built, a.torso.shape);
-        if (s && s->GetNumVertices() == a.torso.base.size()) {
-            const auto v = GlobalVerts(built, s);
-            const auto n = GlobalNormals(built, s);
-            std::ranges::copy(v, skin.base.begin());  // the torso comes first in a.ube
-            std::ranges::copy(n, skin.normals.begin());
-        }
-    }
+    SliderBody skin = SkinUnder(a, opt.builtTorso);
     // High-heel feet: the UBE feet take kHeelSlider when that pose lies closer to the replaced 3BA feet than the flat
     // one. The armor then sits on, and the cut follows, the posed feet.
     const SparseDiff* heelPose = nullptr;
@@ -553,7 +567,18 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
 
     // Step 1b: an even shell off the UBE body, all layers together so they keep their order. Over skin that is cut
     // away (under a cuirass) points inside only shift: pulled out they made the armor stand off.
-    LiftOffBody(skin, skinIndex, armorVerts, gone);
+    report.gone = gone;
+    if (opt.field) {
+        const auto& f = *opt.field;
+        const auto& fitted = f.verts.at(static_cast<std::size_t>(opt.variant));
+        bool same = f.names.size() == armorShapes.size() && fitted.size() == armorShapes.size();
+        for (std::size_t s = 0; same && s < armorShapes.size(); ++s)
+            same = f.names[s] == armorShapes[s]->name.get() && fitted[s].size() == armorVerts[s].size();
+        if (!same) throw std::runtime_error("the field fit was made for other shapes than " + PathText(inNif));
+        armorVerts = fitted;
+    } else {
+        LiftOffBody(skin, skinIndex, armorVerts, gone);
+    }
 
     // Rigid armor (kRigidCoverShare): how many breast vertices the body copy keeps that lie under rigid shapes.
     bool rigid = false;

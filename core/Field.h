@@ -1,0 +1,118 @@
+#pragma once
+// Fits an armor to the UBE body through a displacement field around the skin (spec "armor field fit", sections 1-5).
+// Used by ubeconv-cli prebuild only; the game converts with Convert's own steps.
+#include "FitMeasure.h"
+#include "ubeconv.h"
+
+#include <array>
+#include <filesystem>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace ubeconv {
+
+// Tuned on docs/measurements/field-fit-reference.txt.
+inline constexpr float kFieldEps = 1.0f;          // softening radius of the field that carries the armor along
+inline constexpr float kFieldPiece = 0.8f;        // the skin counts in pieces with edges up to this
+inline constexpr float kFieldGap = 0.1f;          // least height over the skin aimed for
+inline constexpr float kFieldHeightFull = 2.0f;   // the original height is restored fully up to here
+inline constexpr float kFieldHeightNone = 4.0f;   // ... and not at all from here
+inline constexpr float kFieldHidden = 0.8f;       // points this deep in the original stay hidden
+inline constexpr float kFieldShown = 0.3f;        // ... blending to kFieldGap at this depth
+inline constexpr float kFieldLimit = 0.05f;       // a spot lower than this is pushed out
+inline constexpr float kFieldTarget = 0.06f;      // ... to here
+inline constexpr float kFieldSpread = 0.8f;       // Gaussian radius of a push
+inline constexpr int kFieldRestRounds = 12;
+inline constexpr float kFieldRigidSize = 6.0f;    // a loose piece with a smaller bounding box diagonal is rigid
+
+// What the skin around a point does: the mean over the skin's area, weighted 1 / (distance^2 + eps^2)^2. No nearest
+// point is chosen, so both walls of a crease count and nothing tears there.
+class SkinField {
+public:
+    // Throws std::invalid_argument without a usable triangle.
+    SkinField(const std::vector<Vector3>& verts, const std::vector<nifly::Triangle>& tris);
+    // Weight per skin vertex, summing to 1; for Blend with any slider (missing entries count as 0).
+    std::vector<PointIndex::Hit> At(const Vector3& p, float eps) const;
+    // The smoothed outward skin normal, length 1.
+    Vector3 Outward(const Vector3& p, float eps) const;
+
+private:
+    void Weigh(const Vector3& p, float eps, std::vector<float>& w) const;
+
+    struct Source {
+        std::array<std::uint32_t, 3> verts;
+        std::array<float, 3> part;
+    };
+    std::size_t verts_;
+    std::vector<Source> from_;
+    std::vector<float> x_, y_, z_, area_;  // per source, apart so the compiler can vectorize
+    std::vector<Vector3> normal_;
+};
+
+struct FieldShape {
+    std::string name;
+    std::vector<Vector3> from;  // global, on the 3BA body
+    std::vector<nifly::Triangle> tris;
+    bool shown = true;  // false (hidden, or an SMP collision mesh): goes along, is not checked
+};
+
+// The height over the UBE skin a point should get that had `original` over 3BA's.
+float WantedHeight(float original);
+// The loose pieces of a shape (vertices at the same place are joined) small enough to be a buckle, a stud or a stone.
+std::vector<std::vector<std::uint32_t>> RigidPieces(const FieldShape& shape);
+// Gives every piece the best common move and turn of its points instead of their own.
+void Rigidify(const std::vector<Vector3>& from, std::vector<Vector3>& to, const std::vector<std::vector<std::uint32_t>>& pieces);
+
+// Knows heights, layer order and rigid pieces of the original and restores them. Points are those of all shapes in a row.
+class FieldGuard {
+public:
+    FieldGuard(const std::vector<FieldShape>& shapes, const HeadSurface& skin3ba);
+    // The move of each point until no skin comes through that the original hides and, with `layers`, no layer crosses
+    // another, or `rounds` are over. `outward`: per point. `gone` (empty: none): skin vertices the outfit cuts away.
+    std::vector<Vector3> PushOut(const std::vector<Vector3>& points, const HeadSurface& skin, const std::vector<Vector3>& outward,
+                                 const std::vector<bool>& gone, int rounds, bool layers) const;
+    const std::vector<float>& Heights() const { return heights_; }  // per point over the 3BA skin, NaN at its open edges
+    // Rigidify for every shape, against the original.
+    void KeepRigid(std::vector<Vector3>& points) const;
+
+private:
+    struct Spot {  // a place on a face
+        std::array<std::uint32_t, 3> points;
+        std::array<float, 3> part;
+    };
+    struct Contact {  // a point close to a face of another shape
+        std::uint32_t point;
+        Spot spot;
+        float side;       // 1 or -1: the side of the face the point lies on
+        bool pointOuter;  // the point's shape is the outer one, else the face's
+        std::size_t shape;  // the outer shape
+    };
+    static Vector3 At(const Spot& s, const std::vector<Vector3>& v) {
+        return v[s.points[0]] * s.part[0] + v[s.points[1]] * s.part[1] + v[s.points[2]] * s.part[2];
+    }
+
+    std::vector<Vector3> from_;
+    std::vector<std::size_t> start_;  // per shape its first point, then the end
+    std::vector<float> heights_;
+    std::vector<Spot> spots_;  // those to keep the skin under
+    std::vector<Contact> contacts_;
+    std::vector<std::vector<std::uint32_t>> rigid_;
+};
+
+// A finished fit for Convert (ConvertOptions::field), per armor shape in nif order (KeptArmorShapes).
+struct FieldFit {
+    std::vector<std::string> names;
+    std::array<std::vector<std::vector<Vector3>>, 2> verts;  // [weight variant][shape], global
+};
+struct FieldOptions {
+    std::array<std::filesystem::path, 2> builtTorso;  // _0, _1; like ConvertOptions::builtTorso
+    std::vector<std::string> armorShapes;             // like ConvertOptions::armorShapes
+    std::vector<bool> gone;                           // ConvertReport::gone of the usual conversion
+};
+FieldFit FitField(const Assets& a, const std::filesystem::path& inNif, const FieldOptions& opt);
+// The same for shapes already read. `skins`: the UBE body per weight variant, vertices like a.ube.
+FieldFit FitShapes(const Assets& a, const std::vector<FieldShape>& shapes, const std::array<std::vector<Vector3>, 2>& skins,
+                   const FieldOptions& opt);
+
+}  // namespace ubeconv

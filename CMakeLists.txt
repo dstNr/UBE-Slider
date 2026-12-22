@@ -20,6 +20,7 @@ add_library(ubeconv STATIC
     core/Figure.cpp
     core/HeadFit.cpp
     core/FitMeasure.cpp
+    core/Field.cpp
     plugin/Logic.cpp
     plugin/Pipeline.cpp
 )
@@ -41,6 +42,7 @@ add_executable(ubeconv-tests
     tests/test_figure.cpp
     tests/test_headfit.cpp
     tests/test_fitmeasure.cpp
+    tests/test_field.cpp
 )
 target_link_libraries(ubeconv-tests PRIVATE ubeconv)
 add_test(NAME ubeconv-tests COMMAND ubeconv-tests)
