@@ -119,6 +119,7 @@ int FitCheck(int argc, char** argv) {
             std::printf("%2d %-50s %s\n", n, mesh.c_str(), note.c_str());
             continue;
         }
+        fs::copy_file(p.what.source, out / (std::to_string(n) + "_original.nif"), fs::copy_options::overwrite_existing);
         row("fast", p.fast, r.detail + p.fieldNote);
         if (p.field) {
             std::string why;
