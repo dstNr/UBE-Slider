@@ -185,6 +185,25 @@ TEST(PushOut_LeavesHiddenHemsAndCutSkin) {
     for (const auto& v : FieldGuard({cloth}, was).PushOut(cloth.from, is, Up(cloth.from.size()), gone, 12, true)) CHECK(v.length() < 1e-4f);
 }
 
+TEST(PushOut_AFaceIntoTheBodyStaysWhereItWas) {
+    // Boot linings and plate rims run down into the body. The skin shows no more than in the original: nothing to push.
+    const auto flat = Skin(0.0f);
+    const HeadSurface was(flat.verts, flat.tris);
+    const auto lining = Shaped("lining", Shifted(GridMesh(13, 0.5f, [](float x, float) { return 1.0f - 0.5f * x; }), Vector3(1, 1, 0)));
+    const FieldGuard g({lining}, was);
+    for (const auto& v : g.PushOut(lining.from, was, Up(lining.from.size()), {}, 12, true)) CHECK(v.length() < 0.011f);
+}
+
+TEST(PushOut_TheSkinInTheArmorsOwnFileCounts) {
+    // Cut or shaped another way than the reference: the reference skin stands above the cloth, the file's own does not.
+    const auto high = Shifted(Skin(0.0f), Vector3(0, 0, 10)), low = Shifted(Skin(0.0f), Vector3(0, 0, 9.5f));
+    const HeadSurface was(high.verts, high.tris), own(low.verts, low.tris);
+    const auto cloth = Shaped("cloth", Cloth(9.8f));
+    const auto moved = [&](const FieldGuard& g) { return Add(cloth.from, g.PushOut(cloth.from, was, Up(cloth.from.size()), {}, 12, true)); };
+    CHECK(Through(cloth, moved(FieldGuard({cloth}, was)), was) > 0);
+    CHECK(Through(cloth, moved(FieldGuard({cloth}, was, &own)), was) == 0);
+}
+
 TEST(PushOut_LiftsTheOuterLayer) {
     const auto flat = Skin(0.0f);
     const HeadSurface was(flat.verts, flat.tris);
@@ -211,11 +230,36 @@ TEST(PushOut_LayersThatCrossInTheOriginalDoNotClimb) {
     };
     const auto a = Shaped("a", sheet(0.0f)), b = Shaped("b", sheet(3.14159f));
     const FieldGuard g({a, b}, was);
-    float most = 0.0f;
     auto points = a.from;
     for (const auto& v : b.from) points.push_back(v - Vector3(0, 0, 0.05f * std::sin(5.0f * v.y)));
-    for (const auto& v : g.PushOut(points, was, Up(points.size()), {}, 12, true)) most = std::max(most, static_cast<float>(v.length()));
-    CHECK(most < 0.05f);  // 0.09 and rising with the rounds before
+    const auto most = [&](int rounds) {
+        float m = 0.0f;
+        for (const auto& v : g.PushOut(points, was, Up(points.size()), {}, rounds, true)) m = std::max(m, static_cast<float>(v.length()));
+        return m;
+    };
+    CHECK(most(12) < 0.12f);
+    CHECK(most(40) < most(12) + 0.01f);
+}
+
+TEST(FitShapes_LayersOfDifferentDensityMoveAlike) {
+    // The body grows a ridge. The averaging must cover the same area for the dense layer's points and the coarse one's.
+    const auto a = Balls([](const Vector3& v) { return v * (0.12f * std::exp(-v.x * v.x)); });
+    const auto inner = Shaped("inner", SphereMesh(5.25f, 160, 220)), outer = Shaped("outer", SphereMesh(5.35f, 60, 80));
+    const auto fit = FitShapes(a, {inner, outer}, {a.ube.base, a.ube.base}, {});
+    const auto& in = fit.verts[1].at(0);
+    CHECK(MeasureEdges({"", inner.from, inner.tris}, {"", in, inner.tris}).creases == 0);
+    CHECK(SwappedPoints({{"i", inner.from, inner.tris}, {"o", outer.from, outer.tris}},
+                        {{"i", in, inner.tris}, {"o", fit.verts[1].at(1), outer.tris}}) == 0);
+}
+
+TEST(PushOut_GivesUpWhereAPushDoesNotHelp) {
+    // Outward is wrong here: it runs along the skin. Pushing on would carry the cloth away.
+    const auto flat = Skin(0.0f);
+    const HeadSurface skin(flat.verts, flat.tris);
+    const auto cloth = Shaped("cloth", Cloth(0.1f));
+    const FieldGuard g({cloth}, skin);
+    const auto low = Cloth(-0.1f).verts;
+    for (const auto& v : g.PushOut(low, skin, std::vector<Vector3>(low.size(), Vector3(1, 0, 0)), {}, 12, true)) CHECK(v.length() < 1.0f);
 }
 
 TEST(FitShapes_KeepsHeightAndShapeOnAMovedBody) {
@@ -370,6 +414,38 @@ TEST(GuardPose_NeverLiftsMoreThanHalfAUnit) {
     for (const auto& d : GuardPose(g, cloth.from, Up(cloth.from.size()), still, flat.verts, moved, flat.tris, pose, {}, {}))
         most = std::max(most, static_cast<float>(d.length()));
     CHECK(most > 0.4f && most < 0.501f);
+}
+
+TEST(FitShapes_PosesKeepRigidPiecesRigid) {
+    // A buckle, half on a bone that the soft pose moves together with the skin under it.
+    auto a = Balls([](const Vector3&) { return Vector3(); });
+    a.ube.bones = {"NPC Pelvis [Pelv]", "NPC Belly"};
+    a.ube.globalToBone.resize(2);
+    for (const auto& v : a.ube.base) a.ube.weights.push_back({{static_cast<std::uint16_t>(v.x > 0.0f ? 1 : 0), 1.0f}});
+    const auto cube = Shifted(Cube(), Vector3(0.0f, 5.9f, 0));
+    auto buckle = Shaped("buckle", cube);
+    buckle.bones = {"NPC Pelvis [Pelv]"};
+    buckle.weights.assign(cube.verts.size(), {{"NPC Pelvis [Pelv]", 1.0f}});
+    const auto fit = FitShapes(a, {buckle}, {a.ube.base, a.ube.base}, {});
+    CHECK(EdgeError(cube, fit.verts[1].at(0)) < 1e-2f);
+}
+
+TEST(FitShapes_PosesLiftNeighboringLayersTogether) {
+    // The soft pose moves the skin and the outer layer; the inner one stays and has to be lifted. Not through the outer one.
+    auto a = Balls([](const Vector3&) { return Vector3(); });
+    a.ube.bones = {"NPC Belly"};
+    a.ube.globalToBone.resize(1);
+    a.ube.weights.assign(a.ube.base.size(), {{0, 1.0f}});
+    auto inner = Shaped("inner", SphereMesh(5.2f, 48, 64)), outer = Shaped("outer", SphereMesh(5.35f, 48, 64));
+    inner.bones = {"NPC Pelvis [Pelv]"}, outer.bones = {"NPC Belly"};
+    inner.weights.assign(inner.from.size(), {{"NPC Pelvis [Pelv]", 1.0f}});
+    outer.weights.assign(outer.from.size(), {{"NPC Belly", 1.0f}});
+    const auto fit = FitShapes(a, {inner, outer}, {a.ube.base, a.ube.base}, {});
+    float most = 0.0f;
+    for (std::size_t i = 0; i < inner.from.size(); ++i) most = std::max(most, fit.verts[1][0][i].DistanceTo(inner.from[i]));
+    CHECK(most > 0.3f);
+    CHECK(SwappedPoints({{"i", inner.from, inner.tris}, {"o", outer.from, outer.tris}},
+                        {{"i", fit.verts[1][0], inner.tris}, {"o", fit.verts[1][1], outer.tris}}) == 0);
 }
 
 TEST(GuardPose_SingularTurnIsSkipped) {

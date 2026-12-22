@@ -21,8 +21,8 @@ inline constexpr float kFieldHeightFull = 2.0f;   // the original height is rest
 inline constexpr float kFieldHeightNone = 4.0f;   // ... and not at all from here
 inline constexpr float kFieldHidden = 0.8f;       // points this deep in the original stay hidden
 inline constexpr float kFieldShown = 0.3f;        // ... blending to kFieldGap at this depth
-inline constexpr float kFieldLimit = 0.05f;       // a spot lower than this is pushed out
-inline constexpr float kFieldTarget = 0.06f;      // ... to here
+inline constexpr float kFieldLimit = 0.05f;       // a spot lower than this and than in the original is pushed out
+inline constexpr float kFieldOver = 0.01f;        // ... to this much above the limit
 inline constexpr float kFieldSpread = 0.8f;       // Gaussian radius of a push
 inline constexpr int kFieldRestRounds = 12;
 inline constexpr float kFieldSliderEps = 0.6f;    // softening radius of the field that carries the sliders over
@@ -75,7 +75,9 @@ void Rigidify(const std::vector<Vector3>& from, std::vector<Vector3>& to, const 
 // Knows heights, layer order and rigid pieces of the original and restores them. Points are those of all shapes in a row.
 class FieldGuard {
 public:
-    FieldGuard(const std::vector<FieldShape>& shapes, const HeadSurface& skin3ba);
+    // `own` (null: none): the skin in the armor's file, which may be cut or shaped another way. Where either hides, the
+    // fit has to.
+    FieldGuard(const std::vector<FieldShape>& shapes, const HeadSurface& skin3ba, const HeadSurface* own = nullptr);
     // The move of each point until no skin comes through that the original hides and, with `layers`, no layer crosses
     // another, or `rounds` are over. `outward`: per point. `gone` (empty: none): skin vertices the outfit cuts away.
     // `only` (null: all): per spot whether to look at it.
@@ -99,6 +101,7 @@ private:
     struct Spot {  // a place on a face
         std::array<std::uint32_t, 3> points;
         std::array<float, 3> part;
+        float least = kFieldLimit;  // lower than this it is pushed out: its height in the original, at most kFieldLimit
     };
     struct Contact {  // a point close to a face of another shape
         std::uint32_t point;
@@ -149,8 +152,8 @@ struct FieldOptions {
     std::vector<FitPreset> presets;                   // to look good with, each as a whole
 };
 FieldFit FitField(const Assets& a, const std::filesystem::path& inNif, const FieldOptions& opt);
-// The same for shapes already read. `skins`: the UBE body per weight variant, vertices like a.ube.
+// The same for shapes already read. `skins`: the UBE body per weight variant, vertices like a.ube. `own`: see FieldGuard.
 FieldFit FitShapes(const Assets& a, const std::vector<FieldShape>& shapes, const std::array<std::vector<Vector3>, 2>& skins,
-                   const FieldOptions& opt);
+                   const FieldOptions& opt, const HeadSurface* own = nullptr);
 
 }  // namespace ubeconv

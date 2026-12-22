@@ -6,6 +6,7 @@
 #include <cmath>
 #include <mutex>
 #include <numeric>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <tuple>
@@ -119,6 +120,22 @@ std::vector<std::vector<std::uint32_t>> RigidPieces(const FieldShape& shape) {
 }
 
 namespace {
+    // Notices pushes that do not help (a wrong direction, something else in the way): going on would only tear the armor.
+    class Patience {
+    public:
+        explicit Patience(std::size_t n) : last_(n, NAN), useless_(n, 0) {}
+        // Whether to push `i`, now at `height`, once more towards `target`.
+        bool Try(std::size_t i, float height, float target) {
+            if (!std::isnan(last_[i]) && height - last_[i] < 0.1f * (target - last_[i])) ++useless_[i];
+            last_[i] = height;
+            return useless_[i] < 2;
+        }
+
+    private:
+        std::vector<float> last_;
+        std::vector<char> useless_;
+    };
+
     Vector3 Shorter(const Vector3& v, float most) {
         const float l = v.length();
         return l > most ? v * (most / l) : v;
@@ -174,13 +191,39 @@ namespace {
         return m / static_cast<float>(v.size());
     }
 
+    constexpr std::size_t kAround = 256;  // enough for three layers of cells within three radii
+
+    // Moves at some places, those in the same cell of a grid merged: the averages below then cover the same area
+    // whatever the density of the meshes, not just the closest of many points.
+    struct Merged {
+        std::vector<Vector3> at, by;
+        std::vector<float> weight;
+        Merged(const std::vector<Vector3>& points, const std::vector<Vector3>& moves, const std::vector<float>* weights, float cell) {
+            std::map<std::array<int, 3>, std::size_t> cells;
+            std::vector<float> count;
+            for (std::size_t i = 0; i < points.size(); ++i) {
+                std::array<int, 3> key;
+                for (int k = 0; k < 3; ++k) key[k] = static_cast<int>(std::floor(points[i][k] / cell));
+                const auto [it, fresh] = cells.emplace(key, at.size());
+                if (fresh) at.emplace_back(), by.emplace_back(), weight.push_back(0.0f), count.push_back(0.0f);
+                const auto j = it->second;
+                const float w = weights ? (*weights)[i] : 1.0f;
+                at[j] += points[i], by[j] += moves[i] * w, weight[j] += w, count[j] += 1.0f;
+            }
+            for (std::size_t j = 0; j < at.size(); ++j) at[j] /= count[j], by[j] /= count[j], weight[j] /= count[j];
+        }
+    };
+
     // Pushes at some places, spread softly over the points [first, last): the Gaussian mean of those around, times the
     // largest weight, so one push fades with the distance and many do not add up.
     struct Pushes {
         std::vector<Vector3> at, by;
         void Spread(std::vector<Vector3>& points, std::size_t first, std::size_t last) const {
             if (at.empty()) return;
-            const PointIndex index(at);
+            std::vector<float> strong(at.size());  // the strong ones count more, else the many weak ones around hold them back
+            std::ranges::transform(by, strong.begin(), [](const Vector3& v) { return static_cast<float>(v.length()); });
+            const Merged merged(at, by, &strong, kFieldSpread / 2);
+            const PointIndex index(merged.at);
             Vector3 lo = at.front(), hi = lo;
             for (const auto& p : at)
                 for (int k = 0; k < 3; ++k) lo[k] = std::min(lo[k], p[k] - 3 * kFieldSpread), hi[k] = std::max(hi[k], p[k] + 3 * kFieldSpread);
@@ -189,11 +232,11 @@ namespace {
                 if (p.x < lo.x || p.y < lo.y || p.z < lo.z || p.x > hi.x || p.y > hi.y || p.z > hi.z) return;
                 float sum = 0.0f, most = 0.0f;
                 Vector3 move;
-                for (const auto i : index.Nearest(p, std::min<std::size_t>(48, at.size()))) {
-                    const float d = p.DistanceTo(at[i]);
+                for (const auto i : index.Nearest(p, std::min(kAround, merged.at.size()))) {
+                    const float d = p.DistanceTo(merged.at[i]);
                     if (d > 3 * kFieldSpread) break;
                     const float g = std::exp(-d * d / (2 * kFieldSpread * kFieldSpread));
-                    sum += g, most = std::max(most, g), move += by[i] * g;
+                    sum += g * merged.weight[i], most = std::max(most, g), move += merged.by[i] * g;
                 }
                 if (sum > 0.0f) p += move * (most / sum);
             });
@@ -213,7 +256,7 @@ void Rigidify(const std::vector<Vector3>& from, std::vector<Vector3>& to, const 
     });
 }
 
-FieldGuard::FieldGuard(const std::vector<FieldShape>& shapes, const HeadSurface& skin3ba) {
+FieldGuard::FieldGuard(const std::vector<FieldShape>& shapes, const HeadSurface& skin3ba, const HeadSurface* own) {
     std::vector<Spot> spots;
     for (const auto& s : shapes) {
         const auto first = static_cast<std::uint32_t>(from_.size());
@@ -253,8 +296,11 @@ FieldGuard::FieldGuard(const std::vector<FieldShape>& shapes, const HeadSurface&
     // Skin that shows through the original there may do so again.
     std::vector<char> keep(spots.size(), 0);
     ParallelFor(spots.size(), [&](std::size_t i) {
-        const float h = skin3ba.Height(At(spots[i], from_));
-        keep[i] = h > -kFieldShown;  // false for NaN
+        const auto p = At(spots[i], from_);
+        float h = skin3ba.Height(p);
+        if (const float other = own ? own->Height(p) : NAN; other > h) h = other;
+        keep[i] = h > -kFitThrough;  // false for NaN
+        spots[i].least = std::min(h, kFieldLimit);
     });
     for (std::size_t i = 0; i < spots.size(); ++i)
         if (keep[i]) spots_.push_back(spots[i]);
@@ -380,6 +426,7 @@ std::vector<Vector3> FieldGuard::PushOut(const std::vector<Vector3>& points, con
     std::vector<std::size_t> look;
     for (std::size_t i = 0; i < spots_.size(); ++i)
         if (!only || (*only)[i]) look.push_back(i);
+    Patience spots(spots_.size()), contacts(contacts_.size());
     for (int round = 0; round < rounds; ++round) {
         std::mutex lock;
         std::vector<std::pair<std::size_t, Vector3>> low;  // spot, push
@@ -387,14 +434,15 @@ std::vector<Vector3> FieldGuard::PushOut(const std::vector<Vector3>& points, con
             const auto i = look[k];
             const auto p = At(spots_[i], now);
             const float h = skin.Height(p);
-            if (!(h < kFieldLimit && h > kFieldFarSide) || Gone(p, skin, gone)) return;
+            const float target = spots_[i].least + kFieldOver;
+            if (!(h < spots_[i].least && h > kFieldFarSide) || Gone(p, skin, gone) || !spots.Try(i, h, target)) return;
             // On a coarse face the corners take only a part of the push (Spread): ask for more.
             float arrives = 0.0f;
             for (int c = 0; c < 3; ++c) {
                 const float d = p.DistanceTo(now[spots_[i].points[c]]);
                 arrives += spots_[i].part[c] * std::exp(-d * d / (2 * kFieldSpread * kFieldSpread));
             }
-            const auto push = Unit(At(spots_[i], outward)) * ((kFieldTarget - h) / std::max(arrives, 0.3f));
+            const auto push = Unit(At(spots_[i], outward)) * ((target - h) / std::max(arrives, 0.3f));
             const std::lock_guard g(lock);
             low.emplace_back(i, push);
         });
@@ -406,7 +454,8 @@ std::vector<Vector3> FieldGuard::PushOut(const std::vector<Vector3>& points, con
         bool crossed = false;
         if (layers) {
             std::vector<Pushes> byShape(start_.size() - 1);
-            for (const auto& c : contacts_) {
+            for (std::size_t i = 0; i < contacts_.size(); ++i) {
+                const auto& c = contacts_[i];
                 const auto &a = now[c.spot.points[0]], &b = now[c.spot.points[1]], &d = now[c.spot.points[2]];
                 const auto n = Unit((b - a).cross(d - a));
                 const auto foot = At(c.spot, now);
@@ -415,7 +464,7 @@ std::vector<Vector3> FieldGuard::PushOut(const std::vector<Vector3>& points, con
                 const auto out = Unit(c.pointOuter ? outward[c.point] : At(c.spot, outward));
                 // How much a move outward of the outer one parts them; sideways it would not help.
                 const float gain = (c.pointOuter ? c.side : -c.side) * out.dot(n);
-                if (gain < 0.3f) continue;
+                if (gain < 0.3f || !contacts.Try(i, h, kFitLayerTie + 0.01f)) continue;
                 byShape[c.shape].at.push_back(c.pointOuter ? now[c.point] : foot);
                 byShape[c.shape].by.push_back(out * ((kFitLayerTie + 0.01f - h) / gain));
                 crossed = true;
@@ -477,16 +526,17 @@ namespace {
                 weight[i] = w;
                 want[i] = field.Outward(points[i], kFieldEps) * std::clamp(WantedHeight(was) - is, -1.0f, 1.0f);
             });
-            const PointIndex index(points);
+            const Merged merged(points, want, &weight, radius / 2);
+            const PointIndex index(merged.at);
             auto moved = points;
             ParallelFor(points.size(), [&](std::size_t i) {
                 float sum = 1e-6f;
                 Vector3 d;
-                for (const auto j : index.Nearest(points[i], std::min<std::size_t>(96, points.size()))) {
-                    const float r = points[i].DistanceTo(points[j]);
+                for (const auto j : index.Nearest(points[i], std::min(kAround, merged.at.size()))) {
+                    const float r = points[i].DistanceTo(merged.at[j]);
                     if (r > 3 * radius) break;
                     const float g = std::exp(-r * r / (2 * radius * radius));
-                    sum += g, d += want[j] * (g * weight[j]);
+                    sum += g, d += merged.by[j] * g;
                 }
                 moved[i] += d / sum;
             });
@@ -545,10 +595,10 @@ std::vector<Vector3> GuardPose(const FieldGuard& g, const std::vector<Vector3>& 
 }
 
 FieldFit FitShapes(const Assets& a, const std::vector<FieldShape>& shapes, const std::array<std::vector<Vector3>, 2>& skins,
-                   const FieldOptions& opt) {
+                   const FieldOptions& opt, const HeadSurface* own) {
     const auto tris = UbeTriangles(a);
     const HeadSurface skin3ba(a.ref.base, a.ref.tris);
-    const FieldGuard guard(shapes, skin3ba);
+    const FieldGuard guard(shapes, skin3ba, own);
 
     // From 3BA's skin to UBE's.
     std::vector<Vector3> along;
@@ -648,8 +698,14 @@ FieldFit FitShapes(const Assets& a, const std::vector<FieldShape>& shapes, const
     for (std::size_t v = 0; v < 2; ++v) {
         auto& points = rest[v].points;
         const auto start = points;
+        // Spread again at rest: layers that part in a pose would else be lifted one by one, through each other.
         const auto raise = [&](const std::vector<Vector3>& lift) {
-            for (std::size_t i = 0; i < points.size(); ++i) points[i] = start[i] + Shorter(points[i] + lift[i] - start[i], kFieldLiftMost);
+            Pushes pushes;
+            for (std::size_t i = 0; i < points.size(); ++i)
+                if (lift[i].length() > 1e-4f) pushes.at.push_back(points[i]), pushes.by.push_back(lift[i]);
+            pushes.Spread(points, 0, points.size());
+            for (std::size_t i = 0; i < points.size(); ++i) points[i] = start[i] + Shorter(points[i] - start[i], kFieldLiftMost);
+            guard.KeepRigid(points);
         };
         for (const auto* preset : states) {
             auto skin = skins[v];
@@ -704,7 +760,26 @@ FieldFit FitField(const Assets& a, const std::filesystem::path& inNif, const Fie
         if (!ReadWeights(nif, s, f.bones, f.weights)) f.bones.clear(), f.weights.clear();
         shapes.push_back(std::move(f));
     }
-    return FitShapes(a, shapes, {SkinUnder(a, opt.builtTorso[0]).base, SkinUnder(a, opt.builtTorso[1]).base}, opt);
+    // Like MeasureFit: only a file with a torso has a skin of its own.
+    std::vector<Vector3> skin;
+    std::vector<nifly::Triangle> skinTris;
+    bool torso = false;
+    for (auto* s : nif.GetShapes()) {
+        const auto kind = ClassifyShape(nif, s);
+        if (kind == PartKind::Armor || (s->flags & 1)) continue;
+        torso |= kind == PartKind::Torso;
+        const auto first = static_cast<std::uint32_t>(skin.size());
+        std::vector<nifly::Triangle> t;
+        s->GetTriangles(t);
+        const auto v = GlobalVerts(nif, s);
+        if (first + v.size() > 0xFFFF) throw std::runtime_error("the body in the file has too many vertices");
+        skin.insert(skin.end(), v.begin(), v.end());
+        for (const auto& x : t)
+            skinTris.emplace_back(static_cast<std::uint16_t>(x.p1 + first), static_cast<std::uint16_t>(x.p2 + first), static_cast<std::uint16_t>(x.p3 + first));
+    }
+    std::optional<HeadSurface> own;
+    if (torso) own.emplace(std::move(skin), skinTris);
+    return FitShapes(a, shapes, {SkinUnder(a, opt.builtTorso[0]).base, SkinUnder(a, opt.builtTorso[1]).base}, opt, own ? &*own : nullptr);
 }
 
 }  // namespace ubeconv
