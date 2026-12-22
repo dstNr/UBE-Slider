@@ -262,12 +262,35 @@ FieldGuard::FieldGuard(const std::vector<FieldShape>& shapes, const HeadSurface&
                 const Spot spot{{t.p1 + first, t.p2 + first, t.p3 + first}, at.w};
                 const float mine = heights_[start_[p] + i], other = skin3ba.Height(At(spot, from_));
                 if (std::isnan(mine) || std::isnan(other)) return;
+                if (std::abs(mine - other) < 0.5f * std::abs(*d)) return;  // side by side, not one over the other
                 found[i] = Contact{static_cast<std::uint32_t>(start_[p] + i), spot, *d < 0 ? -1.0f : 1.0f, mine >= other, mine >= other ? p : q};
             });
             for (const auto& c : found)
                 if (c) contacts_.push_back(*c);
         }
     }
+    // Where two shapes run through each other in the original, each is the outer one in places and both would climb
+    // over the other round by round. There is no order to keep there.
+    std::map<std::pair<std::size_t, std::size_t>, std::vector<std::size_t>> pairs;  // outer shape, inner shape -> contacts
+    const auto shapeOf = [&](std::uint32_t point) {
+        return static_cast<std::size_t>(std::ranges::upper_bound(start_, point) - start_.begin()) - 1;
+    };
+    for (std::size_t i = 0; i < contacts_.size(); ++i) {
+        const auto& c = contacts_[i];
+        const auto p = shapeOf(c.point), q = shapeOf(c.spot.points[0]);
+        pairs[{c.shape, c.shape == p ? q : p}].push_back(i);
+    }
+    std::vector<char> contested(contacts_.size(), 0);
+    for (const auto& [order, mine] : pairs) {
+        const auto other = pairs.find({order.second, order.first});
+        if (other == pairs.end()) continue;
+        std::vector<Vector3> places;
+        for (const auto i : other->second) places.push_back(from_[contacts_[i].point]);
+        const PointIndex index(std::move(places));
+        for (const auto i : mine) contested[i] = index.NearestDistance(from_[contacts_[i].point]) < kFieldSpread;
+    }
+    std::size_t at = 0;
+    std::erase_if(contacts_, [&](const Contact&) { return contested[at++] != 0; });
 }
 
 void FieldGuard::KeepRigid(std::vector<Vector3>& points) const { Rigidify(from_, points, rigid_); }

@@ -24,7 +24,8 @@ inline constexpr float kFieldLimit = 0.05f;       // a spot lower than this is p
 inline constexpr float kFieldTarget = 0.06f;      // ... to here
 inline constexpr float kFieldSpread = 0.8f;       // Gaussian radius of a push
 inline constexpr int kFieldRestRounds = 12;
-inline constexpr float kFieldRigidSize = 6.0f;    // a loose piece with a smaller bounding box diagonal is rigid
+inline constexpr float kFieldRigidSize = 3.0f;    // a loose piece with a smaller bounding box diagonal is rigid; at 6 the buckles and
+                                                  // zips on the curved chest cut through the cloth under them
 
 // What the skin around a point does: the mean over the skin's area, weighted 1 / (distance^2 + eps^2)^2. No nearest
 // point is chosen, so both walls of a crease count and nothing tears there.

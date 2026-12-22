@@ -34,13 +34,13 @@ namespace {
         }
         return m;
     }
-    // A cube of edge 2 whose corners are split into three vertices each, like at UV seams.
+    // A cube of edge 1.6 whose corners are split into three vertices each, like at UV seams.
     Mesh Cube() {
         Mesh m;
         for (int axis = 0; axis < 3; ++axis)
-            for (const float side : {-1.0f, 1.0f}) {
+            for (const float side : {-0.8f, 0.8f}) {
                 const auto at = static_cast<std::uint16_t>(m.verts.size());
-                for (const auto& [u, v] : {std::pair{-1.0f, -1.0f}, std::pair{1.0f, -1.0f}, std::pair{1.0f, 1.0f}, std::pair{-1.0f, 1.0f}}) {
+                for (const auto& [u, v] : {std::pair{-0.8f, -0.8f}, std::pair{0.8f, -0.8f}, std::pair{0.8f, 0.8f}, std::pair{-0.8f, 0.8f}}) {
                     Vector3 p;
                     p[axis] = side, p[(axis + 1) % 3] = u, p[(axis + 2) % 3] = v;
                     m.verts.push_back(p);
@@ -200,6 +200,22 @@ TEST(PushOut_LiftsTheOuterLayer) {
                         {{"inner", in, inner.tris}, {"outer", out, outer.tris}}) == 0);
     for (const auto& v : in) CHECK(v.z > 0.399f);
     for (const auto& v : out) CHECK(v.z > 0.42f);
+}
+
+TEST(PushOut_LayersThatCrossInTheOriginalDoNotClimb) {
+    // Two rippled sheets through each other: each is the outer one in places.
+    const auto flat = Skin(0.0f);
+    const HeadSurface was(flat.verts, flat.tris);
+    const auto sheet = [](float phase) {
+        return Shifted(GridMesh(25, 0.25f, [phase](float x, float) { return 0.3f + 0.1f * std::sin(3.0f * x + phase); }), Vector3(1, 1, 0));
+    };
+    const auto a = Shaped("a", sheet(0.0f)), b = Shaped("b", sheet(3.14159f));
+    const FieldGuard g({a, b}, was);
+    float most = 0.0f;
+    auto points = a.from;
+    for (const auto& v : b.from) points.push_back(v - Vector3(0, 0, 0.05f * std::sin(5.0f * v.y)));
+    for (const auto& v : g.PushOut(points, was, Up(points.size()), {}, 12, true)) most = std::max(most, static_cast<float>(v.length()));
+    CHECK(most < 0.05f);  // 0.09 and rising with the rounds before
 }
 
 TEST(FitShapes_KeepsHeightAndShapeOnAMovedBody) {
