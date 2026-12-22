@@ -19,6 +19,7 @@ add_library(ubeconv STATIC
     core/UVMatch.cpp
     core/Figure.cpp
     core/HeadFit.cpp
+    core/FitMeasure.cpp
     plugin/Logic.cpp
     plugin/Pipeline.cpp
 )
@@ -28,6 +29,7 @@ target_link_libraries(ubeconv PUBLIC nifly PRIVATE nanoflann::nanoflann tinyxml2
 enable_testing()
 add_executable(ubeconv-tests
     tests/check.h
+    tests/meshes.h
     tests/main.cpp
     tests/test_formats.cpp
     tests/test_interp.cpp
@@ -38,6 +40,7 @@ add_executable(ubeconv-tests
     tests/test_uvmatch.cpp
     tests/test_figure.cpp
     tests/test_headfit.cpp
+    tests/test_fitmeasure.cpp
 )
 target_link_libraries(ubeconv-tests PRIVATE ubeconv)
 add_test(NAME ubeconv-tests COMMAND ubeconv-tests)
