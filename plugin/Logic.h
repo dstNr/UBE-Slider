@@ -456,6 +456,16 @@ namespace UBEComp::Logic {
         return next;
     }
 
+    // A head part's full fit, made from the points `base` for the head `fitHead` (a checksum), is right again for a rebuilt
+    // shape: the head is still that one and the shape holds `base` to float noise (same part, same chargen morphs).
+    template <class P>
+    bool FitStillHolds(std::span<const P> now, std::span<const P> base, std::uint64_t head, std::uint64_t fitHead) {
+        return head == fitHead && std::ranges::equal(now, base, [](const P& a, const P& b) {
+            const float x = a.x - b.x, y = a.y - b.y, z = a.z - b.z;
+            return x * x + y * y + z * z <= 1e-8f;  // 1e-4 units
+        });
+    }
+
     // RCS gives each UBE race an armor race (00UBE_NordRace -> NordRace) and checks addons against that race, so an
     // addon naming UBE races only (UBE's SOS addon) renders nothing. The races to add to such an addon: the vanilla
     // counterpart of each UBE race in `named` (the addon's race and additional races), once, unless the addon names it

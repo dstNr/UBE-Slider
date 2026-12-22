@@ -1144,3 +1144,24 @@ TEST(VanillaRacesFor_CounterpartsOfUbeOnlyAddons) {
     const std::array<int*, 1> none{&other};
     CHECK(VanillaRacesFor<int>(none, vanillaFor, {}).empty());
 }
+
+// HeadFit keeps a part's last fit after a 3D rebuild only for the same head and the same part shape.
+TEST(FitStillHolds_OnlyForTheSameHeadAndShape) {
+    using P = ubeconv::Vector3;
+    const std::vector<P> base{{0, 0, 120}, {1, 2, 121}, {-3, 4, 119}};
+    const auto holds = [&](const std::vector<P>& now, std::uint64_t head) {
+        return UBEComp::Logic::FitStillHolds<P>(now, base, head, 7);
+    };
+    CHECK(holds(base, 7));
+    auto now = base;
+    now[1].x += 0.00005f;  // float noise
+    CHECK(holds(now, 7));
+    CHECK(!holds(base, 8));  // a face slider moved the head
+    now = base;
+    now[2].z += 0.001f;  // the part's own chargen morph changed
+    CHECK(!holds(now, 7));
+    now = base;
+    now.pop_back();  // another part of the same name
+    CHECK(!holds(now, 7));
+    CHECK(!UBEComp::Logic::FitStillHolds<P>(base, {}, 7, 7));  // no full fit yet
+}
