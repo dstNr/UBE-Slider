@@ -1,7 +1,10 @@
 // Converts the armors the game asked for before (its manifest), plus listed ones, into a mod folder of their own, before
 // the game starts. The plugin reads the list written here (UBEComp.prebuild.manifest) and skips what is up to date.
+// Every armor is converted with the game's fit (fast) and the one of core/Field.h, both are measured against the 3BA
+// original, and an outfit takes the field versions only when none of its pieces gets worse.
 // Writes only below --out.
 #include "Logic.h"
+#include "Parallel.h"
 #include "Pipeline.h"
 #include "mo2.h"
 #include "ubeconv.h"
@@ -10,15 +13,20 @@
 #include <TlHelp32.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <format>
 #include <fstream>
 #include <map>
+#include <mutex>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -86,24 +94,43 @@ namespace {
         return true;
     }
 
-    std::vector<Logic::ManifestEntry> ReadManifest(const fs::path& file) {
+    std::string ReadText(const fs::path& file) {
         std::ifstream in(file, std::ios::binary);
-        if (!in) return {};
         std::stringstream text;
-        text << in.rdbuf();
-        return Logic::ParseManifest(text.str());
+        if (in) text << in.rdbuf();
+        return text.str();
     }
 
-    void WriteManifest(const fs::path& file, const std::vector<Logic::ManifestEntry>& entries) {
+    void WriteText(const fs::path& file, const std::string& text) {
         fs::create_directories(file.parent_path());
         {
             std::ofstream out(Tmp(file), std::ios::binary | std::ios::trunc);
-            out << Logic::FormatManifest(entries);
+            out << text;
             out.close();
             if (!out) throw std::runtime_error("cannot write " + PathText(Tmp(file)));
         }
         fs::rename(Tmp(file), file);
     }
+
+    // Size and time of a file, "-" without one.
+    std::string Stamp(const fs::path& file) {
+        std::error_code ec, ec2;
+        const auto size = fs::file_size(file, ec);
+        const auto time = fs::last_write_time(file, ec2);
+        return ec || ec2 ? "-" : std::format("{} {}", size, time.time_since_epoch().count());
+    }
+
+    // Armors that get the same fit.
+    struct Outfit {
+        std::string name;
+        std::vector<std::string> meshes;
+        std::vector<std::string> asked;  // the mesh of each piece
+        std::vector<Pipeline::Described> pieces;
+        std::string inputs;  // Logic::InputsKey
+        bool current = false;
+    };
+    // Outfits converted at once. Each uses several threads itself, but not all the time.
+    constexpr int kSideBySide = 3;
 
     const Logic::ManifestEntry* Find(const std::vector<Logic::ManifestEntry>& list, const std::string& output) {
         const auto it = std::ranges::find(list, output, &Logic::ManifestEntry::output);
@@ -155,7 +182,10 @@ std::vector<std::string> ReadMeshList(const fs::path& file) {
 int Prebuild(int argc, char** argv) {
     fs::path mo2, gameData, out, list;
     std::string profile, only;
-    bool force = false;
+    std::vector<std::string> groups;
+    std::vector<std::pair<std::string, float>> presetFiles;
+    Pipeline::FieldRequest request;
+    bool force = false, chooses = true;
     for (int i = 2; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--force")) {
             force = true;
@@ -168,7 +198,17 @@ int Prebuild(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--out")) out = argv[i + 1];
         else if (!std::strcmp(argv[i], "--list")) list = argv[i + 1];
         else if (!std::strcmp(argv[i], "--only")) only = Logic::NormalizeMeshPath(argv[i + 1]);
-        else throw std::runtime_error(std::string("unknown option ") + argv[i]);
+        else if (!std::strcmp(argv[i], "--group")) groups.push_back(argv[i + 1]);
+        else if (!std::strcmp(argv[i], "--fit")) {
+            const std::string fit = argv[i + 1];
+            if (fit != "field" && fit != "fast") throw std::runtime_error("--fit is field or fast, not " + fit);
+            chooses = fit == "field";
+        } else if (!std::strcmp(argv[i], "--preset")) {
+            const auto arg = Logic::ParsePresetArg(argv[i + 1]);
+            if (!arg) throw std::runtime_error(std::string("--preset needs <xml>:<weight 0..100>, not ") + argv[i + 1]);
+            presetFiles.push_back(*arg);
+            for (auto& p : ubeconv::LoadFitPresets(arg->first, arg->second)) request.presets.push_back(std::move(p));
+        } else throw std::runtime_error(std::string("unknown option ") + argv[i]);
         ++i;
     }
     if (mo2.empty() || profile.empty() || gameData.empty() || out.empty()) {
@@ -196,19 +236,15 @@ int Prebuild(int argc, char** argv) {
     // 3. Leftovers of an interrupted run.
     const auto meshes = out / "meshes";
     const auto gen = meshes / "!UBEGen";
-    {
-        std::vector<fs::path> temps;
-        std::error_code ec;
-        for (fs::recursive_directory_iterator it(gen, ec), end; !ec && it != end; it.increment(ec))
-            if (it->path().extension() == ".tmp") temps.push_back(it->path());
-        for (const auto& t : temps) fs::remove(t, ec);
-        if (!temps.empty()) std::printf("removed %zu leftover .tmp files\n", temps.size());
-    }
+    if (const auto n = Pipeline::RemoveLeftovers(gen)) std::printf("removed %zu leftover .tmp files\n", n);
+    SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);  // takes minutes to hours: the PC stays usable
+    if (chooses && request.presets.empty())
+        std::printf("prebuild: no --preset given: the fits are compared on the zeroed body only, not on your character's shape\n");
 
     // 4. References, slider sets, the zeroed check.
     const auto bs = BodySlideRoots(roots);
     std::printf("%zu data roots, %zu with BodySlide data\n", roots.size(), bs.size());
-    auto t0 = std::chrono::steady_clock::now();
+    const auto t0 = std::chrono::steady_clock::now();
     const auto assets = ubeconv::LoadAssets(bs);
     std::printf("references loaded in %.1f s\n",
                 std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
@@ -226,16 +262,17 @@ int Prebuild(int argc, char** argv) {
     for (std::size_t i = 1; i < roots.size(); ++i) {
         std::error_code ec;
         if (fs::is_regular_file(roots[i] / gameRel, ec)) {
-            game = ReadManifest(roots[i] / gameRel);
+            game = Logic::ParseManifest(ReadText(roots[i] / gameRel));
             std::printf("game manifest: %zu entries from %s\n", game.size(), PathText(roots[i].filename()).c_str());
             break;
         }
     }
     const auto prebuildFile = gen / "UBEComp.prebuild.manifest";
-    auto prebuild = ReadManifest(prebuildFile);
+    auto prebuild = Logic::ParseManifest(ReadText(prebuildFile));
     std::printf("prebuild manifest: %zu entries\n", prebuild.size());
 
-    // 6. What to convert.
+    // 6. What to convert, sorted into outfits (armors of one mesh folder, worn together). Without a choice between two
+    // fits every armor stands alone.
     auto tasks = Logic::PrebuildTasks(game, prebuild);
     if (!list.empty()) {
         for (auto& mesh : ReadMeshList(list)) AddTask(tasks, std::move(mesh));
@@ -248,35 +285,82 @@ int Prebuild(int argc, char** argv) {
         std::ranges::sort(keys);
         for (const auto& key : keys) AddTask(tasks, key + "_1.nif");
     }
-    std::printf("%zu armors to check\n", tasks.size());
+    std::vector<std::string> names;
+    std::map<std::string, std::vector<std::string>> byFolder;
+    for (const auto& mesh : tasks) {
+        auto& in = byFolder[Logic::GroupOf(mesh)];
+        if (in.empty()) names.push_back(Logic::GroupOf(mesh));
+        in.push_back(mesh);
+    }
+    std::vector<Outfit> outfits;
+    for (const auto& name : Logic::GroupsWanted(names, groups)) {
+        if (chooses) outfits.push_back({name, byFolder[name]});
+        else for (const auto& mesh : byFolder[name]) outfits.push_back({name, {mesh}});
+    }
 
-    // 7. Convert.
+    // 7. What is up to date.
+    const auto fieldFile = gen / "UBEComp.prebuild.field";
+    auto choices = Logic::ParseFieldList(ReadText(fieldFile));
+    const auto choiceOf = [&](const std::string& output) -> const Logic::FieldEntry* {
+        const auto it = std::ranges::find(choices, output, &Logic::FieldEntry::output);
+        return it == choices.end() ? nullptr : &*it;
+    };
+    // The file the game would load for each of its outputs is ours, not a later conversion of the game's.
+    const auto ownIsNewest = [&](const Pipeline::Described& d) {
+        return std::ranges::all_of(d.outs.meshes, [&](const std::string& m) {
+            const auto rel = Utf8Path(m);
+            const auto pick = Logic::PickGenerated(PathText(rel.filename()), env.list("meshes" / rel.parent_path()));
+            std::error_code ec;
+            return pick && fs::is_regular_file(meshes / rel.parent_path() / Utf8Path(*pick), ec);
+        });
+    };
+    std::vector<std::string> shared{std::format("converter {} unknown {}", Logic::kConverterVersion, env.convertUnknown)};
+    for (const auto& p : presetFiles) shared.push_back("preset " + p.first + ' ' + Stamp(p.first) + ' ' + std::to_string(p.second));
+    for (const char* v : {"0", "1"})
+        shared.push_back(std::string("torso ") + v + ' ' +
+                         Stamp(env.resolve(fs::path("meshes") / "!UBE" / "Body" / (std::string("femalebody_tangent_") + v + ".nif"))));
+    ubeconv::ParallelFor(outfits.size(), [&](std::size_t n) {
+        auto& o = outfits[n];
+        auto parts = shared;
+        std::set<std::string> seen;
+        for (const auto& mesh : o.meshes) {
+            auto d = Pipeline::Describe(env, mesh);
+            const auto& e = d.result.entry;
+            if (!d.done && !seen.insert(e.output).second) continue;  // both weight variants asked for
+            if (!d.done) parts.push_back(std::format("{} {} {} {} {}", e.output, e.size, e.mtime, e.materialSize, e.materialMtime));
+            o.asked.push_back(mesh);
+            o.pieces.push_back(std::move(d));
+        }
+        o.inputs = chooses ? Logic::InputsKey(std::move(parts)) : std::string();
+        o.current = !force && std::ranges::all_of(o.pieces, [&](const Pipeline::Described& d) {
+            if (d.done) return true;
+            const auto& output = d.result.entry.output;
+            const auto* choice = choiceOf(output);
+            const Logic::ManifestEntry* own = Find(prebuild, output);
+            if (chooses) {
+                if (choice && choice->picked == "none") return Logic::FieldUpToDate(choice, o.inputs, true);
+                const Logic::ManifestEntry* known[]{own};
+                return Logic::FieldUpToDate(choice, o.inputs, ownIsNewest(d)) && Pipeline::StillUpToDate(env, d, known).has_value();
+            }
+            const Logic::ManifestEntry* known[]{Find(game, output), own};
+            return !(choice && choice->picked == "field") && Pipeline::StillUpToDate(env, d, known).has_value();
+        });
+    });
+    std::size_t todo = 0, stale = 0;
+    for (const auto& o : outfits)
+        if (!o.current) todo += o.pieces.size(), ++stale;
+    std::printf("%zu armors to check, %zu to convert in %zu %s\n", tasks.size(), todo, stale, chooses ? "outfits" : "steps");
+
+    // 8. Convert, a few outfits side by side.
     fs::create_directories(out);
     std::ofstream csv(out / "prebuild.csv", std::ios::trunc);
-    csv << "mesh,outcome,mod,set,shapes,bodiesReplaced,ms,detail\n";
-    std::map<std::string, std::size_t> counts;
-    for (const auto& mesh : tasks) {
-        const auto outs = Logic::GeneratedOutputs(mesh);
-        const auto output = outs ? outs->meshes.front() : std::string();
-        const Logic::ManifestEntry* known[]{Find(game, output), Find(prebuild, output)};
-        t0 = std::chrono::steady_clock::now();
-        auto r = Pipeline::ConvertMesh(env, mesh, known, force);
-        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-        if (Pipeline::Recorded(r.outcome)) {
-            if (const auto it = std::ranges::find(prebuild, r.entry.output, &Logic::ManifestEntry::output); it != prebuild.end())
-                *it = r.entry;
-            else
-                prebuild.push_back(r.entry);
-            try {
-                WriteManifest(prebuildFile, prebuild);
-            } catch (const std::exception& e) {
-                r.detail += std::string("; manifest not saved: ") + e.what();
-            }
-        }
-        if (r.outcome == Pipeline::Outcome::Converted) {
-            for (std::size_t i = 0; i < r.files.size(); ++i) RemoveStale(meshes, outs->meshes[i], r.files[i]);
-            RemoveStale(meshes, outs->tri, r.tri);
-        }
+    csv << "mesh,outfit,outcome,fit,reason,mod,set,shapes,bodiesReplaced,ms,detail";
+    for (const char* fit : {"fast_", "field_"})
+        for (const auto& c : FitColumns()) csv << ',' << fit << c;
+    csv << '\n';
+    std::map<std::string, std::size_t> counts, fits;
+    const auto row = [&](const Outfit& o, std::size_t i, const Pipeline::Result& r, const std::string& fit) {
+        const auto& mesh = o.asked[i];
         std::string mod, set;
         if (const auto it = projects.find(Logic::ProjectKeyForMesh(Logic::StripPgDups(mesh))); it != projects.end()) {
             const auto p = std::ranges::find(it->second, r.entry.source, [](const Pipeline::Project& p) { return PathText(p.rel); });
@@ -285,14 +369,104 @@ int Prebuild(int argc, char** argv) {
         }
         const std::string outcome = Pipeline::OutcomeText(r.outcome);
         ++counts[outcome];
-        std::printf("%-28s %6lld ms  %s  %s\n", outcome.c_str(), static_cast<long long>(ms), mesh.c_str(), r.detail.c_str());
-        csv << Csv(mesh) << ',' << Csv(outcome) << ',' << Csv(mod) << ',' << Csv(set) << ',' << r.report.converted.size() << ','
-            << r.report.replacedBody.size() << ',' << ms << ',' << Csv(r.detail) << '\n';
-        csv.flush();
+        if (!fit.empty() && fit != "none") ++fits[fit];
+        csv << Csv(mesh) << ',' << Csv(o.name) << ',' << Csv(outcome) << ',' << fit << ',' << Csv(r.choice) << ',' << Csv(mod) << ','
+            << Csv(set) << ',' << r.report.converted.size() << ',' << r.report.replacedBody.size() << ',' << r.ms << ',' << Csv(r.detail);
+        for (const auto* s : {&r.fast, &r.field}) csv << ',' << FitCells(*s ? &**s : nullptr);
+        csv << '\n';
+        if (r.outcome != Pipeline::Outcome::UpToDate)
+            std::printf("  %-28s %-5s %6lld ms  %s  %s\n", outcome.c_str(), fit.c_str(), r.ms, mesh.c_str(), r.detail.c_str());
+    };
+    for (const auto& o : outfits) {
+        if (!o.current) continue;
+        for (std::size_t i = 0; i < o.pieces.size(); ++i) {
+            auto r = o.pieces[i].result;
+            const auto* choice = choiceOf(r.entry.output);
+            if (!o.pieces[i].done) r.outcome = Pipeline::Outcome::UpToDate;
+            row(o, i, r, o.pieces[i].done || !choice ? "" : choice->picked);
+        }
     }
 
-    // 8. Summary.
+    // Each outfit's files, lists and rows go out together.
+    std::mutex write;
+    std::size_t done = 0;
+    const auto record = [&](const Outfit& o, std::vector<Pipeline::Result> results) {
+        const std::scoped_lock lock(write);
+        std::vector<std::string> picked;
+        for (std::size_t i = 0; i < results.size(); ++i) {
+            const auto& r = results[i];
+            const auto& d = o.pieces[i];
+            const bool converted = r.outcome == Pipeline::Outcome::Converted;
+            picked.push_back(converted ? r.usesField ? "field" : "fast" : "");
+            if (converted) {
+                for (std::size_t k = 0; k < r.files.size(); ++k) RemoveStale(meshes, d.outs.meshes[k], r.files[k]);
+                RemoveStale(meshes, d.outs.tri, r.tri);
+            }
+            if (Pipeline::Recorded(r.outcome)) {
+                if (const auto it = std::ranges::find(prebuild, r.entry.output, &Logic::ManifestEntry::output); it != prebuild.end())
+                    *it = r.entry;
+                else
+                    prebuild.push_back(r.entry);
+            }
+            if (!Pipeline::Recorded(r.outcome) && r.outcome != Pipeline::Outcome::Unknown3BA) continue;
+            Logic::FieldEntry line{r.entry.output, chooses ? Logic::kFieldVersion : 0, o.inputs, converted ? picked.back() : "none"};
+            if (const auto it = std::ranges::find(choices, line.output, &Logic::FieldEntry::output); it != choices.end())
+                *it = std::move(line);
+            else
+                choices.push_back(std::move(line));
+        }
+        try {
+            WriteText(prebuildFile, Logic::FormatManifest(prebuild));
+            WriteText(fieldFile, Logic::FormatFieldList(choices));
+        } catch (const std::exception& e) {
+            for (auto& r : results) r.detail += std::string("; list not saved: ") + e.what();
+        }
+        done += o.pieces.size();
+        std::printf("[%zu/%zu] %s\n", done, todo, o.name.c_str());  // UBESliderPrebuild.exe reads this line
+        for (std::size_t i = 0; i < results.size(); ++i) row(o, i, results[i], picked[i]);
+        csv.flush();
+        std::fflush(stdout);
+    };
+    std::atomic<std::size_t> next = 0;
+    std::atomic<bool> stopped = false;
+    const auto work = [&] {
+        for (std::size_t n; !stopped && (n = next++) < outfits.size();) {
+            const auto& o = outfits[n];
+            if (o.current) continue;
+            if (SkyrimRunning()) {
+                stopped = true;
+                break;
+            }
+            std::vector<Pipeline::Result> results;
+            try {
+                std::vector<Pipeline::Prepared> outfit;
+                for (const auto& d : o.pieces) outfit.push_back(Pipeline::Prepare(env, d, chooses ? &request : nullptr));
+                results = Pipeline::PublishOutfit(env, std::move(outfit));
+                if (!chooses) results.front().choice.clear();
+            } catch (const std::exception& e) {
+                // Environmental (disk full, folder locked): nothing recorded, the next run tries again.
+                results.clear();
+                for (const auto& d : o.pieces) {
+                    results.push_back(d.result);
+                    if (!d.done) results.back().outcome = Pipeline::Outcome::PublishFailed, results.back().detail += e.what();
+                }
+            }
+            record(o, std::move(results));
+        }
+    };
+    std::fflush(stdout);
+    {
+        std::vector<std::jthread> pool;
+        for (int i = 0; i < kSideBySide; ++i) pool.emplace_back(work);
+    }
+
+    // 9. Summary.
     std::printf("\nsummary\n");
     for (const auto& [k, n] : counts) std::printf("  %-28s %zu\n", k.c_str(), n);
+    for (const auto& [k, n] : fits) std::printf("  fit %-24s %zu\n", k.c_str(), n);
+    if (stopped) {
+        std::fprintf(stderr, "prebuild: Skyrim was started, stopped after %zu of %zu armors; run it again to go on\n", done, todo);
+        return 3;
+    }
     return 0;
 }

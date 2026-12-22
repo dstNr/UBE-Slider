@@ -188,7 +188,7 @@ bool FieldWins(const FitScore& fast, const FitScore& field, std::string& why) {
     }
     check("layer points swapped", static_cast<float>(fast.swapped), static_cast<float>(field.swapped), 0.0f);
     check("points standing off (%)", fast.standOff, field.standOff, 0.5f);
-    if (why.empty() && !gain) why = "no gain";
+    if (why.empty() && !gain) why = kNoGain;
     return why.empty();
 }
 

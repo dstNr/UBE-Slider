@@ -67,6 +67,7 @@ int SwappedPoints(const std::vector<FitMesh>& from, const std::vector<FitMesh>& 
 FitScore Worse(const FitScore& a, const FitScore& b);
 // Whether `field` replaces `fast`: worse in no value, better in one. `why` names the first value that is worse with both
 // numbers, or "no gain".
+inline constexpr const char* kNoGain = "no gain";
 bool FieldWins(const FitScore& fast, const FitScore& field, std::string& why);
 
 // ---- Poses: simple stand-ins for the game's animations ----

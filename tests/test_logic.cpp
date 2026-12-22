@@ -1176,3 +1176,57 @@ TEST(ParsePresetArg_KeepsTheDriveColon) {
     CHECK(!ParsePresetArg(""));
     CHECK(!ParsePresetArg(":70"));
 }
+
+TEST(FieldList_RoundTripAndMalformedLinesSkipped) {
+    const std::vector<FieldEntry> list{{"!UBEGen\\a\\x_0.nif", 1, "00ff00ff00ff00ff", "field"},
+                                       {"!UBEGen\\a\\y_0.nif", 0, "", "fast"},
+                                       {"!UBEGen\\b\\z.nif", 1, "1234567812345678", "none"}};
+    const auto text = FormatFieldList(list);
+    const auto back = ParseFieldList(text);
+    CHECK(back.size() == 3);
+    for (std::size_t i = 0; i < back.size() && i < list.size(); ++i) {
+        CHECK(back[i].output == list[i].output && back[i].version == list[i].version);
+        CHECK(back[i].inputs == list[i].inputs && back[i].picked == list[i].picked);
+    }
+    CHECK(ParseFieldList("a\t1\tk\n\na\t-1\tk\tfast\na\t1\tk\tslow\na\t99999999999\tk\tfast\n\t1\tk\tfast\nb\t1\tk\tfield\r\n").size() == 1);
+}
+
+TEST(GroupOf_FolderWithoutPatcherPrefix) {
+    CHECK(GroupOf("_pgpatcher_dups\\1\\armor\\x\\boots_1.nif") == "armor\\x");
+    CHECK(GroupOf("armor\\x\\boots_1.nif") == "armor\\x");
+    CHECK(GroupOf("helm.nif") == "");
+}
+
+// An exact folder name picks that folder only, any other text every folder holding it.
+TEST(GroupWanted_ExactNameBeforePart) {
+    const std::vector<std::string> groups{"armor\\iron", "armor\\iron\\f", "clothes\\monk"};
+    CHECK((GroupsWanted(groups, {"armor\\iron"}) == std::vector<std::string>{"armor\\iron"}));
+    CHECK((GroupsWanted(groups, {"iron"}) == std::vector<std::string>{"armor\\iron", "armor\\iron\\f"}));
+    CHECK((GroupsWanted(groups, {"Clothes/Monk", "armor\\iron\\f"}) == std::vector<std::string>{"armor\\iron\\f", "clothes\\monk"}));
+    CHECK(GroupsWanted(groups, {}) == groups);
+    CHECK(GroupsWanted(groups, {"nothing"}).empty());
+}
+
+TEST(InputsKey_OrderDoesNotMatterContentDoes) {
+    const auto k = InputsKey({"a", "b"});
+    CHECK(k.size() == 16 && k.find_first_not_of("0123456789abcdef") == std::string::npos);
+    CHECK(k == InputsKey({"b", "a"}));
+    CHECK(k != InputsKey({"ab"}) && k != InputsKey({"a", "c"}) && k != InputsKey({"a"}));
+}
+
+TEST(FieldUpToDate_RebuildsWhenAnythingChanged) {
+    const FieldEntry own{"o", kFieldVersion, "key", "fast"};
+    CHECK(FieldUpToDate(&own, "key", true));
+    CHECK(!FieldUpToDate(nullptr, "key", true));
+    CHECK(!FieldUpToDate(&own, "other", true));
+    CHECK(!FieldUpToDate(&own, "key", false));  // the game converted it again since
+    auto old = own;
+    old.version = 0;  // --fit fast
+    CHECK(!FieldUpToDate(&old, "key", true));
+}
+
+// The installed plugin drops lines of any other shape and would convert the armor again.
+TEST(FormatManifest_StillEightFields) {
+    const auto text = FormatManifest({{"o", "s", 1, 2, 3, true, 4, 5}});
+    CHECK(std::ranges::count(text, '\t') == 7);
+}

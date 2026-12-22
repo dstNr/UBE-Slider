@@ -18,5 +18,8 @@ std::vector<std::string> ReadMeshList(const std::filesystem::path& file);
 // Files resolve over `data` (first root wins), folders list all roots merged; outputs go below `outMeshes`.
 UBEComp::Pipeline::Env MakeEnv(const std::vector<std::filesystem::path>& data, const std::filesystem::path& outMeshes,
                                const ubeconv::Assets& assets, const UBEComp::Pipeline::ProjectIndex& projects);
+// The measured values of a FitScore as CSV columns; empty cells without a score.
+std::vector<std::string> FitColumns();
+std::string FitCells(const ubeconv::FitScore* score);
 // Prints whether the user's built UBE torsos are zeroed builds (the plugin's CheckZeroed).
 void ZeroedCheck(const ubeconv::Assets& assets, const std::vector<std::filesystem::path>& data);

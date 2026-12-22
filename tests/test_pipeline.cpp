@@ -189,3 +189,76 @@ TEST(Prepare_HighHeelsAndHeadPiecesGetNoField) {
         CHECK(p.excluded && !p.field && p.fieldNote == note);
     }
 }
+
+TEST(TakesField_NoPieceMayLose) {
+    const auto piece = [](int fast, int field) {
+        Pipeline::Prepared p;
+        p.fast.score.emplace().swapped = fast;
+        p.field.emplace().score.emplace().swapped = field;
+        return p;
+    };
+    std::string why;
+    std::vector<Pipeline::Prepared> outfit;
+    CHECK(!Pipeline::TakesField(outfit, why));
+    outfit.push_back(piece(5, 2));
+    CHECK(Pipeline::TakesField(outfit, why) && why.empty());
+    outfit.push_back(piece(3, 3));  // equal: not worse, so it goes along
+    CHECK(Pipeline::TakesField(outfit, why));
+    outfit.emplace_back().excluded = true;  // high heels, head pieces
+    outfit.emplace_back().what.done = true;  // nothing converted
+    CHECK(Pipeline::TakesField(outfit, why));
+    outfit.push_back(piece(3, 4));
+    outfit.back().what.result.entry.output = "worse.nif";
+    CHECK(!Pipeline::TakesField(outfit, why) && why.find("worse.nif") != std::string::npos);
+    outfit.pop_back();
+    outfit.emplace_back().fieldNote = "crashed";  // measured nothing: the outfit stays
+    CHECK(!Pipeline::TakesField(outfit, why) && why.find("crashed") != std::string::npos);
+    CHECK(!Pipeline::TakesField(std::vector{piece(3, 3)}, why) && why == "no gain");
+}
+
+TEST(Integration_Prebuild_GroupPicksOneFit) {
+    const char* root = TestData();
+    if (!root) return;
+    const Bench b(root, kZen / "[Zen] - SHLH Cuirass v2/[Zen] - SHLH Cuirass v2.nif", "group");
+    for (const bool spoil : {false, true}) {
+        std::vector<Pipeline::Prepared> outfit;
+        outfit.push_back(b.Both());
+        outfit.push_back(b.Both());
+        CHECK(outfit[0].field && outfit[1].field);
+        if (!outfit[0].field || !outfit[1].field) return;
+        for (auto& p : outfit) p.field->score = p.fast.score, p.fast.score->swapped += 1;
+        if (spoil) outfit[1].field->score->swapped += 2;
+        const std::vector want{spoil ? outfit[0].fast.tri : outfit[0].field->tri, spoil ? outfit[1].fast.tri : outfit[1].field->tri};
+        const auto r = Pipeline::PublishOutfit(b.env, std::move(outfit));
+        CHECK(r.size() == 2 && r[0].tri == want[0] && r[1].tri == want[1]);
+        CHECK(r[0].usesField == !spoil && r[1].usesField == !spoil);
+        CHECK(r[0].fast && r[0].field);
+        CHECK(!b.Files().contains(".tmp"));
+    }
+}
+
+// One piece that cannot be published takes the outfit's others back: no mix of two fits.
+TEST(Integration_Prebuild_FailedPublishKeepsTheOldOutfit) {
+    const char* root = TestData();
+    if (!root) return;
+    const Bench b(root, kZen / "[Zen] - SHLH Cuirass v2/[Zen] - SHLH Cuirass v2.nif", "publish");
+    std::vector<Pipeline::Prepared> outfit;
+    outfit.push_back(b.Both());
+    outfit.push_back(b.Both());
+    for (const auto* v : {&outfit[1].fast, &*outfit[1].field}) fs::remove(b.write / (v->files.front() + ".tmp"));
+    const auto r = Pipeline::PublishOutfit(b.env, std::move(outfit));
+    CHECK(r.size() == 2 && r[0].outcome == Pipeline::Outcome::PublishFailed && r[1].outcome == Pipeline::Outcome::PublishFailed);
+    CHECK(b.Files().empty());
+}
+
+TEST(Integration_Prebuild_AbortLeavesOldFiles) {
+    const char* root = TestData();
+    if (!root) return;
+    const Bench b(root, kZen / "[Zen] - SHLH Cuirass v2/[Zen] - SHLH Cuirass v2.nif", "abort");
+    CHECK(Pipeline::Publish(b.env, b.Both(), false).outcome == Pipeline::Outcome::Converted);
+    const std::map<std::string, int> done{{".nif", 2}, {".tri", 1}};
+    (void)b.Both();  // killed before the choice
+    CHECK(b.Files().contains(".tmp"));
+    CHECK(Pipeline::RemoveLeftovers(b.write) == 6);
+    CHECK(b.Files() == done);
+}

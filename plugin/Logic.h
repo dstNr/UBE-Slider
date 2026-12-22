@@ -67,6 +67,27 @@ namespace UBEComp::Logic {
     // prebuild is never recorded by the game), each once, in that order.
     std::vector<std::string> PrebuildTasks(const std::vector<ManifestEntry>& game, const std::vector<ManifestEntry>& own);
 
+    // Which fit prebuild chose for an output (UBEComp.prebuild.field, "output<TAB>version<TAB>inputs<TAB>fast|field|none").
+    // Apart from the manifest: installed plugins drop manifest lines with fields they do not know.
+    struct FieldEntry {
+        std::string output;
+        std::uint32_t version = 0;  // kFieldVersion, 0: converted without a choice (--fit fast)
+        std::string inputs;         // InputsKey of the outfit
+        std::string picked;         // "none": nothing to convert (no 3BA armor)
+    };
+    // Bump whenever core/Field, core/FitMeasure or the choice changes: prebuild chooses again for every outfit.
+    inline constexpr std::uint32_t kFieldVersion = 1;
+    std::vector<FieldEntry> ParseFieldList(std::string_view text);
+    std::string FormatFieldList(const std::vector<FieldEntry>& entries);
+    // Armors worn together share a mesh folder and get the same fit: the folder of StripPgDups(mesh).
+    std::string GroupOf(std::string_view normalizedMesh);
+    // The `groups` asked for: one named exactly, else all that hold the text; all without `wanted`. Order of `groups`.
+    std::vector<std::string> GroupsWanted(const std::vector<std::string>& groups, const std::vector<std::string>& wanted);
+    // Checksum of everything an outfit's choice depends on, in any order: 16 hex digits.
+    std::string InputsKey(std::vector<std::string> parts);
+    // `ownFileIsNewest`: the file the game would load is prebuild's own, not a later conversion of the game's.
+    bool FieldUpToDate(const FieldEntry* own, const std::string& inputs, bool ownFileIsNewest);
+
     // BodySlide output "meshes\armor\x" + "cuirass" and game mesh "armor\x\cuirass_1.nif" map to the same key.
     std::string ProjectKey(std::string_view outputPath, std::string_view outputFile);
     std::string ProjectKeyForMesh(std::string_view normalizedMesh);

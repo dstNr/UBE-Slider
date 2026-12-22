@@ -94,7 +94,7 @@ namespace {
                      "  ubeconv-cli dryrun --mo2 <instance> --profile <name> --data <game Data> --out <dir>"
                      " [--extra <Data-like dir> ...] [--limit N] [--only <path part>]\n"
                      "  ubeconv-cli prebuild --mo2 <instance> --profile <name> --data <game Data> --out <mod folder>"
-                     " [--list <file>] [--only <project key part>] [--force]\n"
+                     " [--preset <xml>:<weight> ...] [--fit field|fast] [--group <mesh folder> ...] [--list <file>] [--only <project key part>] [--force]\n"
                      "  ubeconv-cli fitcheck --mo2 <instance> --profile <name> --data <game Data> --out <dir> --list <file>"
                      " [--preset <xml>:<weight> ...]\n"
                      "  ubeconv-cli morphs --mo2 <instance> --profile <name> --data <game Data> --out <csv>"

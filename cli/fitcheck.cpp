@@ -43,19 +43,30 @@ namespace {
         for (const auto& p : FitPoses()) out.push_back(p.name);
         return out;
     }
-
-    std::string Cells(const FitScore& s) {
-        std::string out;
-        const auto add = [&](auto v) { out += std::to_string(v) + ','; };
-        for (const auto& state : States()) {
-            const auto it = s.newSkin.find(state);
-            it != s.newSkin.end() ? add(it->second) : void(out += ',');
-        }
-        for (int c = 0; c < 2; ++c) add(s.stretched[c]), add(s.maxStretch[c]), add(s.creases[c]);
-        add(s.swapped), add(s.standOff);
-        return out;
-    }
 }  // namespace
+
+std::vector<std::string> FitColumns() {
+    std::vector<std::string> out;
+    for (const auto& s : States()) out.push_back("skin_" + s);
+    for (const char* c : {"stretched_rest", "max_rest", "creases_rest", "stretched_preset", "max_preset", "creases_preset", "swapped", "standoff"})
+        out.push_back(c);
+    return out;
+}
+
+std::string FitCells(const FitScore* s) {
+    if (!s) return std::string(FitColumns().size() - 1, ',');
+    std::vector<std::string> cells;
+    for (const auto& state : States()) {
+        const auto it = s->newSkin.find(state);
+        cells.push_back(it != s->newSkin.end() ? std::to_string(it->second) : "");
+    }
+    const auto add = [&](auto v) { cells.push_back(std::to_string(v)); };
+    for (int c = 0; c < 2; ++c) add(s->stretched[c]), add(s->maxStretch[c]), add(s->creases[c]);
+    add(s->swapped), add(s->standOff);
+    std::string out;
+    for (const auto& c : cells) out += (&c == &cells.front() ? "" : ",") + c;
+    return out;
+}
 
 int FitCheck(int argc, char** argv) {
     fs::path mo2, gameData, out, list;
@@ -89,15 +100,15 @@ int FitCheck(int argc, char** argv) {
     fs::create_directories(out);
     std::ofstream csv(out / "fitcheck.csv", std::ios::trunc);
     csv << "n,mesh,fit,";
-    for (const auto& s : States()) csv << "skin_" << s << ',';
-    csv << "stretched_rest,max_rest,creases_rest,stretched_preset,max_preset,creases_preset,swapped,standoff,ms,ms_measure,note\n";
+    for (const auto& c : FitColumns()) csv << c << ',';
+    csv << "ms,ms_measure,note\n";
     int n = 0;
     const Pipeline::FieldRequest request{presets};
     for (const auto& mesh : meshes) {
         ++n;
         const auto p = Pipeline::Prepare(env, Pipeline::Describe(env, mesh), &request);
         const auto row = [&](const std::string& fit, const Pipeline::Version& v, std::string note) {
-            const auto cells = v.score ? Cells(*v.score) : std::string(std::ranges::count(Cells({}), ','), ',');
+            const auto cells = FitCells(v.score ? &*v.score : nullptr) + ',';
             std::ranges::replace(note, '"', '\'');
             csv << n << ",\"" << mesh << "\"," << fit << ',' << cells << v.ms << ',' << v.msMeasure << ",\"" << note << "\"\n";
             csv.flush();
@@ -115,7 +126,7 @@ int FitCheck(int argc, char** argv) {
         const auto& r = p.what.result;
         if (p.what.done) {
             const auto note = std::string(Pipeline::OutcomeText(r.outcome)) + ": " + r.detail;
-            csv << n << ",\"" << mesh << "\",," << std::string(std::ranges::count(Cells({}), ',') + 2, ',') << '"' << note << "\"\n";
+            csv << n << ",\"" << mesh << "\",," << FitCells(nullptr) + ",,," << '"' << note << "\"\n";
             std::printf("%2d %-50s %s\n", n, mesh.c_str(), note.c_str());
             continue;
         }

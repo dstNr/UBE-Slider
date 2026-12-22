@@ -140,6 +140,63 @@ namespace UBEComp::Logic {
         return std::ranges::any_of(known, [&](const ManifestEntry* e) { return e && !NeedsConversion(e, current); });
     }
 
+    std::vector<FieldEntry> ParseFieldList(std::string_view text) {
+        std::vector<FieldEntry> out;
+        std::istringstream in{std::string(text)};
+        std::string line;
+        while (std::getline(in, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            std::vector<std::string> f;
+            std::istringstream ls(line);
+            std::string field;
+            while (std::getline(ls, field, '\t')) f.push_back(field);
+            if (f.size() != 4 || f[0].empty() || f[1].empty() || f[1].size() > 9 ||
+                f[1].find_first_not_of("0123456789") != std::string::npos || (f[3] != "fast" && f[3] != "field" && f[3] != "none"))
+                continue;  // malformed: that outfit is chosen again
+            out.push_back({f[0], static_cast<std::uint32_t>(std::stoul(f[1])), f[2], f[3]});
+        }
+        return out;
+    }
+
+    std::string FormatFieldList(const std::vector<FieldEntry>& entries) {
+        std::ostringstream out;
+        for (const auto& e : entries) out << e.output << '\t' << e.version << '\t' << e.inputs << '\t' << e.picked << '\n';
+        return out.str();
+    }
+
+    std::string GroupOf(std::string_view normalizedMesh) {
+        const auto mesh = StripPgDups(normalizedMesh);
+        const auto slash = mesh.rfind('\\');
+        return slash == std::string::npos ? std::string() : mesh.substr(0, slash);
+    }
+
+    std::vector<std::string> GroupsWanted(const std::vector<std::string>& groups, const std::vector<std::string>& wanted) {
+        if (wanted.empty()) return groups;
+        std::vector<std::string> texts, out;
+        for (const auto& w : wanted) texts.push_back(NormalizeMeshPath(w));
+        std::ranges::copy_if(groups, std::back_inserter(out), [&](const std::string& g) {
+            return std::ranges::any_of(texts, [&](const std::string& t) {
+                return std::ranges::find(groups, t) != groups.end() ? g == t : g.find(t) != std::string::npos;
+            });
+        });
+        return out;
+    }
+
+    std::string InputsKey(std::vector<std::string> parts) {
+        std::ranges::sort(parts);
+        std::uint64_t h = 14695981039346656037ull;  // FNV-1a
+        const auto add = [&](unsigned char c) { h = (h ^ c) * 1099511628211ull; };
+        for (const auto& p : parts) {
+            for (const char c : p) add(static_cast<unsigned char>(c));
+            add(0);
+        }
+        return std::format("{:016x}", h);
+    }
+
+    bool FieldUpToDate(const FieldEntry* own, const std::string& inputs, bool ownFileIsNewest) {
+        return own && ownFileIsNewest && own->version == kFieldVersion && own->inputs == inputs;
+    }
+
     std::vector<std::string> PrebuildTasks(const std::vector<ManifestEntry>& game, const std::vector<ManifestEntry>& own) {
         std::vector<std::string> tasks;
         for (const auto* list : {&game, &own})

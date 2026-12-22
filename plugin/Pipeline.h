@@ -52,6 +52,11 @@ namespace UBEComp::Pipeline {
         std::string tri;                 // published tri relative to meshes
         ubeconv::ConvertReport report;
         std::string detail;              // log/CSV text
+        // Of a PublishOutfit:
+        std::optional<ubeconv::FitScore> fast, field;  // as measured
+        bool usesField = false;
+        std::string choice;  // why the outfit stays with fast
+        long long ms = 0;    // both fits and their measuring
     };
 
     // The steps of ConvertMesh, apart so that prebuild can measure two versions of an outfit before choosing one.
@@ -64,6 +69,8 @@ namespace UBEComp::Pipeline {
         bool done = false;      // nothing to convert, `result` says why
     };
     Described Describe(const Env& env, const std::string& normalizedMesh);
+    // The "up to date" result when one of the `known` manifest entries (null = none) still holds and the outputs are there.
+    std::optional<Result> StillUpToDate(const Env& env, const Described& d, std::span<const Logic::ManifestEntry* const> known);
 
     // 2. The converted files, still named .tmp.
     struct Version {
@@ -88,6 +95,14 @@ namespace UBEComp::Pipeline {
 
     // 3. Gives one version its real names (`useField` without a field version: fast) and removes the other.
     Result Publish(const Env& env, Prepared p, bool useField);
+
+    // Whether an outfit (armors worn together) takes its field versions: none of them worse than fast, one better. High
+    // heels, head pieces and what was not converted have no say. `why`: what speaks against it.
+    bool TakesField(std::span<const Prepared> outfit, std::string& why);
+    // Publishes all pieces with the same fit; when one fails, the others are taken back and the old files stay.
+    std::vector<Result> PublishOutfit(const Env& env, std::vector<Prepared> outfit);
+    // Deletes the .tmp files a killed run left below `folder`; how many.
+    std::size_t RemoveLeftovers(const std::filesystem::path& folder);
 
     // Converts the armor the game requests as `normalizedMesh` (both weight variants, the user's built torso, the
     // armor shapes and material of the game mesh), publishes the stamped files below env.writeMeshes and returns the

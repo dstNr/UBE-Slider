@@ -345,11 +345,18 @@ namespace UBEComp::Pipeline {
         if (field) RemoveTemps(env, p.fast);
         else if (p.field) RemoveTemps(env, *p.field);
         r.report = std::move(chosen.report);
+        std::vector<fs::path> renamed;
         try {
-            for (const auto& f : InOrder(chosen)) fs::rename(Tmp(env.writeMeshes / fs::path(f)), env.writeMeshes / fs::path(f));
+            for (const auto& f : InOrder(chosen)) {
+                const auto to = env.writeMeshes / fs::path(f);
+                fs::rename(Tmp(to), to);
+                renamed.push_back(to);
+            }
         } catch (const std::exception& e) {
-            // Environmental (locked file, disk full): not recorded, retried next time.
+            // Environmental (locked file, disk full): not recorded, retried next time. Half a set would win by its stamp.
             RemoveTemps(env, chosen);
+            std::error_code ec;
+            for (const auto& f : renamed) fs::remove(f, ec);
             r.outcome = Outcome::PublishFailed;
             r.detail += e.what();
             return r;
@@ -361,18 +368,77 @@ namespace UBEComp::Pipeline {
         return r;
     }
 
+    bool TakesField(std::span<const Prepared> outfit, std::string& why) {
+        why.clear();
+        bool gain = false;
+        for (const auto& p : outfit) {
+            if (p.what.done || p.excluded) continue;
+            std::string reason;
+            if (!p.field || !p.fast.score || !p.field->score) reason = p.fieldNote.empty() ? "not measured" : p.fieldNote;
+            else if (ubeconv::FieldWins(*p.fast.score, *p.field->score, reason)) gain = true;
+            else if (reason == ubeconv::kNoGain) reason.clear();
+            if (!reason.empty()) {
+                why = p.what.result.entry.output + ": " + reason;
+                return false;
+            }
+        }
+        if (!gain) why = ubeconv::kNoGain;
+        return gain;
+    }
+
+    std::vector<Result> PublishOutfit(const Env& env, std::vector<Prepared> outfit) {
+        std::string why;
+        const bool take = TakesField(outfit, why);
+        std::vector<Result> out;
+        for (auto& p : outfit) {
+            const bool own = take && p.field;
+            auto choice = !p.fieldNote.empty() ? p.fieldNote : why;
+            auto fast = p.fast.score;
+            auto field = p.field ? p.field->score : std::nullopt;
+            const auto ms = p.fast.ms + p.fast.msMeasure + (p.field ? p.field->ms + p.field->msMeasure : 0);
+            auto r = Publish(env, std::move(p), take);
+            r.ms = ms;
+            r.fast = std::move(fast), r.field = std::move(field), r.usesField = own, r.choice = std::move(choice);
+            out.push_back(std::move(r));
+        }
+        if (std::ranges::none_of(out, [](const Result& r) { return r.outcome == Outcome::PublishFailed; })) return out;
+        for (auto& r : out) {
+            if (r.outcome != Outcome::Converted) continue;
+            std::error_code ec;
+            for (const auto& f : r.files) fs::remove(env.writeMeshes / fs::path(f), ec);
+            fs::remove(env.writeMeshes / fs::path(r.tri), ec);
+            r.outcome = Outcome::PublishFailed;
+            r.detail += "another piece of the outfit could not be written";
+        }
+        return out;
+    }
+
+    std::size_t RemoveLeftovers(const fs::path& folder) {
+        std::vector<fs::path> temps;
+        std::error_code ec;
+        for (fs::recursive_directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
+            if (it->path().extension() == ".tmp") temps.push_back(it->path());
+        for (const auto& t : temps) fs::remove(t, ec);
+        return temps.size();
+    }
+
     Result ConvertMesh(const Env& env, const std::string& mesh, std::span<const Logic::ManifestEntry* const> known, bool force) {
         auto d = Describe(env, mesh);
         if (d.done) return d.result;
+        if (!force)
+            if (auto r = StillUpToDate(env, d, known)) return *r;
+        return Publish(env, Prepare(env, std::move(d), nullptr), false);
+    }
+
+    std::optional<Result> StillUpToDate(const Env& env, const Described& d, std::span<const Logic::ManifestEntry* const> known) {
         const bool outputsThere = std::ranges::all_of(d.outs.meshes, [&](const std::string& m) { return There(env, m); });
         std::vector<const Logic::ManifestEntry*> usable;
         for (const auto* e : known) usable.push_back(e && e->ok && !outputsThere ? nullptr : e);
-        if (!force && Logic::UpToDate(usable, d.result.entry)) {
-            const bool ok = std::ranges::any_of(usable, [&](const auto* e) { return e && e->ok && !Logic::NeedsConversion(e, d.result.entry); });
-            d.result.outcome = Outcome::UpToDate;
-            d.result.detail += ok ? "ok" : "failed before";
-            return d.result;
-        }
-        return Publish(env, Prepare(env, std::move(d), nullptr), false);
+        if (!Logic::UpToDate(usable, d.result.entry)) return std::nullopt;
+        const bool ok = std::ranges::any_of(usable, [&](const auto* e) { return e && e->ok && !Logic::NeedsConversion(e, d.result.entry); });
+        auto r = d.result;
+        r.outcome = Outcome::UpToDate;
+        r.detail += ok ? "ok" : "failed before";
+        return r;
     }
 }
