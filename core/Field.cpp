@@ -299,9 +299,10 @@ FieldGuard::FieldGuard(const std::vector<FieldShape>& shapes, const HeadSurface&
         const auto p = At(spots[i], from_);
         float h = skin3ba.Height(p);
         if (const float other = own ? own->Height(p) : h; !(other <= h)) h = other;
-        // Beyond the border of the original's skin (NaN) the UBE body may go on: cover it if the armor lies about there.
-        keep[i] = !(h <= -kFitThrough);
-        spots[i].least = std::isnan(h) ? kFieldLimit : std::min(h, kFieldLimit);
+        // Beyond the border of the original's skin (NaN) the UBE body may go on: cover it if the armor lies about there,
+        // but leave a lining that runs down into the body.
+        keep[i] = std::isnan(h) ? std::ranges::none_of(spots[i].points, [&](auto c) { return heights_[c] < -kFieldShown; }) : h > -kFitThrough;
+        spots[i].least = std::isnan(h) ? 0.0f : std::min(h, kFieldLimit);
         spots[i].deepest = std::isnan(h) ? -kFieldShown : kFieldFarSide;
     });
     for (std::size_t i = 0; i < spots.size(); ++i)

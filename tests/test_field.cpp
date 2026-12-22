@@ -227,6 +227,14 @@ TEST(PushOut_CoversSkinTheArmorsOwnFileDidNotHave) {
     CHECK(d.back().z > 0.1f);
 }
 
+TEST(PushOut_ALiningPastTheSkinsBorderStaysWhereItWas) {
+    // The file's body is cut under the sleeve, whose lining runs down into the arm there.
+    const auto wide = Shifted(Skin(0.0f), Vector3(0, 0, 10)), narrow = Shifted(GridMesh(11, 0.1f, [](float, float) { return 0.0f; }), Vector3(0, 0, 10));
+    const HeadSurface was(wide.verts, wide.tris), own(narrow.verts, narrow.tris);
+    const auto lining = Shaped("lining", Shifted(GridMesh(4, 2.0f, [](float x, float) { return 10.2f - 0.5f * x; }), Vector3(1.5f, 1.5f, 0)));
+    for (const auto& v : FieldGuard({lining}, was, &own).PushOut(lining.from, was, Up(lining.from.size()), {}, 12, true)) CHECK(v.length() < 0.011f);
+}
+
 TEST(PushOut_LargeFacesAreCheckedEveryHalfUnit) {
     // A narrow bump under a face 6 wide.
     const auto flat = Skin(0.0f);
