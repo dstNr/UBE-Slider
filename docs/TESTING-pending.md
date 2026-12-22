@@ -45,3 +45,17 @@ For each file:
 ## Head items in game (B2)
 
 - [ ] Head items (helmet, hood, mask) stay unconverted in v1. Check in game on a UBE character whether they clip.
+
+## Armor patcher and skin fit in game
+
+Once `UBESliderPrebuild.exe` is an MO2 executable and its output mod is enabled:
+
+- [ ] AP1: Start it from MO2 with the game closed. It names the selected profile and lists the outfits; **Patch armors** runs
+  through; the results land in the output mod, nothing new in `overwrite`.
+- [ ] AP2: Press **Patch armors** again: all outfits are skipped, done within a minute.
+- [ ] AP3: Start the game. `UBESlider.log` says `up to date` for these armors, no `converted` line, no rebuild.
+- [ ] AP4: Wear an outfit with the skin fit (state column) standing, running and sneaking: no skin through the cloth, no sharp
+  creases at crotch and buttocks, buckles keep their shape.
+- [ ] AP5: Change the body with OBody while wearing it: the armor follows.
+- [ ] AP6: Wear an outfit that kept the standard fit: looks as before.
+- [ ] AP7: Mix pieces of two outfits, one of each fit: note where one comes through the other.

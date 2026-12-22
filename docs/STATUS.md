@@ -987,6 +987,18 @@ bestätigt markiert ist.
   9. DaedraForm laden bei UBE aus: Der Vanilla-Kopf zeigt höchstens 1 s UBE-Texturen; Log `… on the vanilla head
      replaced by …`.
 
+### 40. Skin fit and armor patcher window (built 2026-12-22, not installed, untested in game)
+
+- `prebuild` converts every armor in two ways: like the game (standard fit) and through a field around the skin (skin fit,
+  `core/Field.cpp`). `core/FitMeasure.cpp` measures both against the 3BA original. An outfit (one mesh folder) takes the
+  skin fit only when no piece gets worse and one gets better. The game itself keeps using the standard fit.
+- Always zeroed sliders plus `.tri` for OBody, no body preset. Built outfits are skipped until one of their armors changes.
+- `UBESliderPrebuild.exe` (in `tools`, started from MO2 without arguments) is the window for it. It finds the instance and the
+  selected profile by itself.
+- Spec `docs/superpowers/specs/2026-12-22-armor-field-fit-design.md`, results `docs/measurements/field-fit.md`, usage in the
+  README, checks in game in `docs/TESTING-pending.md`.
+- Installing needs the user's yes and the project lead: new `tools` files, MO2 executable, output mod enabled.
+
 ## Nützliche Befehle
 
 ```

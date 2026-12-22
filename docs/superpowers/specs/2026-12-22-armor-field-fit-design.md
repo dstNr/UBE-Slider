@@ -1,244 +1,216 @@
-# Rüstungsanpassung über ein Feld um die Haut (fit Field): Design
+# Fitting armors through a field around the skin (fit Field): design
 
-Stand 2026-12-22 · Status: vom Nutzer freigegeben. Baut auf dem Vorab-Bau auf
-([`2026-11-06-prebuild-design.md`](2026-11-06-prebuild-design.md)). Der Löser aus
-[`2026-11-06-armor-fit-solve-design.md`](2026-11-06-armor-fit-solve-design.md) bleibt geparkt und wird nicht gebraucht.
+2026-12-22 · Status: approved by the user, updated to what was built (section "Changes since the approval"). Builds on
+prebuild ([`2026-11-06-prebuild-design.md`](2026-11-06-prebuild-design.md)). The solver of
+[`2026-11-06-armor-fit-solve-design.md`](2026-11-06-armor-fit-solve-design.md) stays parked and is not needed.
 
-## Ziel und Grund
+## Goal
 
-Der Vorab-Bau (`ubeconv-cli prebuild`) rechnet heute genau wie das Spiel (fit Fast). Er soll Rüstungen besser von 3BA auf
-UBE umrechnen, ausgerichtet an der Haut als Grenze.
+Prebuild (`ubeconv-cli prebuild`) used to convert exactly like the game (fit Fast). It shall convert armors from 3BA to UBE
+better, with the skin as the border.
 
-Was heute stört, gemessen an der Gotha-Hose und neun weiteren Rüstungen:
+What was wrong, measured on the Gotha pants and nine more armors:
 
-- Fast hebt alles um etwa 0,25 von der Haut ab, auch wo es im Original anliegt.
-- Fast verzieht den Stoff an Schritt, Pofalte und Säumen und macht dort scharfe Knicke.
-- Mit einem Preset wird das stärker (Gotha: 17 neue scharfe Knicke in Ruhe, 95 mit „Lush and Lithe“, Gewicht 70).
+- Fast lifts everything about 0.25 off the skin, also where the original lies close.
+- Fast warps the cloth at crotch, buttock fold and seams and leaves sharp creases there.
+- OBody's sliders make that worse.
 
-**Gelungen ist es, wenn** Rüstungen auf UBE so sitzen wie das Original auf 3BA, auch mit Preset und in Bewegung, und keine
-einzige schlechter wird als heute.
+**It works when** armors sit on UBE like the original sits on 3BA, also in motion, and none gets worse than before.
 
-Nicht enthalten:
+Not part of it:
 
-- Die Umrechnung im Spiel. Sie bleibt Fast.
-- Änderungen am Körper. Angepasst wird nur die Rüstung (Regel des Nutzers).
-- Stoffphysik und handgezeichnete Körperzonen.
-- **High-Heel-Schuhe und Kopfbedeckungen.** Sie bleiben bei Fast.
-  - High Heels sind um hochgestellte 3BA-Füße gebaut, die Referenz hat nur flache. Erkannt werden sie wie heute
+- The conversion inside the game. It stays Fast.
+- Changes to the body. Only the armor is fitted (the user's rule).
+- Cloth physics and hand-painted body zones.
+- **High heels and head pieces.** They stay Fast.
+  - High heels are built around raised 3BA feet, the reference has flat ones only. Recognized as before
     (`ConvertReport::heels`).
-  - Für Köpfe gibt es keine Referenzhaut. Erkannt werden sie daran, dass die meisten Punkte über der Halsnaht liegen.
+  - There is no reference skin for heads. A piece counts as one when most of its points lie above the neck seam.
 
-## Ansätze
+## Approaches
 
-| Ansatz | Vorteil | Nachteil |
+| Approach | For | Against |
 |---|---|---|
-| A: Fast weiter einstellen | wenig Arbeit | Verzug und Grundabstand gehören zum Verfahren |
-| **B: Feld um die Haut, danach Grenzprüfung (gewählt)** | hält Form und Lagen, reißt nicht an Falten, keine neue Bibliothek | Bewegung und Lagen brauchen eine eigene Prüfung |
-| C: Löser (geparkt) | wenigste Punkte in der Haut | riss den Schrittsaum auf (größte Dehnung 213,6), Spitzen in der Pofalte |
+| A: tune Fast further | little work | warping and stand-off belong to the method |
+| **B: field around the skin, then a border check (chosen)** | keeps shape and layers, does not tear at folds, no new library | motion and layers need a check of their own |
+| C: solver (parked) | fewest points inside the skin | tore the crotch seam open (largest stretch 213.6), spikes in the buttock fold |
 
-Vorgeschlagen wurde B nach der Probe, der Nutzer hat den Entwurf dazu beauftragt.
+## What the probe showed
 
-## Was die Probe gezeigt hat
+A throwaway program, not part of the mod. Gotha pants, before and after:
 
-Wegwerf-Programm, kein Teil des Mods. Quelltext und Messwerte liegen lokal in
-`.superpowers/sdd/2026-12-22-armor-field-fit/` (nicht im Git). Gotha-Hose, heute → neu:
-
-| Messung | heute | neu |
+| Measure | Fast | probe |
 |---|---|---|
-| größte Dehnung am vorderen Schrittsaum | 40 % | 8 % |
-| neue scharfe Knicke, Ruhe / Preset | 17 / 95 | 2 / 33 |
-| zusätzlicher Abstand zur Haut | 0,26 | 0,04 |
-| neue Hautflächen, Ruhe / Preset | 0 / 0 | 0 / 0 |
-| neue Hautflächen, Preset und Bein angehoben | 20 | 23 |
-| neue Hautflächen, Preset und Weichteile bewegt | 0 | 4 |
+| largest stretch at the front crotch seam | 40 % | 8 % |
+| new sharp creases at rest | 17 | 2 |
+| extra distance to the skin | 0.26 | 0.04 |
+| new skin faces at rest | 0 | 0 |
 
-„Neue Hautfläche“ heißt: Haut kommt durch eine Fläche, durch die sie im 3BA-Original nicht kommt.
+"New skin face": skin comes through a face through which it does not come in the 3BA original.
 
-- **Neun weitere Rüstungen:** Die größte Dehnung in Ruhe sinkt bei allen. Mit angehobenem Bein ist das Feld bei Eisen
-  (38 → 69), Orkisch (19 → 54) und Vampir (13 → 33) schlechter. Bei Eisen und Orkisch tauschen mehr Lagenpunkte die
-  Reihenfolge (68 → 108, 86 → 184).
-- **Folge:** Nach der Regel „in keinem Punkt schlechter“ (Abschnitt 6) hätte das Feld der Probe nur bei wenigen dieser
-  zehn Rüstungen gewonnen. Gotha gehört nicht dazu. Die Abschnitte 3 bis 5 sind der Teil, der das ändern soll.
-  Sie sind noch nicht erprobt.
-- **Mehr Grundabstand hilft kaum:** 0,2 statt 0,1 ergab mit angehobenem Bein 21 statt 23.
-- **Je Regler prüfen ist nötig:** Ohne diese Prüfung kam mit Preset im Schritt Haut durch (21 Flächen, mit Prüfung 0).
-- **Versteckte Säume** stecken schon im Original in der Haut. Herausgezogen dehnten sie sich, sie bleiben also dort.
+- **Checking slider by slider is needed:** without it skin came through at the crotch (21 faces, 0 with it).
+- **Hidden seams** lie inside the skin in the original already. Pulled out they stretched, so they stay there.
 
-## Ablauf je Rüstung
+What the finished method reaches is in [`field-fit.md`](../../measurements/field-fit.md).
 
-Alle Formen einer Rüstung werden zusammen gerechnet, je Gewichtsvariante (`_0`, `_1`) gegen den gebauten UBE-Torso
-dieser Variante.
+## Steps per armor
 
-### 1. Mitwandern
+All shapes of an armor are fitted together, each weight variant (`_0`, `_1`) against the built UBE torso of that variant. The
+torso is the zeroed one. No body preset takes part: the armor is built with zeroed sliders and carries its sliders in the
+`.tri`, OBody sets them in game (the user's rule, 2026-12-22).
 
-- Für jeden Rüstungspunkt wird die Verschiebung der 3BA-Haut zur UBE-Haut gemittelt: über die Hautfläche, mit dem
-  Gewicht `Fläche / (Abstand² + ε²)²`, ε = 1,0.
-- Die Haut wird dafür in Stücke mit Kanten bis 0,8 geteilt. Hautpunkte ohne Eintrag im Referenz-Slider zählen mit
-  Verschiebung 0.
-- Ein zweites Feld gleicher Art bringt die Punkte vom UBE-Referenzkörper auf den gebauten Torso.
-- Es gibt keine Bindung an einen nächsten Punkt. In Falten mitteln sich beide Seiten, statt zu reißen.
+### 1. Move along
 
-### 2. Abstand zur Haut
+- For every armor point the shift from 3BA skin to UBE skin is averaged over the skin surface, weighted with
+  `area / (distance² + ε²)²`, ε = 1.0.
+- For that the skin is cut into pieces with edges up to 0.8. Skin points without an entry in the reference slider count with
+  shift 0. Beyond the torso's border the skin of the full reference body goes on.
+- A second field of the same kind takes the points from the UBE reference body to the built torso.
+- Nothing is bound to one nearest point. In folds both sides average out instead of tearing.
 
-- Jeder Punkt soll die Höhe behalten, die er im Original über der 3BA-Haut hat, mindestens etwa 0,1.
-- Diese Korrektur wirkt voll bis Höhe 2 und läuft bis 4 aus. Sie wird als weiches Feld über alle Formen verteilt.
-- Punkte, die im Original tiefer als 0,8 in der Haut stecken, bleiben so tief. Zwischen 0,8 und 0,3 wird
-  übergeblendet.
-- Über weggeschnittener Haut wird nichts herausgedrückt.
+### 2. Distance to the skin
 
-### 3. Harte Teile
+- Every point shall keep the height it has over the 3BA skin in the original, at least about 0.1. It is pushed only up to
+  that original height plus 0.01.
+- The correction works fully up to height 2 and fades out until 4. It is spread over all shapes as a soft field.
+- Points deeper than 0.8 inside the skin in the original stay that deep, blended between 0.8 and 0.3.
+- Nothing is pushed out over skin that was cut away.
 
-- Ein zusammenhängendes Stück (Punkte an gleicher Stelle gelten als verbunden), dessen Hüllquader-Diagonale unter 6
-  liegt, ist ein hartes Teil: Schnalle, Niete, Stein.
-- Es bekommt nach jedem Schritt die beste gemeinsame Verschiebung und Drehung seiner Punkte statt einer Verformung.
-- Bei Reglern ist es eine Verschiebung plus linearisierte Drehung, weil SKEE Morphs linear addiert.
+### 3. Rigid parts
 
-### 4. Gewichte und Regler durch dasselbe Feld
+- A connected piece (points at the same place count as connected) whose bounding box diagonal is below 3 is a rigid part:
+  buckle, rivet, gem.
+- After every step it gets the best common shift and rotation of its points instead of a deformation.
+- For sliders that is a shift plus a linearized rotation, because SKEE adds morphs linearly.
 
-- **Gewichte:** Die Körperknochen-Gewichte eines Rüstungspunkts kommen aus demselben Feld über die UBE-Haut statt aus den
-  8 nächsten Hautpunkten. Die übrigen Regeln von `TransferWeights` bleiben: eigene Knochen der Rüstung,
-  Auslaufen mit dem Abstand, höchstens 4 Knochen. Die Probe hat die Gewichte von Fast übernommen; ob das Feld hier hilft,
-  misst Phase 1. Bringt es am Referenzsatz nichts, bleibt es bei `TransferWeights`.
-- **Regler:** Jeder UBE-Regler läuft durch dasselbe Feld mit ε = 0,6. Verschiebungen unter 0,001 entfallen.
-- **Eine `.tri` für beide Varianten:** Die Regler werden an `_1` gerechnet. Die Grenzprüfung je Regler läuft gegen beide
-  Varianten.
+### 4. Weights and sliders
 
-### 5. Grenzprüfung
+- **Weights:** the body bone weights of an armor point come from the same field over the UBE skin instead of the 8 nearest skin
+  points (reference set, all motions: 186 new skin faces instead of 451). The other rules of `TransferWeights` stay: the
+  armor's own bones, fading with the distance, at most 4 bones. Both variants get the weights computed at the heavy one.
+- **Sliders:** every UBE slider goes through the same field with ε = 0.6. Shifts below 0.001 are dropped.
+- **One `.tri` for both variants:** sliders are computed on `_1`, the border check per slider runs against both.
 
-Geprüft werden ganze Flächen (Ecken, Kantenmitten, Mitte), in diesen Zuständen:
+### 5. Border check
 
-1. **Ruhe.**
-2. **Jeder Regler einzeln bei 1 und bei −1.** SKEE rechnet linear: Was bei 1 anhebt, drückt bei −1 hinein.
-   „Lush and Lithe“ hat 44 negative Werte.
-   - Die Korrektur für 1 landet im Morph dieses Reglers.
-   - Wo dadurch bei −1 neue Haut durchkommt, wird sie an diesen Punkten zurückgenommen.
-   - Danach wird jedes angegebene Preset als Ganzes geprüft. Was dort noch durchkommt, hebt die Ruheform an.
-3. **Bewegungen:** linkes und rechtes Bein 60° nach vorn, Beine gespreizt 30°, Oberkörper 30° gebeugt, Arme 80°
-   gehoben, Weichteile verschoben (Brust, Po, Bauch). Die Drehpunkte kommen aus der Bindepose des UBE-Körpers
-   (`globalToBone`), die mitbewegten Knochen aus einer Namenstabelle im Code. Die Korrektur wird mit der umgekehrten
-   Bewegung in die Ruhelage zurückgerechnet.
+Whole faces are checked (corners, edge middles, centre) in these states:
 
-Was korrigiert wird:
+1. **Rest.**
+2. **Every slider alone at 1 and at −1.** SKEE is linear: what lifts at 1 presses in at −1.
+   - The correction for 1 goes into that slider's morph.
+   - Where that lets new skin through at −1, it is taken back at those points.
+3. **Motion:** left and right leg 60° forward, legs spread 30°, torso bent 30°, arms raised 80°, soft parts shifted. Pivots
+   come from the bind pose of the UBE body (`globalToBone`), the bones from a name table in the code. The correction is
+   turned back into the rest pose.
 
-- **Haut:** Liegt eine Stelle unter der Mindesthöhe und steckte sie im Original nicht in der Haut, wird sie entlang der
-  geglätteten Hautnormale angehoben. Der Schub verteilt sich weich (Gauß, Radius 0,8) auf alle Formen in der Nähe.
-- **Lagen:** Für Punkte, die im Original höchstens 0,6 von einer anderen Form entfernt liegen, wird gemerkt, auf
-  welcher Seite sie liegen. Tauscht ein Punkt die Seite, wird die äußere Lage angehoben, nie die innere hineingedrückt.
-  Außen ist die Form, die dort im Original höher über der Haut liegt.
+What is corrected:
 
-Grenzen: höchstens 12 Runden in Ruhe, 5 je Regler und je Bewegung. Presets und Bewegungen dürfen einen
-Punkt zusammen höchstens 0,5 anheben, damit nichts absteht. Was danach übrig ist, zählt in der Messung.
+- **Skin:** a spot below the least height that was not inside the skin in the original is lifted along the smoothed skin
+  normal. The push spreads softly (Gauss, radius 0.8) over all nearby shapes.
+- **Layers:** for points at most 0.6 away from another shape in the original it is remembered on which side they lie. When a
+  point changes sides the outer layer is lifted, never the inner one pressed in. Outer is the shape that lies higher over the
+  skin there in the original. Shapes that cross each other already in the original give way by half each.
 
-### 6. Nie schlechter als heute
+Limits: at most 12 rounds at rest, 5 per slider and per motion. Motions may lift a point by at most 0.4 together, so that
+nothing stands off. What is left then counts in the measurement.
 
-`prebuild` rechnet jede Rüstung mit Fast und mit Field, misst beide gegen das 3BA-Original und behält eine Fassung für die
-ganze Rüstung, also beide Varianten und die `.tri`.
+### 6. Never worse than before
 
-**Teile, die zusammen getragen werden** (Entscheidung des Nutzers: gemeinsam): Fast hebt um etwa 0,25 ab, Field um 0,04. Liegt
-ein Fast-Höschen unter einem Field-Kleid, kann es durchkommen. Deshalb gilt: Alle Rüstungen aus demselben Mesh-Ordner
-bekommen dieselbe Fassung, Field also nur, wenn keine davon schlechter wird. High Heels und Kopfbedeckungen zählen dabei nicht mit.
-Der Preis: Ein schlechtes Teil hält das ganze Outfit bei Fast.
+`prebuild` converts every armor with Fast and with Field, measures both against the 3BA original and keeps one version for the
+whole armor: both variants and the `.tri`.
 
-| Messwert | Zustände | Field darf höchstens |
+**Pieces worn together** (the user's choice: together): Fast lifts by about 0.25, Field by 0.04. Fast panties under a Field
+dress can come through. So all armors of one mesh folder form an outfit and get the same version: Field only when no piece
+gets worse and at least one gets better. A tie does not stand in the way. High heels and head pieces have no say. The price:
+one bad piece keeps the whole outfit on Fast.
+
+| Measure | States | Field at most |
 |---|---|---|
-| neue Hautflächen | Ruhe; Preset; Preset mit jeder Bewegung | den Wert von Fast, je Zustand |
-| Kanten mit über 25 % Dehnung | Ruhe, Preset | den Wert von Fast |
-| größte Dehnung | Ruhe, Preset | den Wert von Fast |
-| neue scharfe Knicke (über 30°) | Ruhe, Preset | den Wert von Fast + 2 |
-| Lagenpunkte mit getauschter Reihenfolge | Ruhe | den Wert von Fast |
-| Punkte, die über 0,5 abstehen | Ruhe | den Wert von Fast + 0,5 Prozentpunkte |
+| new skin faces | rest, every motion | Fast, per state |
+| edges stretched over 25 % | rest | Fast |
+| largest stretch | rest | Fast |
+| new sharp creases (over 30°) | rest | Fast + 2 |
+| layer points with swapped order | rest | Fast |
+| points standing off more than 0.5 | rest | Fast + 0.5 percentage points |
 
-- Die zwei kleinen Toleranzen sind ein Vorschlag: Sonst entscheidet ein einzelner Knick oder ein paar Punkte.
-  Bei Haut gibt es keine Toleranz.
-- **„Neu“** ist eine Hautfläche, wenn an ihr im 3BA-Original weder in Ruhe noch in derselben Bewegung Haut durchkommt. Für
-  Presets gilt der Vergleich in Ruhe, ein UBE-Preset hat kein 3BA-Gegenstück. Die Probe hat nur mit der Ruhe verglichen, ihre
-  Bewegungszahlen sind deshalb nicht direkt vergleichbar.
-- Field muss außerdem in mindestens einem Wert besser sein. Bei Gleichstand bleibt Fast.
-- Gemessen wird mit anderen Stellen als in der Grenzprüfung (12 zufällige je Fläche, fester Startwert). Sonst benotet
-  sich das Verfahren selbst.
-- **Beide Varianten** werden gemessen, je Messwert zählt die schlechtere.
-- **Preset:** `--preset <xml>:<Gewicht>`, mehrfach möglich, im MO2-Eintrag des Nutzers „Lush and Lithe“ mit 70. Je Messwert
-  zählt das schlechteste Preset. Ohne Angabe entfallen die Preset-Zustände, und `prebuild` weist darauf hin.
-- **Rüstungen ohne eigenen Körper** (Handschuhe, flache Stiefel, Schmuck) werden gegen den vollständigen 3BA- und
-  UBE-Referenzkörper gerechnet und gemessen. Die 3BA-Referenz hat keine Gewichte, für sie zählt auch bei Bewegungen die
-  Ruhelage. Die Probe hat diese Rüstungen ausgelassen.
+- The two small tolerances keep a single crease or a few points from deciding. There is none for skin.
+- A skin face is **new** when no skin comes through it in the 3BA original, neither at rest nor in the same motion.
+- Measured at other spots than the border check uses (12 random ones per face, fixed seed). Otherwise the method would grade
+  itself.
+- **Both variants** are measured, the worse one counts per measure.
+- **Armors without a body of their own** (gloves, flat boots, jewelry) are fitted and measured against the full reference
+  bodies, with the built body in place of the torso. The 3BA reference has no weights, so its rest pose counts for motions.
 
-## Einbau
+## Where it lives
 
-- **Kern:** neue Datei `core/Field.cpp` für Feld, Grenzprüfung und harte Teile, `core/FitMeasure.cpp` für die Messung.
-  `Convert` bekommt in `ConvertOptions` die Wahl `Fit { Fast, Field }`, Standard Fast. Alles andere in `Convert` bleibt:
-  Körperkopie, Schnitte, Partitionen, Material, starre Brust.
-- **Ablauf:** `Pipeline::Env` bekommt dieselbe Wahl. Bei Field rechnet und misst `ConvertMesh` beide Fassungen in
-  `.tmp`-Dateien. `prebuild` wählt, sobald alle Rüstungen der Gruppe gemessen sind, und veröffentlicht nur die gewählte Fassung.
-  Ein Abbruch mitten in einer Gruppe lässt die alten Dateien stehen, die Gruppe wird beim nächsten Lauf neu gerechnet.
-- **CLI:** `prebuild --fit field|fast` (Standard field), `--preset`, `--group <Text>` (nur diese Outfits) und `fitcheck <mesh>`, das die Messwerte
-  beider Fassungen für eine Rüstung ausgibt.
-- **Plugin:** keine Änderung nötig, es rechnet immer Fast. Eine vorab gebaute Rüstung gilt für das Spiel wie bisher als
-  aktuell. Ändert sich ihre Quelle, baut das Spiel sie mit Fast neu, bis `prebuild` wieder läuft.
-- **Wann neu gerechnet wird:** eine eigene Datei `!UBEGen\UBEComp.prebuild.field` im Zielordner, je Zeile
-  `Ausgabe<TAB>Version<TAB>Prüfsumme der Eingaben<TAB>gewählte Fassung`. Nur `prebuild` liest sie.
-  - Die Prüfsumme umfasst Presets mit Gewicht, beide gebauten Torsos und die Rüstungen der Gruppe. Ändert sich
-    davon etwas oder die Version, wird neu gerechnet und neu gewählt. `--fit fast` schreibt Version 0.
-  - Bei Field zählt nur die eigene Liste von `prebuild` als aktuell, nicht die des Spiels. Sonst bliebe eine vom Spiel mit Fast
-    gebaute Rüstung für immer bei Fast. Liegt vom Spiel eine neuere Datei vor als die eigene, wird ebenfalls neu gerechnet.
-  - Die Zeile wird auch geschrieben, wenn Fast gewonnen hat, sonst würde jeder Lauf neu rechnen.
-  - Das Manifest bleibt unverändert. `ParseManifest` verwirft Zeilen mit einer unbekannten Spalte: Ein schon installiertes
-    Plugin würde die vorab gebauten Rüstungen sonst im Spiel mit Fast neu bauen, und die neuere Datei gewinnt.
-  - `kConverterVersion` bleibt 22, weil Fast sich nicht ändert.
-- **Bericht:** `prebuild.csv` bekommt je Rüstung die gewählte Fassung, alle Messwerte beider Fassungen und den Grund, wenn
-  Fast blieb.
-- **Bilder:** ein Blender-Skript in `tools/` zeigt für ausgewählte Rüstungen Original, Fast und Field nebeneinander, als
-  ganze Figur und als Ausschnitt der Rüstung. Es gehört nicht zum Mod.
-- **Keine neue Abhängigkeit.** Gerechnet wird auf mehreren Threads.
+- **Core:** `core/Field.cpp` for field, border check and rigid parts, `core/FitMeasure.cpp` for the measurement. `Convert` gets
+  the choice `Fit { Fast, Field }` in `ConvertOptions`, Fast by default.
+- **Flow:** `Pipeline::Prepare` converts and measures both versions into `.tmp` files, `PublishOutfit` publishes the chosen
+  one as soon as all pieces of the outfit are measured. When one piece cannot be published the whole outfit is taken back. An
+  interrupted outfit is converted again by the next run.
+- **CLI:** `prebuild --fit field|fast` (field by default), `--group <folder>` (only these outfits, repeatable; an exact folder
+  name wins over a part of one), `--force`, and `fitcheck <mesh>`, which prints the measured values of both versions.
+  `fitcheck` can also measure with a body preset; that is for looking, prebuild never does it.
+- **Window:** `UBESliderPrebuild.exe`, see below.
+- **Plugin:** unchanged, it always converts Fast. A prebuilt armor counts as up to date for the game. When its source changes
+  the game converts it with Fast until `prebuild` runs again.
+- **When an outfit is converted again:** `!UBEGen\UBEComp.prebuild.field` in the output folder has one line per output:
+  `output<TAB>version<TAB>key of the inputs<TAB>field|fast|none`. Only `prebuild` reads it.
+  - **Built outfits are skipped** (the user's rule, 2026-12-22). The key covers the converter version, `bConvertUnknown` and
+    the armors of the outfit, so only a changed armor or a new method converts again. Another built body does not;
+    `--force` does.
+  - `none`: nothing to convert (no 3BA armor). `--fit fast` writes version 0.
+  - Only prebuild's own list counts as up to date, not the game's. Otherwise an armor the game converted with Fast would stay
+    Fast forever. A newer file by the game also counts as a reason to convert again.
+  - The manifest is unchanged. `ParseManifest` drops lines with an unknown column: an installed plugin would convert the
+    prebuilt armors again in game, and the newer file wins.
+  - `kConverterVersion` stays 22, because Fast does not change.
+- **Report:** `prebuild.csv` holds per armor the chosen version, all measured values of both and the reason when Fast stayed.
+- **No new dependency.**
 
-## Laufzeit
+## The window
 
-Die Probe brauchte für Gotha rund 4 s je Variante auf 24 Threads, ohne Bewegungen und ohne Messung. Ein Lauf über alle
-Rüstungen ist nicht gemessen; einzelne große Rüstungen brauchten mit allen Messungen über eine Minute. Phase 1 misst das am
-Referenzsatz, bevor ein voller Lauf startet. Ein abgebrochener Lauf macht wie bisher weiter.
+`UBESliderPrebuild.exe` lies next to `ubeconv-cli.exe` in the mod's `tools` folder and is started from MO2 without arguments.
 
-## Fehlerfälle
+- It finds the MO2 instance by itself (portable or global), offers its profiles and starts with the selected one.
+- It lists all outfits with their number of pieces and state, everything ticked. One button patches.
+- No body preset to choose: everything is built with zeroed sliders for OBody.
+- Results go to the enabled mod that already holds prebuilt armors, else to `mods\UBE Slider - Prebuilt Armour`. In that
+  case the window says to enable it.
+- The work runs in `ubeconv-cli.exe` as a child process that ends with the window. Cancel keeps the finished outfits.
+- Plain Win32, English only.
 
-| Fall | Verhalten |
+## Run time
+
+About 400 armors take minutes, not hours; the measured time is in [`field-fit.md`](../../measurements/field-fit.md). Many
+armors run side by side on all cores with one shared thread budget, below normal priority. The run stops when Skyrim starts and goes on
+next time.
+
+## Failures
+
+| Case | Behaviour |
 |---|---|
-| Ausnahme oder Absturz in Field oder in der Messung | Fast wird behalten, Grund in der CSV |
-| Gebauter Torso fehlt oder hat eine andere Punktzahl | Field rechnet wie Fast gegen den Torso aus den ShapeData, Hinweis in der CSV |
-| Punkte bleiben nach allen Runden unter der Haut | kein Fehler, die Messung entscheidet |
-| Knochen einer Bewegung fehlen in der Rüstung | die Bewegung wirkt nur auf die vorhandenen Knochen |
+| exception in Field or in the measurement | Fast stays, reason in the CSV |
+| built torso missing or with another number of points | Field uses the torso of the ShapeData like Fast, note in the CSV |
+| points stay below the skin after all rounds | no error, the measurement decides |
+| bones of a motion are missing in the armor | the motion moves the bones that are there |
+| Skyrim runs | nothing is written, exit code 2; started meanwhile: stops, exit code 3 |
 
-## Tests
+## Changes since the approval
 
-Mit kleinen künstlichen Netzen, ohne Spieldaten:
+Values tuned on the reference set, seen by the user with images before the full run:
 
-- Feld: Eine überall gleiche Verschiebung kommt genau an. Zwei Wände, die sich gegenläufig bewegen, lassen die Mitte stehen.
-- Abstand: Ein anliegender Punkt behält seine Höhe, ein versteckter Saum bleibt versteckt.
-- Hartes Teil: Seine Kantenlängen bleiben gleich.
-- Regler: Eine Korrektur bei 1 lässt bei −1 keine neue Haut durch.
-- Grenzprüfung: Eine Beule, die nur ein Regler oder nur eine Bewegung erzeugt, kommt nicht durch die Fläche.
-- Lagen: Zwei enge Lagen tauschen nicht.
-- Auswahl: Ist Field in einem Wert schlechter, bleibt Fast, auch für die übrigen Teile der Gruppe. Bei einer Ausnahme bleibt
-  Fast.
-- Neu rechnen: bei fehlender oder älterer Zeile, anderem Preset oder Torso und nach einem Fast-Bau durch das Spiel. Sonst
-  nicht. Das Manifest bleibt im heutigen Format lesbar.
-- Fast liefert dieselben Dateien wie vorher.
+| What | Approved | Built |
+|---|---|---|
+| lift by motions together | 0.5 | 0.4 |
+| rigid part below | 6 | 3 |
+| push out to | least height | original height + 0.01 |
+| layers of crossing shapes | outer one lifted | half each |
+| skin beyond the torso's border | none | reference body goes on |
+| weights through the field | to be measured | kept, 186 instead of 451 new skin faces |
+| body preset in check and choice | optional | none, always zeroed |
+| key of the inputs | presets, torsos, armors | armors, converter version |
 
-## Reihenfolge
+## Installing
 
-1. **Messen:** `fitcheck` und die Auswahl, zuerst nur mit Fast.
-2. **Phase 1:** Feld, Abstand, harte Teile, Regler, Gewichte und Grenzprüfung. Gemessen am Referenzsatz: die zehn
-   Rüstungen der Probe (Gotha, Bandit 1st, Hide Scaled 1st, Iron heavy, Monk Robe 1st, Vampire Royal 2, Silver Desire Top,
-   `C_Main`, Orcish, Queen Marika UniBoob), je ein Paar Handschuhe und flache Stiefel, ein mehrteiliges Outfit und die
-   Rüstungen, die der Nutzer nennt.
-3. **Halt:** Field muss Gotha und mindestens sieben der zehn gewinnen. Sonst geht das Ergebnis erst zurück an den Nutzer,
-   ohne weiteren Ausbau. In jedem Fall sieht der Nutzer Zahlen und Bilder.
-4. **Phase 2:** voller Vorab-Lauf in einen eigenen Ordner außerhalb der Modliste, Bericht an den Nutzer.
-5. **Einbau und Spieltest:** nur mit dem Ja des Nutzers und nach Anmeldung bei der Projektleitung.
-
-## Was der Umsetzung überlassen ist
-
-- Aufteilung in Funktionen, Beschleunigung des Felds (Gitter, Abschneiden ferner Stücke), solange das Ergebnis auf 0,001
-  gleich bleibt.
-- Die Knochentabelle der Bewegungen.
-- Die Zahlen der Abschnitte 1 bis 5 sind Startwerte aus der Probe, die der Bewegungen und Lagen sind geschätzt. Bis zum
-  Halt in Schritt 3 dürfen sie am Referenzsatz eingestellt werden. Der Nutzer sieht die Änderungen dort mit Bildern und
-  gibt sie frei.
+Installing into the modlist and testing in game: only with the user's yes and after signing in with the project lead.
