@@ -340,14 +340,11 @@ BoneWeights MixWeights(const BoneWeights& own, const BoneWeights& body, float fo
     return out;
 }
 
-bool TransferWeights(nifly::NifFile& nif, nifly::NiShape* shape, const std::vector<Vector3>& verts, const Assets& a,
-                     std::size_t k) {
+std::vector<BoneWeights> BodyWeights(const std::vector<std::string>& bones, const std::vector<BoneWeights>& own,
+                                     const std::vector<Vector3>& verts, const Assets& a,
+                                     const std::function<std::vector<PointIndex::Hit>(const Vector3&)>& near) {
     const auto& body = a.ube;
-    std::vector<std::string> bones;
-    std::vector<BoneWeights> own;
-    if (body.bones.empty() || body.weights.size() != body.base.size() || verts.size() != shape->GetNumVertices() ||
-        !ReadWeights(nif, shape, bones, own))
-        return false;
+    if (body.bones.empty() || body.weights.size() != body.base.size() || verts.size() != own.size()) return {};
 
     std::set<std::string> bodyBones(body.bones.begin(), body.bones.end());
     bodyBones.insert(a.ref.bones.begin(), a.ref.bones.end());
@@ -359,14 +356,23 @@ bool TransferWeights(nifly::NifFile& nif, nifly::NiShape* shape, const std::vect
     std::vector<BoneWeights> mixed(verts.size());
     for (std::size_t i = 0; i < verts.size(); ++i) {
         std::map<std::string, float> blend;
-        for (const auto& hit : a.ubeIndex.Query(verts[i], k))
+        for (const auto& hit : near(verts[i]))
             for (const auto& [bone, w] : body.weights[hit.index])
                 if (index.contains(body.bones[bone])) blend[body.bones[bone]] += hit.weight * w;
         const float d = a.ubeIndex.NearestDistance(verts[i]);
         const float follow = std::clamp((kWeightFollowFar - d) / (kWeightFollowFar - kWeightFollowNear), 0.0f, 1.0f);
         mixed[i] = MixWeights(own[i], BoneWeights(blend.begin(), blend.end()), follow, isBody);
     }
-    return WriteWeights(nif, shape, bones, mixed);
+    return mixed;
+}
+
+bool TransferWeights(nifly::NifFile& nif, nifly::NiShape* shape, const std::vector<Vector3>& verts, const Assets& a,
+                     std::size_t k) {
+    std::vector<std::string> bones;
+    std::vector<BoneWeights> own;
+    if (!ReadWeights(nif, shape, bones, own)) return false;
+    const auto weights = BodyWeights(bones, own, verts, a, [&](const Vector3& p) { return a.ubeIndex.Query(p, k); });
+    return !weights.empty() && WriteWeights(nif, shape, bones, weights);
 }
 
 bool IsBreastBone(const std::string& bone) { return bone.find("Breast") != std::string::npos; }
@@ -661,8 +667,17 @@ ConvertReport Convert(const Assets& a, const std::filesystem::path& inNif, const
 
     // Step 3b: the armor's body bones move like the UBE body's.
     if (opt.weights) {
-        for (const auto& [shape, verts] : armor)
-            if (TransferWeights(nif, shape, verts, a, opt.k)) report.weighted.push_back(shape->name.get());
+        for (std::size_t s = 0; s < armor.size(); ++s) {
+            const auto& [shape, verts] = armor[s];
+            bool done = false;
+            std::vector<std::string> bones;
+            std::vector<BoneWeights> own;
+            if (opt.field && !opt.field->weights.at(s).empty())
+                done = ReadWeights(nif, shape, bones, own) && WriteWeights(nif, shape, bones, opt.field->weights[s]);
+            else
+                done = TransferWeights(nif, shape, verts, a, opt.k);
+            if (done) report.weighted.push_back(shape->name.get());
+        }
     }
 
     // Step 3c: under a rigid armor the breasts stop swinging, those of the body copy and of every shape over them.

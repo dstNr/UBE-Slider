@@ -319,6 +319,7 @@ namespace UBEComp::Pipeline {
                 options.builtTorso = {BuiltTorso(env, 0), BuiltTorso(env, 1)};
                 options.armorShapes = built;
                 options.gone = p.fast.report.gone;
+                options.foldBreasts = !p.fast.report.folded.empty();
                 options.presets = request->presets;
                 const auto fit = ubeconv::FitField(*env.assets, d.source, options);
                 field.ms = Since(t0);

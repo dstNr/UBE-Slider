@@ -119,6 +119,11 @@ std::vector<std::vector<std::uint32_t>> RigidPieces(const FieldShape& shape) {
 }
 
 namespace {
+    Vector3 Shorter(const Vector3& v, float most) {
+        const float l = v.length();
+        return l > most ? v * (most / l) : v;
+    }
+
     // The rotation that turns the centered points `a` best onto `b` (Horn: the largest eigenvector of a symmetric 4x4
     // matrix as quaternion, by Jacobi rotations). Always a rotation, also for flat, straight or single-point pieces.
     nifly::Matrix3 BestTurn(const std::vector<Vector3>& a, const std::vector<Vector3>& b) {
@@ -521,6 +526,24 @@ std::vector<Vector3> GuardSlider(const FieldGuard& g, const std::vector<Vector3>
     return push;
 }
 
+std::vector<Vector3> GuardPose(const FieldGuard& g, const std::vector<Vector3>& points, const std::vector<Vector3>& outward,
+                               const std::vector<BoneWeights>& weights, const std::vector<Vector3>& skin,
+                               const std::vector<BoneWeights>& skinWeights, const std::vector<nifly::Triangle>& tris,
+                               const FitPose& pose, const std::map<std::string, Vector3>& joints, const std::vector<bool>& gone) {
+    const auto posed = PoseVerts(points, weights, pose, joints);
+    auto out = outward;
+    for (std::size_t i = 0; i < out.size(); ++i) out[i] = Unit(posed.turn[i] * out[i]);
+    auto lift = g.PushOut(posed.verts, HeadSurface(PoseVerts(skin, skinWeights, pose, joints).verts, tris), out, gone,
+                          kFieldSliderRounds, false);
+    for (std::size_t i = 0; i < lift.size(); ++i) {
+        nifly::Matrix3 back;
+        // Where opposite turns blend to almost nothing there is no way back.
+        if (std::abs(posed.turn[i].Determinant()) < 0.1f || !posed.turn[i].Invert(&back)) lift[i] = Vector3();
+        else lift[i] = Shorter(back * lift[i], kFieldLiftMost);
+    }
+    return lift;
+}
+
 FieldFit FitShapes(const Assets& a, const std::vector<FieldShape>& shapes, const std::array<std::vector<Vector3>, 2>& skins,
                    const FieldOptions& opt) {
     const auto tris = UbeTriangles(a);
@@ -585,29 +608,72 @@ FieldFit FitShapes(const Assets& a, const std::vector<FieldShape>& shapes, const
         guard.KeepMorphRigid(rest[1].points, morph);
     });
 
-    // Each preset as a whole: what still comes through lifts the rest shape.
+    // The weights, from the heavy variant for both.
+    FieldFit fit;
+    {
+        const SkinField field(a.ube.base, tris);
+        const auto near = [&](const Vector3& p) {
+            auto hits = field.At(p, kFieldEps);
+            const float most = std::ranges::max(hits, {}, &PointIndex::Hit::weight).weight;
+            std::erase_if(hits, [&](const auto& h) { return h.weight < 1e-3f * most; });  // thousands, for four bones
+            return hits;
+        };
+        std::size_t first = 0;
+        for (const auto& s : shapes) {
+            auto& w = fit.weights.emplace_back(s.weights.size());
+            ParallelFor(w.size(), [&](std::size_t i) {
+                const auto one = BodyWeights(s.bones, {s.weights[i]}, {rest[1].points[first + i]}, a, near);
+                w[i] = one.empty() ? s.weights[i] : one.front();
+            });
+            first += s.from.size();
+        }
+    }
+    // What the poses move: Convert folds the breast weights itself.
+    std::vector<BoneWeights> weights, skinWeights = NamedWeights(a.ube);
+    for (std::size_t s = 0; s < shapes.size(); ++s) {
+        auto w = fit.weights[s].empty() ? shapes[s].weights : fit.weights[s];
+        w.resize(shapes[s].from.size());
+        const bool target = std::ranges::find(shapes[s].bones, kBreastTarget) != shapes[s].bones.end();
+        for (auto& x : w) weights.push_back(opt.foldBreasts ? FoldBreasts(x, kBreastTarget, target) : std::move(x));
+    }
+    if (opt.foldBreasts)
+        for (auto& w : skinWeights) w = FoldBreasts(w, kBreastTarget, true);
+    skinWeights.resize(a.ube.base.size());
+    const auto joints = Joints(a.ube);
+
+    // Each preset as a whole and the poses with it (without one: at rest). What still comes through lifts the rest shape.
+    std::vector<const FitPreset*> states;
+    for (const auto& p : opt.presets) states.push_back(&p);
+    if (states.empty()) states.push_back(nullptr);
     for (std::size_t v = 0; v < 2; ++v) {
         auto& points = rest[v].points;
         const auto start = points;
-        for (const auto& preset : opt.presets) {
+        const auto raise = [&](const std::vector<Vector3>& lift) {
+            for (std::size_t i = 0; i < points.size(); ++i) points[i] = start[i] + Shorter(points[i] + lift[i] - start[i], kFieldLiftMost);
+        };
+        for (const auto* preset : states) {
             auto skin = skins[v];
-            auto worn = points;
-            for (std::size_t k = 0; k < names.size(); ++k) {
-                const auto value = preset.values.find(names[k]);
-                if (value == preset.values.end()) continue;
+            std::vector<Vector3> moves(points.size());
+            for (std::size_t k = 0; preset && k < names.size(); ++k) {
+                const auto value = preset->values.find(names[k]);
+                if (value == preset->values.end()) continue;
                 for (const auto& [i, d] : *sliders[k])
                     if (i < skin.size()) skin[i] += d * value->second;
-                for (std::size_t i = 0; i < worn.size(); ++i) worn[i] += morphs[k][i] * value->second;
+                for (std::size_t i = 0; i < moves.size(); ++i) moves[i] += morphs[k][i] * value->second;
             }
-            const auto push = guard.PushOut(worn, HeadSurface(std::move(skin), tris), rest[v].outward, opt.gone, kFieldSliderRounds, true);
-            for (std::size_t i = 0; i < points.size(); ++i) {
-                const auto lift = points[i] + push[i] - start[i];
-                points[i] = start[i] + lift * std::min(1.0f, kFieldLiftMost / std::max(static_cast<float>(lift.length()), 1e-6f));
-            }
+            const auto worn = [&] {
+                auto w = points;
+                for (std::size_t i = 0; i < w.size(); ++i) w[i] += moves[i];
+                return w;
+            };
+            if (preset) raise(guard.PushOut(worn(), HeadSurface(skin, tris), rest[v].outward, opt.gone, kFieldSliderRounds, true));
+            for (const auto& pose : FitPoses())
+                raise(GuardPose(guard, worn(), rest[v].outward, weights, skin, skinWeights, tris, pose, joints, opt.gone));
         }
+        const auto push = guard.PushOut(points, HeadSurface(skins[v], tris), rest[v].outward, opt.gone, kFieldSliderRounds, true);
+        for (std::size_t i = 0; i < points.size(); ++i) points[i] += push[i];
     }
 
-    FieldFit fit;
     std::size_t first = 0;
     for (const auto& s : shapes) {
         fit.names.push_back(s.name);
@@ -635,6 +701,7 @@ FieldFit FitField(const Assets& a, const std::filesystem::path& inNif, const Fie
         std::string tex;
         nif.GetTextureSlot(s, tex, 0);
         f.shown = !(s->flags & 1) && !tex.empty();
+        if (!ReadWeights(nif, s, f.bones, f.weights)) f.bones.clear(), f.weights.clear();
         shapes.push_back(std::move(f));
     }
     return FitShapes(a, shapes, {SkinUnder(a, opt.builtTorso[0]).base, SkinUnder(a, opt.builtTorso[1]).base}, opt);

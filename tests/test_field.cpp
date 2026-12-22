@@ -332,6 +332,89 @@ TEST(FitShapes_APresetAsAWholeIsClean) {
     for (std::size_t i = 0; i < shell.from.size(); ++i) CHECK(fit.verts[1][0][i].DistanceTo(plain.verts[1][0][i]) < 0.501f);
 }
 
+namespace {
+    // Skin and cloth hang on "Fix" and, beyond x = `from` over a width of 1, on "Turn".
+    std::vector<BoneWeights> Hinge(const std::vector<Vector3>& verts, float from) {
+        std::vector<BoneWeights> w;
+        for (const auto& v : verts) {
+            const float t = std::clamp(v.x - from, 0.0f, 1.0f);
+            w.push_back({{"Fix", 1.0f - t}, {"Turn", t}});
+        }
+        return w;
+    }
+    const std::map<std::string, Vector3> kHinge{{"Turn", Vector3(4, 0, 0)}};
+}
+
+TEST(GuardPose_LiftComesBackToTheRestShape) {
+    const auto flat = Shifted(Skin(0.0f), Vector3(0, 0, 10));  // above the origin: HeadSurface takes the side facing away from it
+    const auto cloth = Shaped("cloth", Shifted(GridMesh(13, 0.5f, [](float, float) { return 0.0f; }), Vector3(1, 1, 10.1f)));
+    const FieldGuard g({cloth}, HeadSurface(flat.verts, flat.tris));
+    const auto skinWeights = Hinge(flat.verts, 3.5f), weights = Hinge(cloth.from, 4.2f);  // the cloth turns later than the skin
+    const FitPose pose{"up", {{{"Turn"}, "Turn", Vector3(0, 1, 0), -30.0f}}, {}};
+    const std::map<std::string, Vector3> hinge{{"Turn", Vector3(4, 0, 10)}};
+    const HeadSurface up(PoseVerts(flat.verts, skinWeights, pose, hinge).verts, flat.tris);
+    const auto through = [&](const std::vector<Vector3>& points) { return Through(cloth, PoseVerts(points, weights, pose, hinge).verts, up); };
+    const int before = through(cloth.from);
+    CHECK(before > 0);
+    const auto lift = GuardPose(g, cloth.from, Up(cloth.from.size()), weights, flat.verts, skinWeights, flat.tris, pose, hinge, {});
+    CHECK(through(Add(cloth.from, lift)) == 0);
+}
+
+TEST(GuardPose_NeverLiftsMoreThanHalfAUnit) {
+    const auto flat = Skin(0.0f);
+    const auto cloth = Shaped("cloth", Cloth(0.1f));
+    const FieldGuard g({cloth}, HeadSurface(flat.verts, flat.tris));
+    const std::vector<BoneWeights> moved(flat.verts.size(), {{"Soft", 1.0f}}), still(cloth.from.size(), {{"Fix", 1.0f}});
+    const FitPose pose{"soft", {}, {{{"Soft"}, Vector3(0, 0, 2)}}};
+    float most = 0.0f;
+    for (const auto& d : GuardPose(g, cloth.from, Up(cloth.from.size()), still, flat.verts, moved, flat.tris, pose, {}, {}))
+        most = std::max(most, static_cast<float>(d.length()));
+    CHECK(most > 0.4f && most < 0.501f);
+}
+
+TEST(GuardPose_SingularTurnIsSkipped) {
+    const auto flat = Skin(0.0f);
+    const auto cloth = Shaped("cloth", Cloth(0.1f));
+    const FieldGuard g({cloth}, HeadSurface(flat.verts, flat.tris));
+    // Half a turn on one of two bones: the blend squashes the points onto the axis.
+    const std::vector<BoneWeights> half(cloth.from.size(), {{"Fix", 0.5f}, {"Turn", 0.5f}}), still(flat.verts.size(), {{"Fix", 1.0f}});
+    const FitPose pose{"flip", {{{"Turn"}, "Turn", Vector3(0, 1, 0), 180.0f}}, {}};
+    for (const auto& d : GuardPose(g, cloth.from, Up(cloth.from.size()), half, flat.verts, still, flat.tris, pose, kHinge, {}))
+        CHECK(std::isfinite(d.x + d.y + d.z) && d.length() < 0.501f);
+}
+
+TEST(FitShapes_UnweightedShapeAndDuplicateNames) {
+    auto a = BallWithSliders(0.2f);
+    a.ube.bones = {"NPC Pelvis [Pelv]"};
+    a.ube.globalToBone.resize(1);
+    a.ube.weights.assign(a.ube.base.size(), {{0, 1.0f}});
+    auto inner = Shaped("same", SphereMesh(5.3f, 24, 32)), outer = Shaped("same", SphereMesh(5.6f, 12, 16));
+    outer.bones = {"NPC Pelvis [Pelv]"};
+    outer.weights.assign(outer.from.size(), {{"NPC Pelvis [Pelv]", 1.0f}});
+    const auto fit = FitShapes(a, {inner, outer}, {a.ube.base, a.ube.base}, {});
+    CHECK(fit.verts[1].at(0).size() == inner.from.size() && fit.verts[1].at(1).size() == outer.from.size());
+    CHECK_NEAR(fit.verts[1][0][0].z, 5.3f, 0.1f);
+    CHECK_NEAR(fit.verts[1][1][0].z, 5.6f, 0.1f);
+    CHECK(fit.weights.at(0).empty());
+    CHECK(fit.weights.at(1).size() == outer.from.size());
+}
+
+TEST(BodyWeights_KeepForeignBonesAndFour) {
+    auto a = Balls([](const Vector3&) { return Vector3(); });
+    a.ube.bones = {"B0", "B1", "B2", "B3", "B4", "B5"};
+    for (std::size_t i = 0; i < a.ube.base.size(); ++i) a.ube.weights.push_back({{static_cast<std::uint16_t>(i % 6), 1.0f}});
+    const SkinField field(a.ube.base, a.torso.tris);
+    const std::vector<Vector3> verts{Vector3(0, 5.2f, 0)};
+    const std::vector<std::string> bones{"B0", "B1", "B2", "B3", "B4", "B5", "Skirt"};
+    const auto near = [&](const Vector3& p) { return field.At(p, kFieldEps); };
+    const auto w = BodyWeights(bones, {{{"Skirt", 0.4f}, {"B0", 0.6f}}}, verts, Assets{.torso = a.torso, .ube = a.ube, .ubeIndex = PointIndex(a.ube.base)}, near).at(0);
+    CHECK(w.size() == 4);
+    float sum = 0.0f, skirt = 0.0f;
+    for (const auto& [b, x] : w) sum += x, skirt += b == "Skirt" ? x : 0.0f;
+    CHECK_NEAR(sum, 1.0f, 1e-3f);
+    CHECK(skirt >= 0.4f);
+}
+
 TEST(Integration_FitField_ShlhCuirass) {
     const char* root = std::getenv("UBECOMP_TESTDATA");
     if (!root) {

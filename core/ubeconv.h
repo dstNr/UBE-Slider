@@ -270,6 +270,11 @@ inline constexpr float kWeightFollowFar = 6.0f;   // ... fading to none at this 
 // or its name is not unique (nifly addresses weights by name).
 bool TransferWeights(nifly::NifFile& nif, nifly::NiShape* shape, const std::vector<Vector3>& verts, const Assets& assets,
                      std::size_t k);
+// The weights TransferWeights gives, for a shape with `bones` and its `own` weights; `near` picks the UBE body vertices a
+// point follows. Empty if the body has no weights or `own` does not fit `verts`.
+std::vector<BoneWeights> BodyWeights(const std::vector<std::string>& bones, const std::vector<BoneWeights>& own,
+                                     const std::vector<Vector3>& verts, const Assets& assets,
+                                     const std::function<std::vector<PointIndex::Hit>(const Vector3&)>& near);
 
 // A rigid armor (3BA's "No Armor Physics"): visible shapes without breast bones in the original lie over most of the
 // UBE breasts (kRigidCoverShare of the body copy's vertices weighted at least kBreastCore to them are within

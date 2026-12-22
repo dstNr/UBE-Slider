@@ -26,7 +26,7 @@ inline constexpr float kFieldTarget = 0.06f;      // ... to here
 inline constexpr float kFieldSpread = 0.8f;       // Gaussian radius of a push
 inline constexpr int kFieldRestRounds = 12;
 inline constexpr float kFieldSliderEps = 0.6f;    // softening radius of the field that carries the sliders over
-inline constexpr int kFieldSliderRounds = 5;      // per slider and per preset
+inline constexpr int kFieldSliderRounds = 5;      // per slider, preset and pose
 inline constexpr float kFieldMorphLeast = 0.001f; // shorter morph offsets are dropped
 inline constexpr float kFieldLiftMost = 0.5f;     // presets and poses together lift the rest shape at most this far
 inline constexpr float kFieldRigidSize = 3.0f;    // a loose piece with a smaller bounding box diagonal is rigid; at 6 the buckles and
@@ -61,6 +61,8 @@ struct FieldShape {
     std::vector<Vector3> from;  // global, on the 3BA body
     std::vector<nifly::Triangle> tris;
     bool shown = true;  // false (hidden, or an SMP collision mesh): goes along, is not checked
+    std::vector<std::string> bones;    // ReadWeights; empty: stays put in the poses
+    std::vector<BoneWeights> weights;
 };
 
 // The height over the UBE skin a point should get that had `original` over 3BA's.
@@ -125,16 +127,25 @@ std::vector<Vector3> GuardSlider(const FieldGuard& g, const std::vector<Vector3>
                                  const std::vector<Vector3>& skin, const std::vector<nifly::Triangle>& tris,
                                  const SparseDiff& slider, const std::vector<bool>& gone);
 
+// The lift of each point at rest, at most kFieldLiftMost, that keeps the skin under the armor in a pose. The push happens
+// in the pose and is turned back.
+std::vector<Vector3> GuardPose(const FieldGuard& g, const std::vector<Vector3>& points, const std::vector<Vector3>& outward,
+                               const std::vector<BoneWeights>& weights, const std::vector<Vector3>& skin,
+                               const std::vector<BoneWeights>& skinWeights, const std::vector<nifly::Triangle>& tris,
+                               const FitPose& pose, const std::map<std::string, Vector3>& joints, const std::vector<bool>& gone);
+
 // A finished fit for Convert (ConvertOptions::field), per armor shape in nif order (KeptArmorShapes).
 struct FieldFit {
     std::vector<std::string> names;
     std::array<std::vector<std::vector<Vector3>>, 2> verts;  // [weight variant][shape], global
     std::vector<std::map<std::string, SparseDiff>> morphs;     // [shape], slider -> global offsets, for both variants
+    std::vector<std::vector<BoneWeights>> weights;             // [shape]; empty: Convert's own (TransferWeights)
 };
 struct FieldOptions {
     std::array<std::filesystem::path, 2> builtTorso;  // _0, _1; like ConvertOptions::builtTorso
     std::vector<std::string> armorShapes;             // like ConvertOptions::armorShapes
     std::vector<bool> gone;                           // ConvertReport::gone of the usual conversion
+    bool foldBreasts = false;                         // the usual conversion made the breasts rigid (FoldBreastWeights)
     std::vector<FitPreset> presets;                   // to look good with, each as a whole
 };
 FieldFit FitField(const Assets& a, const std::filesystem::path& inNif, const FieldOptions& opt);
