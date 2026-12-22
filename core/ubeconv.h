@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -113,6 +114,8 @@ public:
     float NearestDistance(const Vector3& p) const;
     // Indices of the k nearest points, nearest first, unweighted (an exact hit is simply the first).
     std::vector<std::uint32_t> Nearest(const Vector3& p, std::size_t k) const;
+    // The same into `out`, as many as fit; how many there are.
+    std::size_t Nearest(const Vector3& p, std::span<std::uint32_t> out, std::span<float> squaredDistances) const;
     const std::vector<Vector3>& Points() const;
 
 private:
@@ -364,6 +367,8 @@ class HeadSurface {
 public:
     // Throws std::invalid_argument if there are no vertices or triangles, or a triangle index is out of range.
     HeadSurface(std::vector<Vector3> verts, const std::vector<nifly::Triangle>& tris);
+    // `like` with its vertices elsewhere: same triangles, much cheaper. Throws on another vertex count.
+    HeadSurface(std::vector<Vector3> verts, const HeadSurface& like);
     // Signed distance from p to its closest surface point, positive outside; `normal` receives the outward
     // (interpolated vertex) normal there. Searches the triangles around the 8 nearest vertices. NaN if that point
     // lies on an open edge (neck, eye and mouth holes): there the sign is unreliable.
@@ -374,18 +379,24 @@ public:
     // p's closest surface point among those whose normal faces like `normal` (dot at least minDot), searched around
     // the k nearest vertices; Bind's point if none does. Keeps an upper lip off the lower lip of another head.
     HeadBinding BindFacing(const Vector3& p, const Vector3& normal, float minDot, std::size_t k) const;
-    const std::vector<nifly::Triangle>& Triangles() const { return tris_; }
+    const std::vector<nifly::Triangle>& Triangles() const { return mesh_->tris; }
     const std::vector<Vector3>& Points() const { return index_.Points(); }
 
 private:
     // The closest surface point: triangle, weights, distance; `open` if it lies on an open edge.
     void Closest(const Vector3& p, std::uint32_t& tri, std::array<float, 3>& w, float& distance, bool& open) const;
 
+    void FindNormals();
+
+    // What does not depend on where the vertices are.
+    struct Mesh {
+        std::vector<nifly::Triangle> tris;
+        std::vector<std::uint32_t> first, incident;  // the triangles of vertex i: incident[first[i]] up to first[i + 1]
+        std::vector<bool> open;                      // per vertex: on an edge of only one triangle
+    };
     PointIndex index_;
-    std::vector<nifly::Triangle> tris_;
-    std::vector<std::vector<std::uint32_t>> incident_;  // per vertex: its triangles
-    std::vector<Vector3> normals_;                     // per vertex, outward
-    std::vector<bool> open_;                           // per vertex: on an edge of only one triangle
+    std::shared_ptr<const Mesh> mesh_;
+    std::vector<Vector3> normals_;  // per vertex, outward
 };
 // The offset along the UBE head's normal that puts p `height` above the UBE head, `height` being p's height over
 // the vanilla head in its part's nif. Times a fade over |height|: 1 up to fadeStart, linear to 0 at fadeEnd.

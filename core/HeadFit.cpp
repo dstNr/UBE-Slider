@@ -43,32 +43,46 @@ namespace {
     }
 }  // namespace
 
-HeadSurface::HeadSurface(std::vector<Vector3> verts, const std::vector<nifly::Triangle>& tris)
-    : index_(std::move(verts)), tris_(tris) {
-    const auto& v = index_.Points();
-    if (v.empty() || tris_.empty()) throw std::invalid_argument("HeadSurface: empty mesh");
-    incident_.resize(v.size());
-    normals_.resize(v.size());
-    float volume = 0.0f;
-    for (std::uint32_t t = 0; t < tris_.size(); ++t) {
-        const auto& tri = tris_[t];
-        if (tri.p1 >= v.size() || tri.p2 >= v.size() || tri.p3 >= v.size()) throw std::invalid_argument("HeadSurface: bad triangle");
-        const auto n = (v[tri.p2] - v[tri.p1]).cross(v[tri.p3] - v[tri.p1]);  // area weighted
-        volume += v[tri.p1].dot(v[tri.p2].cross(v[tri.p3]));
-        for (const auto i : {tri.p1, tri.p2, tri.p3}) {
-            incident_[i].push_back(t);
-            normals_[i] += n;
-        }
-    }
+HeadSurface::HeadSurface(std::vector<Vector3> verts, const std::vector<nifly::Triangle>& tris) : index_(std::move(verts)) {
+    const auto n = index_.Points().size();
+    if (n == 0 || tris.empty()) throw std::invalid_argument("HeadSurface: empty mesh");
+    auto mesh = std::make_shared<Mesh>();
+    mesh->tris = tris;
+    mesh->first.resize(n + 1);
     std::map<std::pair<std::uint32_t, std::uint32_t>, int> edges;
-    for (const auto& tri : tris_) {
+    for (const auto& tri : tris) {
+        if (tri.p1 >= n || tri.p2 >= n || tri.p3 >= n) throw std::invalid_argument("HeadSurface: bad triangle");
+        for (const auto i : {tri.p1, tri.p2, tri.p3}) ++mesh->first[i + 1];
         for (auto [a, b] : {std::pair{tri.p1, tri.p2}, std::pair{tri.p2, tri.p3}, std::pair{tri.p3, tri.p1}}) {
             ++edges[std::minmax<std::uint32_t>(a, b)];
         }
     }
-    open_.resize(v.size());
+    for (std::size_t i = 0; i < n; ++i) mesh->first[i + 1] += mesh->first[i];
+    mesh->incident.resize(mesh->first.back());
+    auto at = mesh->first;
+    for (std::uint32_t t = 0; t < tris.size(); ++t)
+        for (const auto i : {tris[t].p1, tris[t].p2, tris[t].p3}) mesh->incident[at[i]++] = t;
+    mesh->open.resize(n);
     for (const auto& [e, uses] : edges) {
-        if (uses == 1) open_[e.first] = open_[e.second] = true;
+        if (uses == 1) mesh->open[e.first] = mesh->open[e.second] = true;
+    }
+    mesh_ = std::move(mesh);
+    FindNormals();
+}
+
+HeadSurface::HeadSurface(std::vector<Vector3> verts, const HeadSurface& like) : index_(std::move(verts)), mesh_(like.mesh_) {
+    if (index_.Points().size() != like.index_.Points().size()) throw std::invalid_argument("HeadSurface: another vertex count");
+    FindNormals();
+}
+
+void HeadSurface::FindNormals() {
+    const auto& v = index_.Points();
+    normals_.resize(v.size());
+    float volume = 0.0f;
+    for (const auto& tri : mesh_->tris) {
+        const auto n = (v[tri.p2] - v[tri.p1]).cross(v[tri.p3] - v[tri.p1]);  // area weighted
+        volume += v[tri.p1].dot(v[tri.p2].cross(v[tri.p3]));
+        for (const auto i : {tri.p1, tri.p2, tri.p3}) normals_[i] += n;
     }
     const float sign = volume < 0.0f ? -1.0f : 1.0f;
     for (auto& n : normals_) {
@@ -81,9 +95,16 @@ void HeadSurface::Closest(const Vector3& p, std::uint32_t& tri, std::array<float
     const auto& v = index_.Points();
     distance = std::numeric_limits<float>::max();
     open = false;
-    for (const auto i : index_.Nearest(p, 8)) {
-        for (const auto t : incident_[i]) {
-            const auto& f = tris_[t];
+    std::array<std::uint32_t, 8> near;
+    std::array<float, 8> d2;
+    const auto found = index_.Nearest(p, near, d2);
+    for (std::size_t n = 0; n < found; ++n) {
+        for (auto k = mesh_->first[near[n]]; k < mesh_->first[near[n] + 1]; ++k) {
+            const auto t = mesh_->incident[k];
+            const auto& f = mesh_->tris[t];
+            bool seen = false;  // came with a nearer vertex
+            for (std::size_t m = 0; m < n; ++m) seen |= near[m] == f.p1 || near[m] == f.p2 || near[m] == f.p3;
+            if (seen) continue;
             const auto b = ClosestOnTriangle(p, v[f.p1], v[f.p2], v[f.p3]);
             const float d = (v[f.p1] * b[0] + v[f.p2] * b[1] + v[f.p3] * b[2]).DistanceTo(p);
             if (d < distance) {
@@ -91,8 +112,8 @@ void HeadSurface::Closest(const Vector3& p, std::uint32_t& tri, std::array<float
                 tri = t;
                 w = b;
                 // On an edge or a corner (a zero weight) whose vertices are all open.
-                open = (b[0] == 0 || b[1] == 0 || b[2] == 0) && (b[0] == 0 || open_[f.p1]) &&
-                       (b[1] == 0 || open_[f.p2]) && (b[2] == 0 || open_[f.p3]);
+                open = (b[0] == 0 || b[1] == 0 || b[2] == 0) && (b[0] == 0 || mesh_->open[f.p1]) &&
+                       (b[1] == 0 || mesh_->open[f.p2]) && (b[2] == 0 || mesh_->open[f.p3]);
             }
         }
     }
@@ -105,7 +126,7 @@ float HeadSurface::Height(const Vector3& p, Vector3* normal) const {
     float best = 0.0f;
     bool open = false;
     Closest(p, t, w, best, open);
-    const auto& f = tris_[t];
+    const auto& f = mesh_->tris[t];
     const auto point = v[f.p1] * w[0] + v[f.p2] * w[1] + v[f.p3] * w[2];
     auto n = normals_[f.p1] * w[0] + normals_[f.p2] * w[1] + normals_[f.p3] * w[2];
     n.Normalize();
@@ -135,8 +156,9 @@ HeadBinding HeadSurface::BindFacing(const Vector3& p, const Vector3& normal, flo
     HeadBinding b;
     float best = std::numeric_limits<float>::max();
     for (const auto i : index_.Nearest(p, k)) {
-        for (const auto t : incident_[i]) {
-            const auto& f = tris_[t];
+        for (auto j = mesh_->first[i]; j < mesh_->first[i + 1]; ++j) {
+            const auto t = mesh_->incident[j];
+            const auto& f = mesh_->tris[t];
             const auto w = ClosestOnTriangle(p, v[f.p1], v[f.p2], v[f.p3]);
             auto n = normals_[f.p1] * w[0] + normals_[f.p2] * w[1] + normals_[f.p3] * w[2];
             n.Normalize();

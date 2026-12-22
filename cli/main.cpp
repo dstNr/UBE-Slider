@@ -23,6 +23,7 @@ using namespace ubeconv;
 
 int DryRun(int argc, char** argv);  // dryrun.cpp
 int Prebuild(int argc, char** argv);  // prebuild.cpp
+void UseAllCores();  // prebuild.cpp: Windows else keeps programs without a window on the efficiency cores
 int Morphs(int argc, char** argv);  // morphs.cpp
 int FitCheck(int argc, char** argv);  // fitcheck.cpp
 
@@ -878,6 +879,7 @@ namespace {
 
 int main(int argc, char** argv) {
     if (argc < 2) return Usage();
+    UseAllCores();
     try {
         const auto args = Parse(argc, argv);
         const std::string cmd = argv[1];

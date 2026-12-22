@@ -26,7 +26,6 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -129,8 +128,6 @@ namespace {
         std::string inputs;  // Logic::InputsKey
         bool current = false;
     };
-    // Outfits converted at once. Each uses several threads itself, but not all the time.
-    constexpr int kSideBySide = 3;
 
     const Logic::ManifestEntry* Find(const std::vector<Logic::ManifestEntry>& list, const std::string& output) {
         const auto it = std::ranges::find(list, output, &Logic::ManifestEntry::output);
@@ -177,6 +174,11 @@ std::vector<std::string> ReadMeshList(const fs::path& file) {
         if (!line.empty() && !line.starts_with('#')) out.push_back(Logic::NormalizeMeshPath(line));
     }
     return out;
+}
+
+void UseAllCores() {
+    PROCESS_POWER_THROTTLING_STATE power{PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED, 0};
+    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &power, sizeof(power));
 }
 
 int Prebuild(int argc, char** argv) {
@@ -237,7 +239,7 @@ int Prebuild(int argc, char** argv) {
     const auto meshes = out / "meshes";
     const auto gen = meshes / "!UBEGen";
     if (const auto n = Pipeline::RemoveLeftovers(gen)) std::printf("removed %zu leftover .tmp files\n", n);
-    SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);  // takes minutes to hours: the PC stays usable
+    SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);  // takes a while: other programs go first
     if (chooses && request.presets.empty())
         std::printf("prebuild: no --preset given: the fits are compared on the zeroed body only, not on your character's shape\n");
 
@@ -351,7 +353,7 @@ int Prebuild(int argc, char** argv) {
         if (!o.current) todo += o.pieces.size(), ++stale;
     std::printf("%zu armors to check, %zu to convert in %zu %s\n", tasks.size(), todo, stale, chooses ? "outfits" : "steps");
 
-    // 8. Convert, a few outfits side by side.
+    // 8. Convert, many side by side.
     fs::create_directories(out);
     std::ofstream csv(out / "prebuild.csv", std::ios::trunc);
     csv << "mesh,outfit,outcome,fit,reason,mod,set,shapes,bodiesReplaced,ms,detail";
@@ -427,38 +429,56 @@ int Prebuild(int argc, char** argv) {
         csv.flush();
         std::fflush(stdout);
     };
-    std::atomic<std::size_t> next = 0;
+    // Armor by armor, many at once: one alone keeps only a few cores busy. The last piece of an outfit publishes it.
+    struct Piece {
+        std::size_t outfit = 0, piece = 0;
+    };
+    struct Waiting {
+        std::vector<Pipeline::Prepared> ready;
+        std::atomic<std::size_t> left = 0;
+        std::mutex lock;
+        std::string error;
+    };
+    std::vector<Piece> work;
+    std::vector<Waiting> waiting(outfits.size());
+    for (std::size_t n = 0; n < outfits.size(); ++n) {
+        if (outfits[n].current) continue;
+        waiting[n].ready.resize(outfits[n].pieces.size());
+        waiting[n].left = outfits[n].pieces.size();
+        for (std::size_t i = 0; i < outfits[n].pieces.size(); ++i) work.push_back({n, i});
+    }
     std::atomic<bool> stopped = false;
-    const auto work = [&] {
-        for (std::size_t n; !stopped && (n = next++) < outfits.size();) {
-            const auto& o = outfits[n];
-            if (o.current) continue;
-            if (SkyrimRunning()) {
-                stopped = true;
-                break;
-            }
-            std::vector<Pipeline::Result> results;
-            try {
-                std::vector<Pipeline::Prepared> outfit;
-                for (const auto& d : o.pieces) outfit.push_back(Pipeline::Prepare(env, d, chooses ? &request : nullptr));
-                results = Pipeline::PublishOutfit(env, std::move(outfit));
-                if (!chooses) results.front().choice.clear();
-            } catch (const std::exception& e) {
-                // Environmental (disk full, folder locked): nothing recorded, the next run tries again.
-                results.clear();
-                for (const auto& d : o.pieces) {
-                    results.push_back(d.result);
-                    if (!d.done) results.back().outcome = Pipeline::Outcome::PublishFailed, results.back().detail += e.what();
-                }
-            }
-            record(o, std::move(results));
+    const auto convert = [&](std::size_t k) {
+        if (stopped) return;
+        if (SkyrimRunning()) {
+            stopped = true;
+            return;
         }
+        const auto& o = outfits[work[k].outfit];
+        auto& w = waiting[work[k].outfit];
+        try {
+            w.ready[work[k].piece] = Pipeline::Prepare(env, o.pieces[work[k].piece], chooses ? &request : nullptr);
+        } catch (const std::exception& e) {
+            const std::scoped_lock lock(w.lock);
+            w.error = e.what();
+        }
+        if (--w.left) return;
+        std::vector<Pipeline::Result> results;
+        if (w.error.empty()) {
+            results = Pipeline::PublishOutfit(env, std::move(w.ready));
+            if (!chooses) results.front().choice.clear();
+        } else {
+            // Environmental (disk full, folder locked): nothing recorded, the next run tries again.
+            for (const auto& d : o.pieces) {
+                results.push_back(d.result);
+                if (!d.done) results.back().outcome = Pipeline::Outcome::PublishFailed, results.back().detail += w.error;
+            }
+        }
+        record(o, std::move(results));
     };
     std::fflush(stdout);
-    {
-        std::vector<std::jthread> pool;
-        for (int i = 0; i < kSideBySide; ++i) pool.emplace_back(work);
-    }
+    ubeconv::ParallelFor(work.size(), convert);
+    Pipeline::RemoveLeftovers(gen);
 
     // 9. Summary.
     std::printf("\nsummary\n");

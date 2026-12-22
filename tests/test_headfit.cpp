@@ -354,3 +354,37 @@ TEST(FitLashes_MapsEachSideOntoTheReferenceBox) {
     const auto none = FitLashes(lashes, {Vector3(2, 0, 0)});  // no reference on the x < 0 side
     CHECK(none[2].x == 0.0f && none[2].y == 0.0f && none[2].z == 0.0f);
 }
+
+// Poses and sliders move the same body many times: the shortcut must answer like a surface built from scratch.
+TEST(HeadSurface_MovedLikeAnotherEqualsAFreshOne) {
+    std::vector<ubeconv::Vector3> a, b;
+    std::vector<nifly::Triangle> tris;
+    for (int y = 0; y < 6; ++y)
+        for (int x = 0; x < 6; ++x) {
+            a.emplace_back(static_cast<float>(x), static_cast<float>(y), 10.0f);
+            b.emplace_back(x * 1.1f, static_cast<float>(y), 10.0f + 0.3f * std::sin(x * 1.3f + y));
+            if (x == 5 || y == 5) continue;
+            const auto i = static_cast<std::uint16_t>(y * 6 + x);
+            tris.emplace_back(i, static_cast<std::uint16_t>(i + 1), static_cast<std::uint16_t>(i + 7));
+            tris.emplace_back(i, static_cast<std::uint16_t>(i + 7), static_cast<std::uint16_t>(i + 6));
+        }
+    const ubeconv::HeadSurface first(a, tris), fresh(b, tris), moved(b, first);
+    int border = 0;
+    for (float x = -0.5f; x < 6.0f; x += 0.37f)
+        for (float y = -0.5f; y < 6.0f; y += 0.41f) {
+            const ubeconv::Vector3 p{x, y, 10.4f};
+            const float h = fresh.Height(p), m = moved.Height(p);
+            CHECK(std::isnan(h) ? std::isnan(m) : h == m);
+            border += std::isnan(h);
+            CHECK(fresh.Bind(p, 1.0f, 2.0f).tri == moved.Bind(p, 1.0f, 2.0f).tri);
+        }
+    CHECK(border > 0);
+    bool threw = false;
+    try {
+        a.pop_back();
+        const ubeconv::HeadSurface bad(a, first);
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    CHECK(threw);
+}

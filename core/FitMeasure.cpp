@@ -15,29 +15,36 @@
 namespace ubeconv {
 
 void ParallelFor(std::size_t n, const std::function<void(std::size_t)>& f) {
-    thread_local bool inside = false;
-    const auto cores = std::max(1u, std::thread::hardware_concurrency());
-    const auto threads = std::min<std::size_t>(n, std::max(1u, cores * 3 / 4));  // the PC stays usable
-    if (inside || threads <= 1) {
-        for (std::size_t i = 0; i < n; ++i) f(i);
-        return;
-    }
+    // Threads that could still work, one per core over all calls: loops inside loops, or many armors at once, share them.
+    static std::atomic<int> idle = static_cast<int>(std::max(1u, std::thread::hardware_concurrency())) - 1;
     std::atomic<std::size_t> next = 0;
     std::exception_ptr error;
     std::mutex lock;
-    const auto work = [&] {
-        inside = true;
+    const auto one = [&](std::size_t i) {
         try {
-            for (std::size_t i; (i = next++) < n;) f(i);
+            f(i);
         } catch (...) {
-            next = n;
             const std::lock_guard g(lock);
             if (!error) error = std::current_exception();
+            next = n;
         }
     };
     {
         std::vector<std::jthread> pool;
-        for (std::size_t t = 0; t < threads; ++t) pool.emplace_back(work);
+        for (std::size_t i; (i = next++) < n;) {
+            // Also in the middle of a long loop: other calls may have finished meanwhile.
+            while (next < n && idle > 0) {
+                if (idle.fetch_sub(1) <= 0) {
+                    ++idle;
+                    break;
+                }
+                pool.emplace_back([&] {
+                    for (std::size_t k; (k = next++) < n;) one(k);
+                    ++idle;
+                });
+            }
+            one(i);
+        }
     }
     if (error) std::rethrow_exception(error);
 }
@@ -409,10 +416,10 @@ FitScore MeasureFit(const Assets& a, const std::filesystem::path& source, const 
         std::vector<FitMesh> armor;
         HeadSurface skin;
     };
-    const auto state = [&](nifly::NifFile& nif, const Side& side, const FitPreset* preset, const FitPose* pose) {
+    const auto state = [&](nifly::NifFile& nif, const Side& side, const FitPreset* preset, const FitPose* pose, const HeadSurface* like) {
         FitMesh skin;
         for (const auto& p : side.skin) Append(skin, Shaped(nif, p, preset, pose, joints), p.mesh.tris);
-        State s{{}, HeadSurface(std::move(skin.verts), skin.tris)};
+        State s{{}, like ? HeadSurface(std::move(skin.verts), *like) : HeadSurface(std::move(skin.verts), skin.tris)};
         for (const auto& p : side.armor) s.armor.push_back({p.mesh.name, Shaped(nif, p, preset, pose, joints), p.mesh.tris});
         return s;
     };
@@ -422,7 +429,7 @@ FitScore MeasureFit(const Assets& a, const std::filesystem::path& source, const 
         for (const auto& m : s.armor) f.push_back(SkinThrough(m, s.skin));
         return f;
     };
-    const auto rest0 = state(was, from, nullptr, nullptr), rest1 = state(is, to, nullptr, nullptr);
+    const auto rest0 = state(was, from, nullptr, nullptr, nullptr), rest1 = state(is, to, nullptr, nullptr, nullptr);
     const auto shown = through(rest0);
     const auto fresh = [&](const State& s, const Faces* alsoShown) {
         const auto now = through(s);
@@ -458,19 +465,19 @@ FitScore MeasureFit(const Assets& a, const std::filesystem::path& source, const 
 
     std::map<std::string, Faces> posed;
     if (torso)
-        for (const auto& pose : FitPoses()) posed[pose.name] = through(state(was, from, nullptr, &pose));
+        for (const auto& pose : FitPoses()) posed[pose.name] = through(state(was, from, nullptr, &pose, &rest0.skin));
     std::vector<const FitPreset*> shapesOf;
     for (const auto& p : presets) shapesOf.push_back(&p);
     if (shapesOf.empty()) shapesOf.push_back(nullptr);
     for (const auto* preset : shapesOf) {
         FitScore s;
         if (preset) {
-            const auto worn = state(is, to, preset, nullptr);
+            const auto worn = state(is, to, preset, nullptr, &rest1.skin);
             s.newSkin["preset"] = fresh(worn, nullptr);
             edges(worn, s, 1);
         }
         for (const auto& pose : FitPoses())
-            s.newSkin[pose.name] = fresh(state(is, to, preset, &pose), torso ? &posed.at(pose.name) : nullptr);
+            s.newSkin[pose.name] = fresh(state(is, to, preset, &pose, &rest1.skin), torso ? &posed.at(pose.name) : nullptr);
         score = Worse(score, s);
     }
     return score;

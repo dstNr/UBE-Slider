@@ -45,14 +45,23 @@ public:
     Vector3 Outward(const Vector3& p, float eps) const;
 
 private:
-    void Weigh(const Vector3& p, float eps, std::vector<float>& w) const;
+    // Weights of the sources [first, last) into w[0] and on.
+    void Weigh(const Vector3& p, float eps, std::size_t first, std::size_t last, std::vector<float>& w) const;
 
     struct Source {
         std::array<std::uint32_t, 3> verts;
         std::array<float, 3> part;
     };
+    // Sources close together, so that skin far away costs one look each instead of thousands.
+    struct Cell {
+        std::size_t first = 0, last = 0;
+        Vector3 lo, hi, center;  // bounds; the mean place, weighted by area
+        Vector3 normals;         // sum of normal * area
+        float most = 0.0f;       // the largest skin area one of its vertices stands for
+    };
     std::size_t verts_;
-    std::vector<Source> from_;
+    std::vector<Cell> cells_;
+    std::vector<Source> from_;  // cell by cell
     std::vector<float> x_, y_, z_, area_;  // per source, apart so the compiler can vectorize
     std::vector<Vector3> normal_;
 };
@@ -131,14 +140,13 @@ private:
 // the correction would let skin through at -1, it is taken back. `under`: FieldGuard::Under at rest.
 std::vector<Vector3> GuardSlider(const FieldGuard& g, const std::vector<Vector3>& points, const std::vector<Vector3>& outward,
                                  const std::vector<std::uint32_t>& under, const std::vector<Vector3>& morph,
-                                 const std::vector<Vector3>& skin, const std::vector<nifly::Triangle>& tris,
-                                 const SparseDiff& slider, const std::vector<bool>& gone);
+                                 const HeadSurface& skin, const SparseDiff& slider, const std::vector<bool>& gone);
 
 // The lift of each point at rest, at most kFieldLiftMost, that keeps the skin under the armor in a pose. The push happens
 // in the pose and is turned back.
 std::vector<Vector3> GuardPose(const FieldGuard& g, const std::vector<Vector3>& points, const std::vector<Vector3>& outward,
-                               const std::vector<BoneWeights>& weights, const std::vector<Vector3>& skin,
-                               const std::vector<BoneWeights>& skinWeights, const std::vector<nifly::Triangle>& tris,
+                               const std::vector<BoneWeights>& weights, const HeadSurface& skin,
+                               const std::vector<BoneWeights>& skinWeights,
                                const FitPose& pose, const std::map<std::string, Vector3>& joints, const std::vector<bool>& gone);
 
 // A finished fit for Convert (ConvertOptions::field), per armor shape in nif order (KeptArmorShapes).

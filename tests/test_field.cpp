@@ -104,6 +104,44 @@ TEST(SkinField_MissingSliderEntriesCountAsZero) {
     CHECK_NEAR(Blend(f.At(Vector3(0, 0, 0), 1.0f), moves).x, -0.25f, 0.02f);
 }
 
+// Cells far away are left out or taken as one place: the plain sum over all of the skin, to 0.001.
+TEST(SkinField_CellsAnswerLikeThePlainSum) {
+    const auto ball = SphereMesh(30.0f, 90, 120);
+    const SkinField f(ball.verts, ball.tris);
+    const auto wave = [](const Vector3& v) { return Vector3(std::sin(v.x * 0.3f), std::cos(v.y * 0.2f), v.z * 0.05f); };
+    SparseDiff moves;
+    for (std::uint32_t i = 0; i < ball.verts.size(); ++i) moves[i] = wave(ball.verts[i]);
+    for (const Vector3 p : {Vector3(0, 30.2f, 0), Vector3(17, 17, 18.5f), Vector3(29, 1, 2), Vector3(0, 0, 36), Vector3(-33, 20, 5)})
+        for (const float eps : {0.6f, 1.0f}) {
+            Vector3 move, normal;
+            double all = 0.0;
+            for (const auto& t : ball.tris) {
+                const auto &a = ball.verts[t.p1], &b = ball.verts[t.p2], &c = ball.verts[t.p3];
+                const auto cross = (b - a).cross(c - a);
+                // The same pieces as the field.
+                const int m = std::clamp(static_cast<int>(std::ceil(std::max({a.DistanceTo(b), b.DistanceTo(c), c.DistanceTo(a)}) / kFieldPiece)), 1, 6);
+                const auto piece = [&](float u, float v) {
+                    const auto q = (a * (1 - u - v) + b * u + c * v) - p;
+                    const float r = q.dot(q) + eps * eps, w = cross.length() / (m * m) / (r * r);
+                    move += (moves[t.p1] * (1 - u - v) + moves[t.p2] * u + moves[t.p3] * v) * w;
+                    normal += cross / cross.length() * w;
+                    all += w;
+                };
+                if (cross.length() < 1e-7f) continue;
+                for (int i = 0; i < m; ++i)
+                    for (int j = 0; i + j < m; ++j) {
+                        piece((i + 1 / 3.0f) / m, (j + 1 / 3.0f) / m);
+                        if (i + j < m - 1) piece((i + 2 / 3.0f) / m, (j + 2 / 3.0f) / m);
+                    }
+            }
+            const float leftOut = (Blend(f.At(p, eps), moves) - move / static_cast<float>(all)).length();
+            CHECK(leftOut < 0.02f);  // the smallest shares are left out of At by design
+            auto n = f.Outward(p, eps);
+            normal.Normalize();
+            CHECK((n.dot(normal) < 0 ? n * -1.0f : n).DistanceTo(normal) < 1e-3f);
+        }
+}
+
 TEST(SkinField_OutwardIgnoresTheWindingAndNeedsTriangles) {
     for (const bool flip : {false, true}) {
         const auto ball = SphereMesh(5.0f, 24, 32, flip);
@@ -385,7 +423,7 @@ TEST(GuardSlider_ABumpFromOneSliderStaysUnder) {
     const std::vector<Vector3> none(cloth.from.size());
     const HeadSurface out(With(flat.verts, slider, 1.0f), flat.tris);
     CHECK(Through(cloth, cloth.from, out) > 0);
-    const auto m = GuardSlider(g, cloth.from, Up(none.size()), g.Under(cloth.from, skin), none, flat.verts, flat.tris, slider, {});
+    const auto m = GuardSlider(g, cloth.from, Up(none.size()), g.Under(cloth.from, skin), none, skin, slider, {});
     CHECK(Through(cloth, Add(cloth.from, m), out) == 0);
 }
 
@@ -400,7 +438,7 @@ TEST(GuardSlider_NegativeValueGetsNoWorse) {
     const std::vector<Vector3> none(cloth.from.size());
     const HeadSurface in(With(flat.verts, slider, -1.0f), flat.tris);
     const int before = Through(cloth, cloth.from, in);
-    const auto m = GuardSlider(g, cloth.from, Up(none.size()), g.Under(cloth.from, skin), none, flat.verts, flat.tris, slider, {});
+    const auto m = GuardSlider(g, cloth.from, Up(none.size()), g.Under(cloth.from, skin), none, skin, slider, {});
     CHECK(Through(cloth, Add(cloth.from, Scaled(m, -1.0f)), in) <= before);
 }
 
@@ -465,7 +503,7 @@ TEST(GuardPose_LiftComesBackToTheRestShape) {
     const auto through = [&](const std::vector<Vector3>& points) { return Through(cloth, PoseVerts(points, weights, pose, hinge).verts, up); };
     const int before = through(cloth.from);
     CHECK(before > 0);
-    const auto lift = GuardPose(g, cloth.from, Up(cloth.from.size()), weights, flat.verts, skinWeights, flat.tris, pose, hinge, {});
+    const auto lift = GuardPose(g, cloth.from, Up(cloth.from.size()), weights, HeadSurface(flat.verts, flat.tris), skinWeights, pose, hinge, {});
     CHECK(through(Add(cloth.from, lift)) == 0);
 }
 
@@ -476,7 +514,7 @@ TEST(GuardPose_NeverLiftsMoreThanTheLimit) {
     const std::vector<BoneWeights> moved(flat.verts.size(), {{"Soft", 1.0f}}), still(cloth.from.size(), {{"Fix", 1.0f}});
     const FitPose pose{"soft", {}, {{{"Soft"}, Vector3(0, 0, 2)}}};
     float most = 0.0f;
-    for (const auto& d : GuardPose(g, cloth.from, Up(cloth.from.size()), still, flat.verts, moved, flat.tris, pose, {}, {}))
+    for (const auto& d : GuardPose(g, cloth.from, Up(cloth.from.size()), still, HeadSurface(flat.verts, flat.tris), moved, pose, {}, {}))
         most = std::max(most, static_cast<float>(d.length()));
     CHECK(most > 0.3f && most < kFieldLiftMost + 0.001f);
 }
@@ -520,7 +558,7 @@ TEST(GuardPose_SingularTurnIsSkipped) {
     // Half a turn on one of two bones: the blend squashes the points onto the axis.
     const std::vector<BoneWeights> half(cloth.from.size(), {{"Fix", 0.5f}, {"Turn", 0.5f}}), still(flat.verts.size(), {{"Fix", 1.0f}});
     const FitPose pose{"flip", {{{"Turn"}, "Turn", Vector3(0, 1, 0), 180.0f}}, {}};
-    for (const auto& d : GuardPose(g, cloth.from, Up(cloth.from.size()), half, flat.verts, still, flat.tris, pose, kHinge, {}))
+    for (const auto& d : GuardPose(g, cloth.from, Up(cloth.from.size()), half, HeadSurface(flat.verts, flat.tris), still, pose, kHinge, {}))
         CHECK(std::isfinite(d.x + d.y + d.z) && d.length() < 0.501f);
 }
 
