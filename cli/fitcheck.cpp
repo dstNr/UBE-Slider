@@ -3,10 +3,9 @@
 #include "FitMeasure.h"
 #include "Logic.h"
 #include "Pipeline.h"
-#include "Seh.h"
 #include "mo2.h"
 
-#include <chrono>
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -20,11 +19,6 @@ namespace Pipeline = UBEComp::Pipeline;
 using namespace ubeconv;
 
 namespace {
-    using Clock = std::chrono::steady_clock;
-    long long Ms(Clock::time_point since) {
-        return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - since).count();
-    }
-
     // The converted mesh with the preset's sliders worked in, for pictures.
     void SavePreset(const fs::path& in, const fs::path& tri, const FitPreset& preset, const fs::path& out) {
         nifly::NifFile nif;
@@ -89,7 +83,7 @@ int FitCheck(int argc, char** argv) {
     const auto assets = LoadAssets(bs);
     std::size_t sets = 0, bad = 0;
     const auto projects = Pipeline::IndexProjects(bs, sets, bad);
-    auto env = MakeEnv(roots, out / "meshes", *assets, projects);
+    auto env = MakeEnv(roots, out / "fitcheck.tmp", *assets, projects);
     env.convertUnknown = true;
 
     fs::create_directories(out);
@@ -98,39 +92,40 @@ int FitCheck(int argc, char** argv) {
     for (const auto& s : States()) csv << "skin_" << s << ',';
     csv << "stretched_rest,max_rest,creases_rest,stretched_preset,max_preset,creases_preset,swapped,standoff,ms,ms_measure,note\n";
     int n = 0;
+    const Pipeline::FieldRequest request{presets};
     for (const auto& mesh : meshes) {
         ++n;
-        auto t0 = Clock::now();
-        const auto r = Pipeline::ConvertMesh(env, mesh, {}, true);
-        const auto ms = Ms(t0);
-        std::string note = r.detail, cells(std::ranges::count(Cells({}), ','), ',');
-        t0 = Clock::now();
-        if (r.outcome != Pipeline::Outcome::Converted) {
-            note = std::string(Pipeline::OutcomeText(r.outcome)) + ": " + note;
-        } else {
-            std::string error;
-            const bool ok = UBEComp::Guarded(
-                [&] {
-                    const auto tri = env.writeMeshes / fs::path(r.tri);
-                    FitScore score;
-                    for (const auto& f : r.files)
-                        score = Worse(score, MeasureFit(*assets, env.resolve(fs::path(r.entry.source)), env.writeMeshes / fs::path(f), tri, presets));
-                    cells = Cells(score);
-                    const auto heavy = env.writeMeshes / fs::path(*std::ranges::find_if(r.files, [&](const auto& f) {
-                        return r.files.size() == 1 || !f.ends_with("_0.nif");
-                    }));
-                    const auto name = std::to_string(n) + "_fast";
-                    fs::copy_file(heavy, out / (name + ".nif"), fs::copy_options::overwrite_existing);
-                    fs::copy_file(tri, out / (name + ".tri"), fs::copy_options::overwrite_existing);
-                    if (!presets.empty()) SavePreset(heavy, tri, presets.front(), out / (name + "_preset.nif"));
-                },
-                error);
-            if (!ok) note += "not measured: " + error;
+        const auto p = Pipeline::Prepare(env, Pipeline::Describe(env, mesh), &request);
+        const auto row = [&](const std::string& fit, const Pipeline::Version& v, std::string note) {
+            const auto cells = v.score ? Cells(*v.score) : std::string(std::ranges::count(Cells({}), ','), ',');
+            std::ranges::replace(note, '"', '\'');
+            csv << n << ",\"" << mesh << "\"," << fit << ',' << cells << v.ms << ',' << v.msMeasure << ",\"" << note << "\"\n";
+            csv.flush();
+            std::printf("%2d %-50s %-5s %s %lld + %lld ms  %s\n", n, mesh.c_str(), fit.c_str(), cells.c_str(), v.ms, v.msMeasure, note.c_str());
+            // The heavier variant for pictures; the rest is of no use here.
+            const auto tmp = [&](const std::string& f) { return env.writeMeshes / fs::path(f + ".tmp"); };
+            const auto name = std::to_string(n) + "_" + fit;
+            for (const auto& f : v.files) {
+                if (v.files.size() > 1 && f.ends_with("_0.nif")) fs::remove(tmp(f));
+                else fs::rename(tmp(f), out / (name + ".nif"));
+            }
+            fs::rename(tmp(v.tri), out / (name + ".tri"));
+            if (!presets.empty()) SavePreset(out / (name + ".nif"), out / (name + ".tri"), presets.front(), out / (name + "_preset.nif"));
+        };
+        const auto& r = p.what.result;
+        if (p.what.done) {
+            const auto note = std::string(Pipeline::OutcomeText(r.outcome)) + ": " + r.detail;
+            csv << n << ",\"" << mesh << "\",," << std::string(std::ranges::count(Cells({}), ',') + 2, ',') << '"' << note << "\"\n";
+            std::printf("%2d %-50s %s\n", n, mesh.c_str(), note.c_str());
+            continue;
         }
-        std::ranges::replace(note, '"', '\'');
-        csv << n << ",\"" << mesh << "\",fast," << cells << ms << ',' << Ms(t0) << ",\"" << note << "\"\n";
-        csv.flush();
-        std::printf("%2d %-55s fast  %s %lld + %lld ms  %s\n", n, mesh.c_str(), cells.c_str(), ms, Ms(t0), note.c_str());
+        row("fast", p.fast, r.detail + p.fieldNote);
+        if (p.field) {
+            std::string why;
+            const bool wins = p.fast.score && FieldWins(*p.fast.score, *p.field->score, why);
+            row("field", *p.field, wins ? "WINS" : why);
+        }
     }
+    fs::remove_all(env.writeMeshes);  // our own folder, empty by now but for !UBEGen subfolders
     return 0;
 }

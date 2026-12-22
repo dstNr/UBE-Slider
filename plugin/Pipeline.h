@@ -2,11 +2,13 @@
 // The per-armor conversion shared by the plugin (AutoConvert), the CLI dry run and the CLI prebuild. No game code:
 // file lookups go through Env, so the plugin sees Data and the CLI sees the MO2 roots.
 
+#include "FitMeasure.h"
 #include "Logic.h"
 #include "ubeconv.h"
 
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -51,6 +53,41 @@ namespace UBEComp::Pipeline {
         ubeconv::ConvertReport report;
         std::string detail;              // log/CSV text
     };
+
+    // The steps of ConvertMesh, apart so that prebuild can measure two versions of an outfit before choosing one.
+    // 1. What is known without opening the source.
+    struct Described {
+        Logic::GenOutputs outs;
+        std::filesystem::path source, material;  // material: the game mesh, when the source is a ShapeData nif
+        bool evidence = false;  // the slider set says 3BA
+        Result result;
+        bool done = false;      // nothing to convert, `result` says why
+    };
+    Described Describe(const Env& env, const std::string& normalizedMesh);
+
+    // 2. The converted files, still named .tmp.
+    struct Version {
+        std::vector<std::string> files;  // relative to meshes, order of GeneratedOutputs::meshes, without .tmp
+        std::string tri;
+        ubeconv::ConvertReport report;
+        std::optional<ubeconv::FitScore> score;  // the worse of both weight variants; only with a FieldRequest
+        long long ms = 0, msMeasure = 0;
+    };
+    struct FieldRequest {
+        std::vector<ubeconv::FitPreset> presets;
+    };
+    struct Prepared {
+        Described what;
+        Version fast;
+        std::optional<Version> field;
+        std::string fieldNote;  // why there is no field version
+        bool excluded = false;  // high heels or a head piece: no field version by design, no say in the outfit's choice
+    };
+    // With `request` also the version through core/Field.h, both measured; when that fails, `fast` stays.
+    Prepared Prepare(const Env& env, Described what, const FieldRequest* request);
+
+    // 3. Gives one version its real names (`useField` without a field version: fast) and removes the other.
+    Result Publish(const Env& env, Prepared p, bool useField);
 
     // Converts the armor the game requests as `normalizedMesh` (both weight variants, the user's built torso, the
     // armor shapes and material of the game mesh), publishes the stamped files below env.writeMeshes and returns the

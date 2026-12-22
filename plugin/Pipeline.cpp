@@ -1,8 +1,10 @@
 #include "Pipeline.h"
 
+#include "Field.h"
 #include "Seh.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cwctype>
 #include <stdexcept>
 
@@ -16,6 +18,10 @@ namespace UBEComp::Pipeline {
         fs::path Tmp(fs::path p) { return p += ".tmp"; }
         std::uint64_t Mtime(const fs::path& p) {
             return static_cast<std::uint64_t>(fs::last_write_time(p).time_since_epoch().count());
+        }
+
+        long long Since(std::chrono::steady_clock::time_point t0) {
+            return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
         }
 
         // The shapes of a nif; empty if missing or unreadable.
@@ -114,13 +120,16 @@ namespace UBEComp::Pipeline {
         return projects;
     }
 
-    Result ConvertMesh(const Env& env, const std::string& mesh, std::span<const Logic::ManifestEntry* const> known, bool force) {
-        Result r;
+    Described Describe(const Env& env, const std::string& mesh) {
+        Described d;
+        auto& r = d.result;
+        d.done = true;
         const auto outs = Logic::GeneratedOutputs(mesh);
         if (!outs) {
             r.outcome = Outcome::Unsupported;
-            return r;
+            return d;
         }
+        d.outs = *outs;
         // Records name either weight variant (vanilla Elven gauntlets: "_0"). Both convert from the same game mesh, the
         // "_1" one where it exists, so a request for either computes the same manifest entry (plugin and prebuild).
         fs::path gameRel = fs::path("meshes") / fs::path(mesh);
@@ -138,33 +147,108 @@ namespace UBEComp::Pipeline {
             r.detail += "no 3BA BodySlide project found, converting the 3BA game mesh; ";
             project = nullptr;
         }
-        const fs::path source = project ? project->source : game;
+        d.source = project ? project->source : game;
+        d.evidence = project && project->evidence;
         std::error_code ec;
-        if (source.empty() || !fs::is_regular_file(source, ec)) {
+        if (d.source.empty() || !fs::is_regular_file(d.source, ec)) {
             r.outcome = Outcome::NotLoose;  // the file may become loose later (no BSA reading)
             r.detail += PathText(project ? project->rel : gameRel);
-            return r;
+            return d;
         }
         // Relative to Data: the manifest travels with a shared !UBEGen and must not carry the install path.
-        r.entry = {outs->meshes.front(), PathText(project ? project->rel : gameRel), fs::file_size(source), Mtime(source),
+        r.entry = {outs->meshes.front(), PathText(project ? project->rel : gameRel), fs::file_size(d.source), Mtime(d.source),
                    Logic::kConverterVersion, false};
         // From ShapeData the material comes from the game mesh, which a patcher (PGPatcher TruePBR) may have changed; a
         // rebuild in BodySlide changes it too, and with it the zapped shapes.
-        fs::path material;
         if (project && !game.empty()) {
-            material = game;
+            d.material = game;
             r.entry.materialSize = fs::file_size(game);
             r.entry.materialMtime = Mtime(game);
         }
-        const bool outputsThere = std::ranges::all_of(outs->meshes, [&](const std::string& m) { return There(env, m); });
-        std::vector<const Logic::ManifestEntry*> usable;
-        for (const auto* e : known) usable.push_back(e && e->ok && !outputsThere ? nullptr : e);
-        if (!force && Logic::UpToDate(usable, r.entry)) {
-            const bool ok = std::ranges::any_of(usable, [&](const auto* e) { return e && e->ok && !Logic::NeedsConversion(e, r.entry); });
-            r.outcome = Outcome::UpToDate;
-            r.detail += ok ? "ok" : "failed before";
-            return r;
+        d.done = false;
+        return d;
+    }
+
+    namespace {
+        // Every file of a version, tri first; mesh 0 last: it is the one the plugin looks for.
+        std::vector<std::string> InOrder(const Version& v) {
+            std::vector<std::string> out{v.tri};
+            for (std::size_t i = 1; i < v.files.size(); ++i) out.push_back(v.files[i]);
+            out.push_back(v.files.front());
+            return out;
         }
+
+        void RemoveTemps(const Env& env, const Version& v) {
+            std::error_code ec;
+            for (const auto& f : InOrder(v)) fs::remove(Tmp(env.writeMeshes / fs::path(f)), ec);
+        }
+
+        int WeightVariant(const std::string& output) { return output.ends_with("_0.nif") ? 0 : 1; }
+
+        fs::path BuiltTorso(const Env& env, int variant) {
+            return env.resolve(fs::path("meshes") / "!UBE" / "Body" / ("femalebody_tangent_" + std::to_string(variant) + ".nif"));
+        }
+
+        // Fresh file names per conversion (Logic::StampedName): the engine keeps models and SKEE tri files by path for
+        // the session. An old tri on the rebuilt mesh, or a held old weight variant blended with the new one, stretches
+        // it into spikes.
+        Version Named(const Described& d, std::uint64_t stamp) {
+            Version v;
+            for (const auto& m : d.outs.meshes) v.files.push_back(Logic::StampedName(m, stamp));
+            v.tri = Logic::StampedName(d.outs.tri, stamp);
+            return v;
+        }
+
+        // One conversion per weight variant: the spliced torso is the user's built one of that weight, so the neck seam
+        // meets the head. The .tri is the same for all. Throws; nifly may also crash (Guarded).
+        void Write(const Env& env, const Described& d, const std::vector<std::string>& built, const ubeconv::FieldFit* field, Version& v) {
+            const auto t0 = std::chrono::steady_clock::now();
+            for (std::size_t i = 0; i < v.files.size(); ++i) {
+                ubeconv::ConvertOptions options;
+                options.bodyTriPath = v.tri;
+                options.variant = WeightVariant(d.outs.meshes[i]);
+                options.builtTorso = BuiltTorso(env, options.variant);
+                options.armorShapes = built;
+                options.materialSource = d.material;
+                options.field = field;
+                v.report = ubeconv::Convert(*env.assets, d.source, Tmp(env.writeMeshes / fs::path(v.files[i])),
+                                            Tmp(env.writeMeshes / fs::path(v.tri)), options);
+            }
+            v.ms += Since(t0);
+        }
+
+        void Measure(const Env& env, const Described& d, const FieldRequest& request, Version& v) {
+            const auto t0 = std::chrono::steady_clock::now();
+            ubeconv::FitScore score;
+            for (const auto& f : v.files)
+                score = ubeconv::Worse(score, ubeconv::MeasureFit(*env.assets, d.source, Tmp(env.writeMeshes / fs::path(f)),
+                                                                  Tmp(env.writeMeshes / fs::path(v.tri)), request.presets));
+            v.score = std::move(score);
+            v.msMeasure = Since(t0);
+        }
+
+        // Most of the armor lies above the neck seam: there is no reference skin for heads.
+        bool HeadPiece(const Env& env, const Described& d, const std::vector<std::string>& built) {
+            const auto& torso = env.assets->torso;
+            if (torso.neck.empty()) return false;
+            float neck = 0.0f;
+            for (const auto i : torso.neck) neck += torso.base[i].z / static_cast<float>(torso.neck.size());
+            nifly::NifFile nif;
+            if (nif.Load(d.source) != 0) throw std::runtime_error("cannot load " + PathText(d.source));
+            std::size_t above = 0, all = 0;
+            for (auto* s : ubeconv::KeptArmorShapes(nif, built))
+                for (const auto& v : ubeconv::GlobalVerts(nif, s)) ++all, above += v.z > neck;
+            return above * 2 > all;
+        }
+    }
+
+    Prepared Prepare(const Env& env, Described what, const FieldRequest* request) {
+        Prepared p;
+        p.what = std::move(what);
+        auto& d = p.what;
+        auto& r = d.result;
+        if (d.done) return p;
+        d.done = true;  // until the conversion succeeded
 
         // Shapes for the "already UBE" and 3BA-evidence checks.
         std::vector<Logic::ShapeInfo> shapes;
@@ -173,7 +257,7 @@ namespace UBEComp::Pipeline {
         if (!Guarded(
                 [&] {
                     nifly::NifFile nif;
-                    if (nif.Load(source) != 0) throw std::runtime_error("cannot load " + PathText(source));
+                    if (nif.Load(d.source) != 0) throw std::runtime_error("cannot load " + PathText(d.source));
                     for (auto* s : nif.GetShapes()) {
                         shapes.push_back({s->name.get(), s->GetNumVertices()});
                         std::string tex;
@@ -186,75 +270,106 @@ namespace UBEComp::Pipeline {
                 error)) {
             r.outcome = Outcome::Failed;
             r.detail += error;
-            return r;
+            return p;
         }
         if (alreadyUbe) {
             r.outcome = Outcome::AlreadyUbe;
-            return r;
+            return p;
         }
-        if (!Logic::Has3BAEvidence(shapes, {}) && !(project && project->evidence)) {
+        if (!Logic::Has3BAEvidence(shapes, {}) && !d.evidence) {
             if (!env.convertUnknown) {
                 r.outcome = Outcome::Unknown3BA;  // not recorded: switching bConvertUnknown on later converts it
-                return r;
+                return p;
             }
             r.detail += "no 3BA evidence, assumed 3BA; ";
         }
         if (!env.assets) {
             r.outcome = Outcome::Failed;
             r.detail += "conversion references not loaded";
-            return r;
+            return p;
         }
 
         // The armor shapes the user's build kept; a zapped bra stays in the ShapeData.
         std::vector<std::string> built;
-        for (const auto& s : Shapes(material)) built.push_back(s.name);
+        for (const auto& s : Shapes(d.material)) built.push_back(s.name);
 
-        // Fresh file names per conversion (Logic::StampedName): the engine keeps models and SKEE tri files by path for
-        // the session. An old tri on the rebuilt mesh, or a held old weight variant blended with the new one, stretches
-        // it into spikes.
         const auto stamp = static_cast<std::uint64_t>(fs::file_time_type::clock::now().time_since_epoch().count());
-        std::vector<std::string> files;
-        for (const auto& m : outs->meshes) files.push_back(Logic::StampedName(m, stamp));
-        const auto triRel = Logic::StampedName(outs->tri, stamp);
-        const auto tri = env.writeMeshes / fs::path(triRel);
-        const auto removeTemps = [&] {
-            for (const auto& f : files) fs::remove(Tmp(env.writeMeshes / fs::path(f)), ec);
-            fs::remove(Tmp(tri), ec);
-        };
-        fs::create_directories(tri.parent_path(), ec);
-        // One conversion per weight variant: the spliced torso is the user's built one of that weight, so the neck seam
-        // meets the head. The .tri is the same for all.
-        for (std::size_t i = 0; i < files.size(); ++i) {
-            ubeconv::ConvertOptions options;
-            options.bodyTriPath = triRel;
-            const int variant = outs->meshes[i].ends_with("_0.nif") ? 0 : 1;
-            options.builtTorso = env.resolve(fs::path("meshes") / "!UBE" / "Body" / ("femalebody_tangent_" + std::to_string(variant) + ".nif"));
-            options.armorShapes = built;
-            options.materialSource = material;
-            if (!Guarded([&] { r.report = ubeconv::Convert(*env.assets, source, Tmp(env.writeMeshes / fs::path(files[i])), Tmp(tri), options); },
-                         error)) {
-                removeTemps();
-                r.outcome = Outcome::Failed;
-                r.detail += error;
-                return r;
-            }
+        p.fast = Named(d, stamp);
+        std::error_code ec;
+        fs::create_directories((env.writeMeshes / fs::path(p.fast.tri)).parent_path(), ec);
+        if (!Guarded([&] { Write(env, d, built, nullptr, p.fast); }, error)) {
+            RemoveTemps(env, p.fast);
+            r.outcome = Outcome::Failed;
+            r.detail += error;
+            return p;
         }
+        d.done = false;
+        if (!request) return p;
+
+        Version field = Named(d, stamp + 1);
+        const bool ok = Guarded(
+            [&] {
+                if (p.fast.report.heels) p.fieldNote = "high heels";
+                else if (HeadPiece(env, d, built)) p.fieldNote = "head piece";
+                p.excluded = !p.fieldNote.empty();
+                Measure(env, d, *request, p.fast);
+                if (p.excluded) return;
+                const auto t0 = std::chrono::steady_clock::now();
+                ubeconv::FieldOptions options;
+                options.builtTorso = {BuiltTorso(env, 0), BuiltTorso(env, 1)};
+                options.armorShapes = built;
+                options.gone = p.fast.report.gone;
+                const auto fit = ubeconv::FitField(*env.assets, d.source, options);
+                field.ms = Since(t0);
+                Write(env, d, built, &fit, field);
+                Measure(env, d, *request, field);
+            },
+            error);
+        if (ok && !p.excluded) {
+            p.field = std::move(field);
+        } else if (!ok) {
+            RemoveTemps(env, field);
+            p.fieldNote = error.empty() ? "failed" : error;
+        }
+        return p;
+    }
+
+    Result Publish(const Env& env, Prepared p, bool useField) {
+        auto r = std::move(p.what.result);
+        if (p.what.done) return r;
+        const bool field = useField && p.field;
+        auto& chosen = field ? *p.field : p.fast;
+        if (field) RemoveTemps(env, p.fast);
+        else if (p.field) RemoveTemps(env, *p.field);
+        r.report = std::move(chosen.report);
         try {
-            fs::rename(Tmp(tri), tri);
-            for (std::size_t i = 1; i < files.size(); ++i)
-                fs::rename(Tmp(env.writeMeshes / fs::path(files[i])), env.writeMeshes / fs::path(files[i]));
-            fs::rename(Tmp(env.writeMeshes / fs::path(files.front())), env.writeMeshes / fs::path(files.front()));
+            for (const auto& f : InOrder(chosen)) fs::rename(Tmp(env.writeMeshes / fs::path(f)), env.writeMeshes / fs::path(f));
         } catch (const std::exception& e) {
             // Environmental (locked file, disk full): not recorded, retried next time.
-            removeTemps();
+            RemoveTemps(env, chosen);
             r.outcome = Outcome::PublishFailed;
             r.detail += e.what();
             return r;
         }
         r.entry.ok = true;
         r.outcome = Outcome::Converted;
-        r.files = std::move(files);
-        r.tri = triRel;
+        r.files = std::move(chosen.files);
+        r.tri = std::move(chosen.tri);
         return r;
+    }
+
+    Result ConvertMesh(const Env& env, const std::string& mesh, std::span<const Logic::ManifestEntry* const> known, bool force) {
+        auto d = Describe(env, mesh);
+        if (d.done) return d.result;
+        const bool outputsThere = std::ranges::all_of(d.outs.meshes, [&](const std::string& m) { return There(env, m); });
+        std::vector<const Logic::ManifestEntry*> usable;
+        for (const auto* e : known) usable.push_back(e && e->ok && !outputsThere ? nullptr : e);
+        if (!force && Logic::UpToDate(usable, d.result.entry)) {
+            const bool ok = std::ranges::any_of(usable, [&](const auto* e) { return e && e->ok && !Logic::NeedsConversion(e, d.result.entry); });
+            d.result.outcome = Outcome::UpToDate;
+            d.result.detail += ok ? "ok" : "failed before";
+            return d.result;
+        }
+        return Publish(env, Prepare(env, std::move(d), nullptr), false);
     }
 }

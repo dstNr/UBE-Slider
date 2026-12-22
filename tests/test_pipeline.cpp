@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
+#include <memory>
 
 using namespace UBEComp;
 namespace fs = std::filesystem;
@@ -111,4 +113,79 @@ TEST(ConvertMesh_BothVariantRequestsGiveTheSameEntry) {
     CHECK(r0.entry.size == r1.entry.size);
     CHECK(r0.entry.mtime == r1.entry.mtime);
     fs::remove_all(dir, ec);
+}
+
+namespace {
+    // The test data's armor `source` as slider set of armor\\test\\x_1.nif, writing below a temp folder.
+    struct Bench {
+        fs::path write;
+        std::unique_ptr<ubeconv::Assets> assets;
+        Pipeline::ProjectIndex projects;
+        Pipeline::Env env;
+        Bench(const fs::path& data, const fs::path& source, const std::string& name)
+            : write(fs::temp_directory_path() / ("ubeconv_prepare_" + name) / "meshes"),
+              assets(ubeconv::LoadAssets({data / "ube/0base/CalienteTools/Bodyslide", data / "refs/CalienteTools/Bodyslide"})) {
+            std::error_code ec;
+            fs::remove_all(write.parent_path(), ec);
+            projects[Logic::ProjectKeyForMesh("armor\\test\\x_1.nif")].push_back({data / source, source, "test", "test", true, {}});
+            env = EmptyEnv(projects, write);
+            env.assets = assets.get();
+        }
+        std::map<std::string, int> Files() const {  // by extension
+            std::map<std::string, int> n;
+            std::error_code ec;
+            for (fs::recursive_directory_iterator it(write, ec), end; !ec && it != end; it.increment(ec))
+                if (it->is_regular_file()) ++n[it->path().extension().string()];
+            return n;
+        }
+        Pipeline::Prepared Both() const {
+            const Pipeline::FieldRequest request;
+            return Pipeline::Prepare(env, Pipeline::Describe(env, "armor\\test\\x_1.nif"), &request);
+        }
+    };
+    const fs::path kZen = "shlh3ba/Sav'Har Life Hunter 2K/CalienteTools/BodySlide/ShapeData";
+    const char* TestData() {
+        const char* root = std::getenv("UBECOMP_TESTDATA");
+        if (!root) std::printf("  skipped: UBECOMP_TESTDATA not set\n");
+        return root;
+    }
+}
+
+TEST(Prepare_LeavesOnlyTmpFilesUntilPublish) {
+    const char* root = TestData();
+    if (!root) return;
+    const Bench b(root, kZen / "[Zen] - SHLH Cuirass v2/[Zen] - SHLH Cuirass v2.nif", "both");
+    auto p = b.Both();
+    CHECK(!p.what.done && p.field && p.fieldNote.empty() && !p.excluded);
+    CHECK(p.fast.score && p.field->score);
+    CHECK(p.fast.tri != p.field->tri);  // BODYTRI names it: two versions must not share one
+    CHECK(b.Files() == (std::map<std::string, int>{{".tmp", 6}}));
+    const auto tri = p.field->tri;
+    const auto r = Pipeline::Publish(b.env, std::move(p), true);
+    CHECK(r.outcome == Pipeline::Outcome::Converted && r.tri == tri && r.entry.ok);
+    CHECK(b.Files() == (std::map<std::string, int>{{".nif", 2}, {".tri", 1}}));
+}
+
+TEST(Prepare_FieldFailureKeepsFast) {
+    const char* root = TestData();
+    if (!root) return;
+    const Bench b(root, kZen / "[Zen] - SHLH Cuirass v2/[Zen] - SHLH Cuirass v2.nif", "fail");
+    b.assets->ref.tris.clear();
+    auto p = b.Both();
+    CHECK(!p.field && !p.fieldNote.empty() && !p.excluded);
+    CHECK(b.Files() == (std::map<std::string, int>{{".tmp", 3}}));
+    CHECK(Pipeline::Publish(b.env, std::move(p), true).outcome == Pipeline::Outcome::Converted);
+    CHECK(b.Files() == (std::map<std::string, int>{{".nif", 2}, {".tri", 1}}));
+}
+
+TEST(Prepare_HighHeelsAndHeadPiecesGetNoField) {
+    const char* root = TestData();
+    if (!root) return;
+    for (const auto& [source, note] : {std::pair{fs::path("hh/s_shoes_1.nif"), "high heels"},
+                                       std::pair{kZen / "[Zen] - SHLH Helmet/[Zen] - SHLH Helmet.nif", "head piece"}}) {
+        const Bench b(root, source, "excluded");
+        const auto p = b.Both();
+        CHECK(!p.what.done);
+        CHECK(p.excluded && !p.field && p.fieldNote == note);
+    }
 }
