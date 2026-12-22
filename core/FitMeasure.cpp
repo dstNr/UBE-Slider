@@ -89,21 +89,109 @@ std::optional<float> LayerSide::Of(const Vector3& p, HeadBinding* at) const {
     return h < 0.0f ? -dist : dist;
 }
 
-std::vector<bool> SkinThrough(const FitMesh& armor, const HeadSurface& skin) {
-    std::vector<char> through(armor.tris.size(), 0);
-    ParallelFor(armor.tris.size(), [&](std::size_t f) {
-        std::mt19937 gen(static_cast<std::uint32_t>(f) * 7919u + 1u);
-        const auto next = [&] { return static_cast<float>(gen()) / 4294967296.0f; };
-        const auto& t = armor.tris[f];
-        for (int i = 0; i < 12 && !through[f]; ++i) {
-            float u = next(), v = next();
-            if (u + v > 1.0f) u = 1.0f - u, v = 1.0f - v;
-            // NaN at an open edge of the skin: no answer, not through.
-            if (skin.Height(armor.verts[t.p1] * (1.0f - u - v) + armor.verts[t.p2] * u + armor.verts[t.p3] * v) < -kFitThrough)
-                through[f] = 1;
+float LayerSide::Over(const Vector3& p, const HeadBinding& at) const {
+    const auto& t = surface_.Triangles()[at.tri];
+    const auto& v = surface_.Points();
+    auto n = normals_[t.p1] * at.w[0] + normals_[t.p2] * at.w[1] + normals_[t.p3] * at.w[2];
+    n.Normalize();
+    return (p - (v[t.p1] * at.w[0] + v[t.p2] * at.w[1] + v[t.p3] * at.w[2])).dot(n);
+}
+
+namespace {
+    // Per face of `armor` whether `counts(point, height, outward)` holds at one of twelve points; the height is NaN at an
+    // open edge of the skin.
+    template <class F>
+    std::vector<bool> ThroughWhere(const FitMesh& armor, const HeadSurface& skin, const F& counts) {
+        std::vector<char> through(armor.tris.size(), 0);
+        ParallelFor(armor.tris.size(), [&](std::size_t f) {
+            std::mt19937 gen(static_cast<std::uint32_t>(f) * 7919u + 1u);
+            const auto next = [&] { return static_cast<float>(gen()) / 4294967296.0f; };
+            const auto& t = armor.tris[f];
+            for (int i = 0; i < 12 && !through[f]; ++i) {
+                float u = next(), v = next();
+                if (u + v > 1.0f) u = 1.0f - u, v = 1.0f - v;
+                const auto p = armor.verts[t.p1] * (1.0f - u - v) + armor.verts[t.p2] * u + armor.verts[t.p3] * v;
+                Vector3 out;
+                const float h = skin.Height(p, &out);
+                if (counts(p, h, out)) through[f] = 1;
+            }
+        });
+        return {through.begin(), through.end()};
+    }
+
+    // The solid faces of an armor, to find those over a place.
+    class SolidFaces {
+    public:
+        explicit SolidFaces(const std::vector<FitMesh>& armor) {
+            for (const auto& m : armor)
+                for (const auto& t : m.tris) {
+                    if (!m.solid) break;
+                    const std::array<Vector3, 3> c{m.verts[t.p1], m.verts[t.p2], m.verts[t.p3]};
+                    std::array<int, 3> lo, hi;
+                    for (int k = 0; k < 3; ++k) {
+                        lo[k] = Cell(std::min({c[0][k], c[1][k], c[2][k]}));
+                        hi[k] = Cell(std::max({c[0][k], c[1][k], c[2][k]}));
+                    }
+                    for (int x = lo[0]; x <= hi[0]; ++x)
+                        for (int y = lo[1]; y <= hi[1]; ++y)
+                            for (int z = lo[2]; z <= hi[2]; ++z) cells_[{x, y, z}].push_back(static_cast<std::uint32_t>(faces_.size()));
+                    faces_.push_back(c);
+                }
         }
+        // Whether a face lies within kFitCover of `from` in the direction `to` (length 1).
+        bool Over(const Vector3& from, const Vector3& to) const {
+            const auto end = from + to * kFitCover;
+            std::array<int, 3> lo, hi;
+            for (int k = 0; k < 3; ++k) lo[k] = Cell(std::min(from[k], end[k])), hi[k] = Cell(std::max(from[k], end[k]));
+            for (int x = lo[0]; x <= hi[0]; ++x)
+                for (int y = lo[1]; y <= hi[1]; ++y)
+                    for (int z = lo[2]; z <= hi[2]; ++z)
+                        if (const auto in = cells_.find({x, y, z}); in != cells_.end())
+                            for (const auto f : in->second)
+                                if (Hits(faces_[f], from, to)) return true;
+            return false;
+        }
+
+    private:
+        static int Cell(float v) { return static_cast<int>(std::floor(v / kFitCover)); }
+        static bool Hits(const std::array<Vector3, 3>& c, const Vector3& from, const Vector3& to) {
+            const auto a = c[1] - c[0], b = c[2] - c[0], p = to.cross(b), s = from - c[0], q = s.cross(a);
+            const float det = a.dot(p);
+            if (std::abs(det) < 1e-9f) return false;
+            const float u = s.dot(p) / det, v = to.dot(q) / det, away = b.dot(q) / det;
+            return u >= 0.0f && v >= 0.0f && u + v <= 1.0f && away > 0.0f && away < kFitCover;
+        }
+        std::vector<std::array<Vector3, 3>> faces_;
+        std::map<std::array<int, 3>, std::vector<std::uint32_t>> cells_;
+    };
+}  // namespace
+
+std::vector<bool> SkinThrough(const FitMesh& armor, const HeadSurface& skin) {
+    return ThroughWhere(armor, skin, [&](const Vector3& p, float h, const Vector3& n) {
+        if (!std::isnan(h)) return h < -kFitThrough && h > kFitFarSide - 0.5f;
+        const auto at = skin.Bind(p, 1.0f, 2.0f);
+        const auto& t = skin.Triangles()[at.tri];
+        const auto& v = skin.Points();
+        return (p - (v[t.p1] * at.w[0] + v[t.p2] * at.w[1] + v[t.p3] * at.w[2])).dot(n) < -kFitThrough;
     });
-    return {through.begin(), through.end()};
+}
+
+bool CutAway(const Vector3& p, const HeadSurface& skin, const std::vector<bool>& gone) {
+    if (gone.empty()) return false;
+    const auto at = skin.Bind(p, 1.0f, 2.0f);
+    const auto& t = skin.Triangles()[at.tri];
+    const auto most = std::ranges::max_element(at.w) - at.w.begin();
+    return gone[most == 0 ? t.p1 : most == 1 ? t.p2 : t.p3];
+}
+
+std::vector<std::vector<bool>> SkinShows(const std::vector<FitMesh>& armor, const HeadSurface& skin, const std::vector<bool>& gone) {
+    const SolidFaces cover(armor);
+    std::vector<std::vector<bool>> out;
+    for (const auto& m : armor)
+        out.push_back(ThroughWhere(m, skin, [&](const Vector3& p, float h, const Vector3& n) {
+            return h < -kFitThrough && h > kFitFarSide && !CutAway(p, skin, gone) && !cover.Over(p - n * h, n);
+        }));
+    return out;
 }
 
 EdgeScore MeasureEdges(const FitMesh& from, const FitMesh& to) {
@@ -130,9 +218,8 @@ EdgeScore MeasureEdges(const FitMesh& from, const FitMesh& to) {
     for (const auto& [ids, e] : edges) {
         const float was = from.verts[e.a].DistanceTo(from.verts[e.b]);
         if (was >= 0.05f) {
-            const float change = std::abs(to.verts[e.a].DistanceTo(to.verts[e.b]) / was - 1.0f);
-            s.maxStretch = std::max(s.maxStretch, change);
-            s.stretched += change > kFitStretched;
+            const float longer = std::abs(to.verts[e.a].DistanceTo(to.verts[e.b]) - was);
+            if (longer >= kFitStretchSeen && longer / was > kFitStretched) ++s.stretched, s.maxStretch = std::max(s.maxStretch, longer / was);
         }
         if (e.faces.size() == 2 && angle(to, e) - angle(from, e) > kFitCreaseDegrees) ++s.creases;
     }
@@ -148,10 +235,11 @@ int SwappedPoints(const std::vector<FitMesh>& from, const std::vector<FitMesh>& 
             if (p == q) continue;
             std::atomic<int> here = 0;
             ParallelFor(from[p].verts.size(), [&](std::size_t i) {
-                const auto a = was.Of(from[p].verts[i]);
+                HeadBinding at;
+                const auto a = was.Of(from[p].verts[i], &at);
                 if (!a || std::abs(*a) < kFitLayerTie || std::abs(*a) > kFitLayerNear) return;
                 const auto b = is.Of(to[p].verts[i]);
-                if (b && *a * *b < 0.0f && std::abs(*b) > kFitLayerTie) ++here;
+                if (b && *a * *b < 0.0f && std::abs(*b) > kFitLayerTie && *a * is.Over(to[p].verts[i], at) < 0.0f) ++here;
             });
             swapped += here;
         }
@@ -330,6 +418,7 @@ namespace {
         p.shape = s;
         p.mesh.name = s->name.get();
         p.mesh.verts = GlobalVerts(nif, s);
+        p.mesh.solid = !s->HasAlphaProperty();
         s->GetTriangles(p.mesh.tris);
         std::vector<std::string> bones;
         if (!ReadWeights(nif, s, bones, p.weights)) p.weights.clear();
@@ -357,7 +446,7 @@ namespace {
 
 FitScore MeasureFit(const Assets& a, const std::filesystem::path& source, const std::filesystem::path& outNif,
                     const std::filesystem::path& outTri, const std::vector<FitPreset>& presets,
-                    const std::filesystem::path& builtTorso) {
+                    const std::filesystem::path& builtTorso, const std::vector<bool>& gone) {
     nifly::NifFile was, is;
     if (was.Load(source) != 0) throw std::runtime_error("cannot load " + PathText(source));
     if (is.Load(outNif) != 0) throw std::runtime_error("cannot load " + PathText(outNif));
@@ -420,19 +509,21 @@ FitScore MeasureFit(const Assets& a, const std::filesystem::path& source, const 
         FitMesh skin;
         for (const auto& p : side.skin) Append(skin, Shaped(nif, p, preset, pose, joints), p.mesh.tris);
         State s{{}, like ? HeadSurface(std::move(skin.verts), *like) : HeadSurface(std::move(skin.verts), skin.tris)};
-        for (const auto& p : side.armor) s.armor.push_back({p.mesh.name, Shaped(nif, p, preset, pose, joints), p.mesh.tris});
+        for (const auto& p : side.armor) s.armor.push_back({p.mesh.name, Shaped(nif, p, preset, pose, joints), p.mesh.tris, p.mesh.solid});
         return s;
     };
     using Faces = std::vector<std::vector<bool>>;
-    const auto through = [](const State& s) {
+    // Per face whether the skin already lay over it in the original, shown or not: when nothing moved but the rim of the
+    // layer above, that is no skin coming through.
+    const auto before = [](const State& s) {
         Faces f;
         for (const auto& m : s.armor) f.push_back(SkinThrough(m, s.skin));
         return f;
     };
     const auto rest0 = state(was, from, nullptr, nullptr, nullptr), rest1 = state(is, to, nullptr, nullptr, nullptr);
-    const auto shown = through(rest0);
+    const auto shown = before(rest0);
     const auto fresh = [&](const State& s, const Faces* alsoShown) {
-        const auto now = through(s);
+        const auto now = SkinShows(s.armor, s.skin, torso ? std::vector<bool>() : gone);  // a torso's file has its skin cut already
         int n = 0;
         for (std::size_t m = 0; m < now.size(); ++m)
             for (std::size_t f = 0; f < now[m].size(); ++f)
@@ -465,7 +556,7 @@ FitScore MeasureFit(const Assets& a, const std::filesystem::path& source, const 
 
     std::map<std::string, Faces> posed;
     if (torso)
-        for (const auto& pose : FitPoses()) posed[pose.name] = through(state(was, from, nullptr, &pose, &rest0.skin));
+        for (const auto& pose : FitPoses()) posed[pose.name] = before(state(was, from, nullptr, &pose, &rest0.skin));
     std::vector<const FitPreset*> shapesOf;
     for (const auto& p : presets) shapesOf.push_back(&p);
     if (shapesOf.empty()) shapesOf.push_back(nullptr);

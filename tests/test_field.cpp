@@ -491,6 +491,22 @@ TEST(FitShapes_DropsTinyMorphOffsets) {
     }
 }
 
+// The gentler settings: nothing is moved that skin does not come through.
+TEST(FitShapes_WithoutHeightsAndLiftTheFieldCarriesItAlone) {
+    const auto a = BallWithSliders(0.25f);
+    const auto shell = Shaped("shell", SphereMesh(5.03f, 24, 32));
+    const std::vector<FitPreset> presets{{"out", {{"Out", 3.0f}, {"Up", 3.0f}}}};
+    const auto worst = [&](const FieldSettings& how, const std::vector<FitPreset>& p) {
+        const auto fit = FitShapes(a, {shell}, {a.ube.base, a.ube.base}, {.presets = p, .how = how});
+        float most = 0.0f;
+        for (std::size_t i = 0; i < shell.from.size(); ++i) most = std::max(most, fit.verts[1].at(0)[i].DistanceTo(shell.from[i]));
+        return most;
+    };
+    CHECK(worst({}, {}) > 0.04f);  // to the least height aimed for
+    CHECK(worst({.heights = false, .lift = false}, presets) < 0.03f);
+    CHECK(worst({.heights = false}, presets) > 0.04f);
+}
+
 TEST(FitShapes_APresetAsAWholeIsClean) {
     // Each slider alone is checked at 1; three times both is more than either showed.
     const auto a = BallWithSliders(0.25f);
@@ -638,7 +654,7 @@ TEST(Integration_FitField_ShlhCuirass) {
     const auto report = Convert(*assets, src, out, tri, options);
     CHECK(report.gone.size() == assets->ube.base.size());
     const auto fast = MeasureFit(*assets, src, out, tri, {});
-    auto fit = FitField(*assets, src, {.gone = report.gone});
+    auto fit = FitField(*assets, src, {.gone = report.gone, .how = kFieldTries[2]});  // the one that wins here
     options.field = &fit;
     Convert(*assets, src, out, tri, options);
     const auto field = MeasureFit(*assets, src, out, tri, {});

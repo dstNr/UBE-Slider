@@ -16,7 +16,7 @@
 namespace ubeconv {
 
 // Tuned on docs/measurements/field-fit-reference.txt.
-inline constexpr float kFieldEps = 1.0f;          // softening radius of the field that carries the armor along
+inline constexpr float kFieldEps = 1.0f;          // FieldSettings::eps unless said otherwise
 inline constexpr float kFieldPiece = 0.8f;        // the skin counts in pieces with edges up to this
 inline constexpr float kFieldGap = 0.1f;          // least height over the skin aimed for
 inline constexpr float kFieldHeightFull = 2.0f;   // the original height is restored fully up to here
@@ -126,7 +126,6 @@ private:
         std::size_t inner;
         bool crossing = false;  // the shapes run through each other about here: neither is the outer one
     };
-    static bool Gone(const Vector3& p, const HeadSurface& skin, const std::vector<bool>& gone);
     static Vector3 At(const Spot& s, const std::vector<Vector3>& v) {
         return v[s.points[0]] * s.part[0] + v[s.points[1]] * s.part[1] + v[s.points[2]] * s.part[2];
     }
@@ -164,12 +163,31 @@ struct FieldFit {
     std::vector<std::map<std::string, SparseDiff>> morphs;     // [shape], slider -> global offsets, for both variants
     std::vector<std::vector<BoneWeights>> weights;             // [shape]; empty: Convert's own (TransferWeights)
 };
+struct FieldSettings {
+    float eps = kFieldEps;  // softening radius of the field that carries the armor along
+    bool heights = true;    // brings back the original heights over the skin
+    bool push = true;       // pushes the armor out where skin comes through at rest
+    bool lift = true;       // ... and lifts the rest shape where it does with a preset or in a pose
+};
+// Every correction bends the armor a little. Where one costs more than it gains (hands, boots, thick folds), a fit without
+// it or a softer one can be nowhere worse. In this order, those that guard the most first; tuned on the 88 armors that
+// lost with the first one alone.
+inline constexpr std::array<FieldSettings, 7> kFieldTries{{
+    {},
+    {.heights = false},
+    {.eps = 2.0f, .heights = false},
+    {.eps = 2.2f},
+    {.lift = false},
+    {.heights = false, .lift = false},
+    {.push = false, .lift = false},
+}};
 struct FieldOptions {
     std::array<std::filesystem::path, 2> builtTorso;  // _0, _1; like ConvertOptions::builtTorso
     std::vector<std::string> armorShapes;             // like ConvertOptions::armorShapes
     std::vector<bool> gone;                           // ConvertReport::gone of the usual conversion
     bool foldBreasts = false;                         // the usual conversion made the breasts rigid (FoldBreastWeights)
     std::vector<FitPreset> presets;                   // to look good with, each as a whole
+    FieldSettings how;
 };
 FieldFit FitField(const Assets& a, const std::filesystem::path& inNif, const FieldOptions& opt);
 // The same for shapes already read. `skins`: the UBE body per weight variant, vertices like a.ube. `own`: see FieldGuard.

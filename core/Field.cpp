@@ -419,14 +419,6 @@ FieldGuard::FieldGuard(const std::vector<FieldShape>& shapes, const HeadSurface&
 
 void FieldGuard::KeepRigid(std::vector<Vector3>& points) const { Rigidify(from_, points, rigid_); }
 
-bool FieldGuard::Gone(const Vector3& p, const HeadSurface& skin, const std::vector<bool>& gone) {
-    if (gone.empty()) return false;
-    const auto at = skin.Bind(p, 1.0f, 2.0f);
-    const auto& t = skin.Triangles()[at.tri];
-    const auto most = std::ranges::max_element(at.w) - at.w.begin();
-    return gone[most == 0 ? t.p1 : most == 1 ? t.p2 : t.p3];
-}
-
 std::vector<std::uint32_t> FieldGuard::Under(const std::vector<Vector3>& points, const HeadSurface& skin) const {
     std::vector<std::uint32_t> under(spots_.size());
     ParallelFor(spots_.size(), [&](std::size_t i) { under[i] = skin.Bind(At(spots_[i], points), 1.0f, 2.0f).tri; });
@@ -456,7 +448,7 @@ std::set<std::uint32_t> FieldGuard::NewlyThrough(const std::vector<Vector3>& poi
         const auto p = At(s, points), was = At(s, before);
         if (p.DistanceTo(was) < 1e-4f) return;
         const float h = skin.Height(p);
-        if (!(h < 0.0f && h > s.deepest) || skin.Height(was) < 0.0f || Gone(p, skin, gone)) return;
+        if (!(h < 0.0f && h > s.deepest) || skin.Height(was) < 0.0f || CutAway(p, skin, gone)) return;
         const std::lock_guard g(lock);
         out.insert(s.points.begin(), s.points.end());
     });
@@ -526,7 +518,7 @@ std::vector<Vector3> FieldGuard::PushOut(const std::vector<Vector3>& points, con
             const auto p = At(spots_[i], now);
             const float h = skin.Height(p);
             const float target = spots_[i].least + kFieldOver;
-            if (!(h < spots_[i].least && h > spots_[i].deepest) || Gone(p, skin, gone)) return;
+            if (!(h < spots_[i].least && h > spots_[i].deepest) || CutAway(p, skin, gone)) return;
             // On a coarse face the corners take only a part of the push (Spread): ask for more, or push them themselves.
             float arrives = 0.0f;
             for (int c = 0; c < 3; ++c) {
@@ -607,10 +599,10 @@ namespace {
     }
 
     // Per point the move of the skin around it.
-    void GoAlong(std::vector<Vector3>& points, const SkinField& field, const std::vector<Vector3>& moves) {
+    void GoAlong(std::vector<Vector3>& points, const SkinField& field, const std::vector<Vector3>& moves, float eps) {
         ParallelFor(points.size(), [&](std::size_t i) {
             Vector3 d;
-            for (const auto& h : field.At(points[i], kFieldEps)) d += moves[h.index] * h.weight;
+            for (const auto& h : field.At(points[i], eps)) d += moves[h.index] * h.weight;
             points[i] += d;
         });
     }
@@ -623,7 +615,7 @@ namespace {
 
     // Brings the points back to the heights they had over 3BA's skin, as a soft field over all shapes.
     void RestoreHeights(std::vector<Vector3>& points, const FieldGuard& guard, const SkinField& field, const HeadSurface& skin,
-                        const std::vector<bool>& gone) {
+                        const std::vector<bool>& gone, float eps) {
         for (const float radius : {1.0f, 1.0f, 0.6f, 0.6f}) {
             std::vector<Vector3> want(points.size());
             std::vector<float> weight(points.size(), 0.0f);
@@ -637,7 +629,7 @@ namespace {
                     if (gone[t.p1] && gone[t.p2] && gone[t.p3]) return;
                 }
                 weight[i] = w;
-                want[i] = field.Outward(points[i], kFieldEps) * std::clamp(WantedHeight(was) - is, -1.0f, 1.0f);
+                want[i] = field.Outward(points[i], eps) * std::clamp(WantedHeight(was) - is, -1.0f, 1.0f);
             });
             const Merged merged(points, want, &weight, radius / 2);
             const PointIndex index(merged.at);
@@ -726,7 +718,7 @@ FieldFit FitShapes(const Assets& a, const std::vector<FieldShape>& shapes, const
     std::vector<Vector3> moves(a.ref.base.size());
     for (const auto& [i, d] : a.ref.sliders.at(a.refSlider))
         if (i < moves.size()) moves[i] = d * a.refSign;
-    GoAlong(along, SkinField(a.ref.base, a.ref.tris), moves);
+    GoAlong(along, SkinField(a.ref.base, a.ref.tris), moves, opt.how.eps);
     const SkinField ube(a.ube.base, tris);
 
     std::array<FieldRest, 2> rest;
@@ -735,13 +727,13 @@ FieldFit FitShapes(const Assets& a, const std::vector<FieldShape>& shapes, const
         // ... and to the body the user built.
         std::vector<Vector3> built(skins[k].size());
         for (std::size_t i = 0; i < built.size(); ++i) built[i] = skins[k][i] - a.ube.base[i];
-        GoAlong(points, ube, built);
+        GoAlong(points, ube, built, opt.how.eps);
         guard.KeepRigid(points);
         const auto& skin = rest[k].skin.emplace(skins[k], tris);
         const SkinField field(skins[k], tris);
-        RestoreHeights(points, guard, field, skin, opt.gone);
+        if (opt.how.heights) RestoreHeights(points, guard, field, skin, opt.gone, opt.how.eps);
         rest[k].outward = OutwardAt(points, field, 0.7f);
-        const auto push = guard.PushOut(points, skin, rest[k].outward, opt.gone, kFieldRestRounds, true);
+        const auto push = guard.PushOut(points, skin, rest[k].outward, opt.gone, opt.how.push ? kFieldRestRounds : 0, true);
         for (std::size_t i = 0; i < points.size(); ++i) points[i] += push[i];
         rest[k].under = guard.Under(points, skin);
     }
@@ -774,7 +766,7 @@ FieldFit FitShapes(const Assets& a, const std::vector<FieldShape>& shapes, const
     {
         const SkinField field(a.ube.base, tris);
         const auto near = [&](const Vector3& p) {
-            auto hits = field.At(p, kFieldEps);
+            auto hits = field.At(p, opt.how.eps);
             const float most = std::ranges::max(hits, {}, &PointIndex::Hit::weight).weight;
             std::erase_if(hits, [&](const auto& h) { return h.weight < 1e-3f * most; });  // thousands, for four bones
             return hits;
@@ -806,7 +798,7 @@ FieldFit FitShapes(const Assets& a, const std::vector<FieldShape>& shapes, const
     std::vector<const FitPreset*> states;
     for (const auto& p : opt.presets) states.push_back(&p);
     if (states.empty()) states.push_back(nullptr);
-    for (std::size_t v = 0; v < 2; ++v) {
+    for (std::size_t v = 0; opt.how.lift && v < 2; ++v) {
         auto& points = rest[v].points;
         const auto start = points;
         // Spread again at rest: layers that part in a pose would else be lifted one by one, through each other.

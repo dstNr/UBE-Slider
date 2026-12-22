@@ -49,6 +49,54 @@ TEST(SkinThrough_FindsABumpBetweenTheVertices) {
     CHECK(Count(SkinThrough(Cloth(0.5f), skin)) == 0);
 }
 
+// Where the skin is cut away the closest skin is the other side of the body, and the point seems to lie deep inside it.
+TEST(SkinThrough_SkinFarAwayIsNotThrough) {
+    const auto back = GridMesh(41, 0.1f, [](float, float) { return 10.0f; });  // faces up, away from the origin
+    CHECK(Count(SkinThrough(Cloth(4.0f), HeadSurface(back.verts, back.tris))) == 0);
+    CHECK(Count(SkinThrough(Cloth(9.0f), HeadSurface(back.verts, back.tris))) > 0);
+}
+
+// The skin of a body ends at the neck and the wrists: whether a lining lies inside it there is told by the skin beside it.
+TEST(SkinThrough_GoesOnPastTheSkinsBorder) {
+    const auto body = GridMesh(41, 0.1f, [](float, float) { return 10.0f; });
+    const HeadSurface skin(body.verts, body.tris);
+    CHECK(Count(SkinThrough(Moved(Cloth(9.5f), {5, 0, 0}), skin)) > 0);
+    CHECK(Count(SkinThrough(Moved(Cloth(10.5f), {5, 0, 0}), skin)) == 0);
+}
+
+TEST(SkinShows_NotUnderASolidLayer) {
+    const auto up = [](FitMesh m) { return Moved(std::move(m), {0, 0, 10}); };  // HeadSurface: outside is away from the origin
+    const auto m = up(Named("skin", GridMesh(41, 0.1f, [](float x, float y) {
+        return 0.3f * std::exp(-(std::pow(x - 1.3f, 2.0f) + std::pow(y - 0.6f, 2.0f)) / 0.15f);
+    })));
+    const HeadSurface skin(m.verts, m.tris);
+    const auto lining = up(Cloth(0.1f));
+    auto coat = up(Cloth(0.5f));
+    const auto shows = [&](const std::vector<FitMesh>& armor) { return Count(SkinShows(armor, skin).front()); };
+    CHECK(shows({lining}) > 0);
+    CHECK(shows({lining, coat}) == 0);
+    CHECK(shows({lining, up(Cloth(-0.5f))}) > 0);  // under the skin it hides nothing
+    CHECK(shows({lining, up(Cloth(5.0f))}) > 0);   // so far out it is seen under
+    coat.solid = false;
+    CHECK(shows({lining, coat}) > 0);
+    // Skin the outfit cuts away is not there to be seen.
+    CHECK(Count(SkinShows({lining}, skin, std::vector<bool>(m.verts.size(), true)).front()) == 0);
+    CHECK(Count(SkinShows({lining}, skin, std::vector<bool>(m.verts.size(), false)).front()) > 0);
+}
+
+TEST(MeasureEdges_IgnoresChangesTooSmallToSee) {
+    const auto fine = Named("g", GridMesh(5, 0.06f, [](float, float) { return 0.0f; }));
+    auto wide = fine;
+    for (auto& v : wide.verts) v.x *= 1.5f;
+    CHECK(MeasureEdges(fine, wide).stretched == 0 && MeasureEdges(fine, wide).maxStretch == 0.0f);
+    for (auto& v : wide.verts) v.x *= 3.0f;
+    CHECK(MeasureEdges(fine, wide).stretched > 0 && MeasureEdges(fine, wide).maxStretch > 3.0f);
+    const auto grid = Named("g", GridMesh(5, 1.0f, [](float, float) { return 0.0f; }));
+    auto bit = grid;
+    for (auto& v : bit.verts) v.x *= 1.2f;
+    CHECK(MeasureEdges(grid, bit).maxStretch == 0.0f);  // no stretched edge, no largest stretch
+}
+
 TEST(MeasureEdges_CountsStretchAndCreases) {
     const auto grid = Named("g", GridMesh(5, 1.0f, [](float, float) { return 0.0f; }));
     CHECK(MeasureEdges(grid, grid).stretched == 0 && MeasureEdges(grid, grid).creases == 0);
@@ -80,6 +128,24 @@ TEST(SwappedPoints_OnlyWhenTheOrderChanges) {
     CHECK(SwappedPoints(two, {Moved(low, {0, 0, 0.4f}), high}) > 0);
     // Through z = 0 the surface's orientation guess (HeadSurface) flips, the order of the layers does not.
     CHECK(SwappedPoints(two, {Moved(low, {0, 0, -3}), Moved(high, {0, 0, -3})}) == 0);
+}
+
+// Cloth to be seen from both sides is often two sheets at one place, facing away from each other. Which one is the closest
+// is chance.
+TEST(SwappedPoints_DoubledClothHasNoOrderToLose) {
+    const auto doubled = [](float second) {
+        auto m = GridMesh(5, 1.0f, [](float, float) { return 1.0f; });
+        const auto n = m.verts.size(), all = m.tris.size();
+        for (std::size_t i = 0; i < n; ++i) m.verts.push_back(m.verts[i] + Vector3(0, 0, second));
+        for (std::size_t i = 0; i < all; ++i) {
+            const auto t = m.tris[i];
+            m.tris.emplace_back(static_cast<std::uint16_t>(t.p1 + n), static_cast<std::uint16_t>(t.p3 + n), static_cast<std::uint16_t>(t.p2 + n));
+        }
+        return Named("doubled", m);
+    };
+    const auto high = Named("high", GridMesh(5, 1.0f, [](float, float) { return 1.3f; }));
+    CHECK(SwappedPoints({doubled(-0.001f), high}, {doubled(0.001f), high}) == 0);
+    CHECK(SwappedPoints({doubled(-0.001f), high}, {doubled(0.001f), Moved(high, {0, 0, -0.6f})}) > 0);
 }
 
 TEST(SwappedPoints_SkipsShapesWithoutTriangles) {

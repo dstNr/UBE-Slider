@@ -139,8 +139,7 @@ namespace {
                 if (it->is_regular_file()) ++n[it->path().extension().string()];
             return n;
         }
-        Pipeline::Prepared Both() const {
-            const Pipeline::FieldRequest request;
+        Pipeline::Prepared Both(const Pipeline::FieldRequest& request = {}) const {
             return Pipeline::Prepare(env, Pipeline::Describe(env, "armor\\test\\x_1.nif"), &request);
         }
     };
@@ -165,6 +164,23 @@ TEST(Prepare_LeavesOnlyTmpFilesUntilPublish) {
     const auto r = Pipeline::Publish(b.env, std::move(p), true);
     CHECK(r.outcome == Pipeline::Outcome::Converted && r.tri == tri && r.entry.ok);
     CHECK(b.Files() == (std::map<std::string, int>{{".nif", 2}, {".tri", 1}}));
+}
+
+TEST(Prepare_TriesOtherSettingsUntilOneIsNowhereWorse) {
+    const char* root = TestData();
+    if (!root) return;
+    const Bench b(root, kZen / "[Zen] - SHLH Cuirass v2/[Zen] - SHLH Cuirass v2.nif", "tries");
+    // The first loses by a hair, the second wins, the third is not looked at.
+    const auto alone = b.Both({.tries = {{}}}), second = b.Both({.tries = {{}, {.eps = 2.0f, .heights = false}, {.eps = 8.0f}}});
+    const auto wins = [](const Pipeline::Prepared& p) {
+        std::string why;
+        return p.field && ubeconv::FieldWins(*p.fast.score, *p.field->score, why);
+    };
+    CHECK(alone.field && !wins(alone));
+    CHECK(wins(second));
+    const auto none = b.Both({.tries = {{}, {.eps = 8.0f}}});
+    CHECK(none.field && none.field->score->maxStretch == alone.field->score->maxStretch);  // the first speaks for all
+    CHECK(b.Files() == (std::map<std::string, int>{{".tmp", 18}}));  // two versions of each, nothing of the others
 }
 
 TEST(Prepare_FieldFailureKeepsFast) {

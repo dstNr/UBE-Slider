@@ -1,6 +1,5 @@
 #include "Pipeline.h"
 
-#include "Field.h"
 #include "Seh.h"
 
 #include <algorithm>
@@ -224,7 +223,7 @@ namespace UBEComp::Pipeline {
             for (std::size_t i = 0; i < v.files.size(); ++i)
                 score = ubeconv::Worse(score, ubeconv::MeasureFit(*env.assets, d.source, Tmp(env.writeMeshes / fs::path(v.files[i])),
                                                                   Tmp(env.writeMeshes / fs::path(v.tri)), request.presets,
-                                                                  BuiltTorso(env, WeightVariant(d.outs.meshes[i]))));
+                                                                  BuiltTorso(env, WeightVariant(d.outs.meshes[i])), v.report.gone));
             v.score = std::move(score);
             v.msMeasure = Since(t0);
         }
@@ -318,7 +317,7 @@ namespace UBEComp::Pipeline {
         d.done = false;
         if (!request) return p;
 
-        Version field = Named(d, stamp + 1);
+        std::vector<Version> fields;  // the first for its verdict, then one that is nowhere worse
         const bool ok = Guarded(
             [&] {
                 RequireWhole(d.source);
@@ -327,23 +326,35 @@ namespace UBEComp::Pipeline {
                 p.excluded = !p.fieldNote.empty();
                 Measure(env, d, *request, p.fast);
                 if (p.excluded) return;
-                const auto t0 = std::chrono::steady_clock::now();
                 ubeconv::FieldOptions options;
                 options.builtTorso = {BuiltTorso(env, 0), BuiltTorso(env, 1)};
                 options.armorShapes = built;
                 options.gone = p.fast.report.gone;
                 options.foldBreasts = !p.fast.report.folded.empty();
                 options.presets = request->presets;
-                const auto fit = ubeconv::FitField(*env.assets, d.source, options);
-                field.ms = Since(t0);
-                Write(env, d, built, &fit, field);
-                Measure(env, d, *request, field);
+                for (std::size_t i = 0; i < request->tries.size(); ++i) {
+                    const auto t0 = std::chrono::steady_clock::now();
+                    options.how = request->tries[i];
+                    auto& field = fields.emplace_back(Named(d, stamp + 1 + i));
+                    const auto fit = ubeconv::FitField(*env.assets, d.source, options);
+                    field.ms = Since(t0);
+                    Write(env, d, built, &fit, field);
+                    Measure(env, d, *request, field);
+                    std::string why;
+                    const bool fits = ubeconv::FieldWins(*p.fast.score, *field.score, why) || why == ubeconv::kNoGain;
+                    if (i > 0) {
+                        if (fits) std::swap(fields.front(), field);
+                        RemoveTemps(env, field);
+                        fields.pop_back();
+                    }
+                    if (fits) break;
+                }
             },
             error);
         if (ok && !p.excluded) {
-            p.field = std::move(field);
+            p.field = std::move(fields.front());
         } else if (!ok) {
-            RemoveTemps(env, field);
+            for (const auto& v : fields) RemoveTemps(env, v);
             p.fieldNote = error.empty() ? "failed" : error;
         }
         return p;

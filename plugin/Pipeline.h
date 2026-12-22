@@ -2,7 +2,7 @@
 // The per-armor conversion shared by the plugin (AutoConvert), the CLI dry run and the CLI prebuild. No game code:
 // file lookups go through Env, so the plugin sees Data and the CLI sees the MO2 roots.
 
-#include "FitMeasure.h"
+#include "Field.h"
 #include "Logic.h"
 #include "ubeconv.h"
 
@@ -82,6 +82,8 @@ namespace UBEComp::Pipeline {
     };
     struct FieldRequest {
         std::vector<ubeconv::FitPreset> presets;
+        // One after the other until one is nowhere worse than fast.
+        std::vector<ubeconv::FieldSettings> tries{ubeconv::kFieldTries.begin(), ubeconv::kFieldTries.end()};
     };
     struct Prepared {
         Described what;

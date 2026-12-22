@@ -76,7 +76,7 @@ namespace UBEComp::Logic {
         std::string picked;         // "none": nothing to convert (no 3BA armor)
     };
     // Bump whenever core/Field, core/FitMeasure or the choice changes: prebuild chooses again for every outfit.
-    inline constexpr std::uint32_t kFieldVersion = 1;
+    inline constexpr std::uint32_t kFieldVersion = 2;
     std::vector<FieldEntry> ParseFieldList(std::string_view text);
     std::string FormatFieldList(const std::vector<FieldEntry>& entries);
     // Makes FieldUpToDate false for the armor until it is chosen again.

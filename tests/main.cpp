@@ -1,15 +1,16 @@
 #include "check.h"
 
 #include <cstdlib>
+#include <cstring>
 #include <exception>
 
-// Without arguments every test; "<k> <n>": every n-th from the k-th on, to run n processes side by side (each needs its
+// Without arguments every test; "<text>": those with it in the name; "<k> <n>": every n-th from the k-th on, to run n processes side by side (each needs its
 // own TEMP, the tests write to fixed names there).
 int main(int argc, char** argv) {
     const int k = argc == 3 ? std::atoi(argv[1]) : 0, n = argc == 3 ? std::atoi(argv[2]) : 1;
     int at = 0;
     for (auto& [name, fn] : TestRegistry()) {
-        if (at++ % n != k) continue;
+        if (at++ % n != k || (argc == 2 && !std::strstr(name, argv[1]))) continue;
         const int before = g_failures;
         try {
             fn();
