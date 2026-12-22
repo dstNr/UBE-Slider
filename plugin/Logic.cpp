@@ -77,6 +77,24 @@ namespace UBEComp::Logic {
 
     // One entry per line, tab separated: output, source, size, mtime, converterVersion, ok|failed, materialSize,
     // materialMtime. Converter 16 and older wrote the first six only.
+    std::optional<std::pair<std::string, float>> ParsePresetArg(std::string_view arg) {
+        float weight = 1.0f;
+        const auto colon = arg.rfind(':');
+        // A drive's colon is followed by a path, never by digits only.
+        if (colon != std::string_view::npos && colon + 1 < arg.size() &&
+            arg.find_first_not_of("0123456789", colon + 1) == std::string_view::npos) {
+            int percent = 0;
+            const auto digits = arg.substr(colon + 1);
+            if (digits.size() > 3) return std::nullopt;
+            for (const char c : digits) percent = percent * 10 + (c - '0');
+            if (percent > 100) return std::nullopt;
+            weight = static_cast<float>(percent) / 100.0f;
+            arg = arg.substr(0, colon);
+        }
+        if (arg.empty()) return std::nullopt;
+        return std::pair{std::string(arg), weight};
+    }
+
     std::vector<ManifestEntry> ParseManifest(std::string_view text) {
         std::vector<ManifestEntry> out;
         std::istringstream in{std::string(text)};

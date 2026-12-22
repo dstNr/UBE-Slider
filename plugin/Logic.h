@@ -24,6 +24,10 @@ namespace UBEComp::Logic {
     std::vector<std::string> UbeRaceCandidates(std::string_view edid, std::string_view morphEdid, std::string_view ini,
                                                bool playerRace);
 
+    // "<preset xml>:<weight 0..100>" (--preset) as the path and the weight / 100; without a weight 1. nullopt for an empty
+    // path or a weight above 100.
+    std::optional<std::pair<std::string, float>> ParsePresetArg(std::string_view arg);
+
     // Lowercase, backslashes, no leading "meshes\".
     std::string NormalizeMeshPath(std::string_view path);
     // PGPatcher copies a mesh it patches differently per record to "_pgpatcher_dups\<n>\<path>": the path without

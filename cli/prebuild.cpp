@@ -140,6 +140,18 @@ namespace {
     }
 }  // namespace
 
+std::vector<std::string> ReadMeshList(const fs::path& file) {
+    std::ifstream in(file);
+    if (!in) throw std::runtime_error("cannot read " + PathText(file));
+    std::vector<std::string> out;
+    std::string line;
+    while (std::getline(in, line)) {
+        line = Trim(line);
+        if (!line.empty() && !line.starts_with('#')) out.push_back(Logic::NormalizeMeshPath(line));
+    }
+    return out;
+}
+
 int Prebuild(int argc, char** argv) {
     fs::path mo2, gameData, out, list;
     std::string profile, only;
@@ -194,11 +206,7 @@ int Prebuild(int argc, char** argv) {
     }
 
     // 4. References, slider sets, the zeroed check.
-    std::vector<fs::path> bs;
-    for (const auto& r : roots) {
-        std::error_code ec;
-        if (fs::is_directory(r / "CalienteTools" / "BodySlide", ec)) bs.push_back(r / "CalienteTools" / "BodySlide");
-    }
+    const auto bs = BodySlideRoots(roots);
     std::printf("%zu data roots, %zu with BodySlide data\n", roots.size(), bs.size());
     auto t0 = std::chrono::steady_clock::now();
     const auto assets = ubeconv::LoadAssets(bs);
@@ -230,14 +238,7 @@ int Prebuild(int argc, char** argv) {
     // 6. What to convert.
     auto tasks = Logic::PrebuildTasks(game, prebuild);
     if (!list.empty()) {
-        std::ifstream in(list);
-        if (!in) throw std::runtime_error("cannot read " + PathText(list));
-        std::string line;
-        while (std::getline(in, line)) {
-            line = Trim(line);
-            if (line.empty() || line.starts_with('#')) continue;
-            AddTask(tasks, Logic::NormalizeMeshPath(line));
-        }
+        for (auto& mesh : ReadMeshList(list)) AddTask(tasks, std::move(mesh));
     }
     if (!only.empty()) {
         std::vector<std::string> keys;

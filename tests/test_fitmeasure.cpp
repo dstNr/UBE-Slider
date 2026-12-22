@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <filesystem>
 
 using namespace ubeconv;
 
@@ -154,4 +156,68 @@ TEST(Worse_TakesTheWorseOfEachValue) {
     const auto w = Worse(a, b);
     CHECK(w.newSkin.at("rest") == 2 && w.newSkin.at("leg_left") == 12 && w.swapped == 8);
     CHECK_NEAR(w.maxStretch[1], 0.9f, 1e-6f);
+}
+
+namespace {
+    const FitPose& PoseNamed(const std::string& name) { return *std::ranges::find(FitPoses(), name, &FitPose::name); }
+    const std::map<std::string, Vector3> kPivots{{"NPC L Thigh [LThg]", Vector3(-6, 1, 68)}, {"NPC R Thigh [RThg]", Vector3(6, 1, 68)},
+                                                 {"NPC L UpperArm [LUar]", Vector3(-12, 0, 100)}, {"NPC R UpperArm [RUar]", Vector3(12, 0, 100)}};
+}
+
+TEST(PoseVerts_RaisesOnlyTheLeftLeg) {
+    const std::vector<Vector3> rest{Vector3(-6, 1, 58), Vector3(6, 1, 58)};
+    const auto p = PoseVerts(rest, {{{"NPC L Thigh [LThg]", 1.0f}}, {{"NPC R Thigh [RThg]", 1.0f}}}, PoseNamed("leg_left"), kPivots);
+    CHECK_NEAR(p.verts[0].y - 1.0f, 8.66f, 0.01f);
+    CHECK_NEAR(p.verts[0].z - 68.0f, -5.0f, 0.01f);
+    CHECK((p.verts[1] - rest[1]).length() < 1e-4f);
+}
+
+TEST(PoseVerts_TurnsLowerLegWithTheThigh) {
+    const std::vector<Vector3> rest{Vector3(-6, 1, 38), Vector3(-6, 1, 8)};
+    const auto p = PoseVerts(rest, {{{"NPC L Calf [LClf]", 1.0f}}, {{"NPC L Foot [Lft ]", 1.0f}}}, PoseNamed("leg_left"), kPivots);
+    CHECK_NEAR(p.verts[0].z - 68.0f, -15.0f, 0.01f);
+    CHECK_NEAR(p.verts[1].z - 68.0f, -30.0f, 0.01f);
+}
+
+TEST(PoseVerts_LegsApartAndArmsUpGoOutwardOnBothSides) {
+    const std::vector<Vector3> legs{Vector3(-6, 1, 58), Vector3(6, 1, 58)};
+    const auto l = PoseVerts(legs, {{{"NPC L Thigh [LThg]", 1.0f}}, {{"NPC R Thigh [RThg]", 1.0f}}}, PoseNamed("legs_apart"), kPivots);
+    CHECK_NEAR(l.verts[0].x, -11.0f, 0.01f);
+    CHECK_NEAR(l.verts[1].x, 11.0f, 0.01f);
+    const std::vector<Vector3> arms{Vector3(-20, 0, 92), Vector3(20, 0, 92)};
+    const auto u = PoseVerts(arms, {{{"NPC L Forearm [LLar]", 1.0f}}, {{"NPC R Forearm [RLar]", 1.0f}}}, PoseNamed("arms"), kPivots);
+    CHECK(u.verts[0].z > 104.0f && u.verts[1].z > 104.0f);
+    CHECK(u.verts[0].x < -12.0f && u.verts[1].x > 12.0f);
+}
+
+TEST(PoseVerts_MixedWeightsAndTheirTurn) {
+    const std::vector<Vector3> rest{Vector3(-6, 1, 58), Vector3(0, 0, 0)};
+    const auto p = PoseVerts(rest, {{{"NPC L Thigh [LThg]", 0.5f}, {"NPC Pelvis [Pelv]", 0.5f}}, {}}, PoseNamed("leg_left"), kPivots);
+    CHECK_NEAR(p.verts[0].y - 1.0f, 4.33f, 0.01f);
+    CHECK((p.turn[0] * Vector3(0, 0, -10) - (p.verts[0] - kPivots.at("NPC L Thigh [LThg]"))).length() < 0.01f);
+    CHECK((p.verts[1] - rest[1]).length() < 1e-6f);  // without weights a point stays put
+    CHECK((p.turn[1] * Vector3(1, 2, 3) - Vector3(1, 2, 3)).length() < 1e-6f);
+}
+
+TEST(Integration_MeasureFit_ShlhCuirass) {
+    const char* root = std::getenv("UBECOMP_TESTDATA");
+    if (!root) {
+        std::printf("  skipped: UBECOMP_TESTDATA not set\n");
+        return;
+    }
+    const std::filesystem::path d(root);
+    const auto assets = LoadAssets({d / "ube/0base/CalienteTools/Bodyslide", d / "refs/CalienteTools/Bodyslide"});
+    const auto src = d / "shlh3ba/Sav'Har Life Hunter 2K/CalienteTools/BodySlide/ShapeData/[Zen] - SHLH Cuirass v2/[Zen] - SHLH Cuirass v2.nif";
+    const auto out = std::filesystem::temp_directory_path() / "ubeconv_it_measure.nif";
+    const auto tri = std::filesystem::path(out).replace_extension(".tri");
+    Convert(*assets, src, out, tri, ConvertOptions{});
+    const auto s = MeasureFit(*assets, src, out, tri, {});
+    std::printf("  rest %d, stretched %d, max %.2f, creases %d, swapped %d, stand-off %.2f%%\n", s.newSkin.at("rest"), s.stretched[0],
+                s.maxStretch[0], s.creases[0], s.swapped, s.standOff);
+    CHECK(s.newSkin.contains("leg_left") && s.newSkin.contains("soft"));
+    CHECK(!s.newSkin.contains("preset"));
+    CHECK(s.maxStretch[0] > 0.0f && s.maxStretch[1] == 0.0f);
+    const auto p = MeasureFit(*assets, src, out, tri, {{"big", {{"BreastsBigger", 1.0f}}}});
+    CHECK(p.newSkin.contains("preset"));
+    CHECK(p.maxStretch[0] == s.maxStretch[0] && p.maxStretch[1] > 0.0f);
 }

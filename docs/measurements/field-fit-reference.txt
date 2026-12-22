@@ -1,0 +1,16 @@
+bdo reborn gotha rensa f\gr_main_1.nif
+armor\bandit\1stpersonbodyf_1.nif
+armor\hide\f\1stpersoncuirassheavy_1.nif
+armor\iron\f\cuirassheavy_1.nif
+clothes\monk\1stpersonmonkrobes_f_1.nif
+dlc01\clothes\vampire\vampirerobesf_v2_1.nif
+hwybee\silverdesire\silver desire sfw top_1.nif
+bdo reborn nereid\c_main_1.nif
+armor\orcish\cuirassf_1.nif
+hmmworks\marika_the_eternal\dress_1.nif
+# Handschuhe, flache Stiefel, mehrteiliges Outfit
+armor\orcish\gauntletsf_1.nif
+armor\orcish\bootsf_1.nif
+hmmworks\marika_the_eternal\belt_1.nif
+hmmworks\marika_the_eternal\panties_1.nif
+hmmworks\marika_the_eternal\heels_1.nif

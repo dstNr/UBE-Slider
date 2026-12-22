@@ -5,6 +5,7 @@
 #include "ubeconv.h"
 
 #include <array>
+#include <filesystem>
 #include <map>
 #include <string>
 #include <vector>
@@ -49,5 +50,52 @@ FitScore Worse(const FitScore& a, const FitScore& b);
 // Whether `field` replaces `fast`: worse in no value, better in one. `why` names the first value that is worse with both
 // numbers, or "no gain".
 bool FieldWins(const FitScore& fast, const FitScore& field, std::string& why);
+
+// ---- Poses: simple stand-ins for the game's animations ----
+struct FitPose {
+    // Bones holding one of `bones` in their name turn around the joint of `pivot` (a full bone name). Turns apply in
+    // order, the innermost joint first.
+    struct Turn {
+        std::vector<std::string> bones;
+        std::string pivot;
+        Vector3 axis;
+        float degrees;
+    };
+    struct Shift {
+        std::vector<std::string> bones;
+        Vector3 by;
+    };
+    std::string name;
+    std::vector<Turn> turns;
+    std::vector<Shift> shifts;
+};
+// leg_left, leg_right (raised 60 degrees), legs_apart (30 each), bend (30 forward), arms (raised 80), soft (breasts,
+// belly and buttocks displaced).
+const std::vector<FitPose>& FitPoses();
+// Where the UBE body's joints lie in the bind pose, by bone name.
+std::map<std::string, Vector3> Joints(const SliderBody& body);
+struct Posed {
+    std::vector<Vector3> verts;
+    std::vector<nifly::Matrix3> turn;  // per vertex: the blended rotation, for moving an offset back to the bind pose
+};
+// Linear blend skinning. A vertex without weights stays put, a turn whose pivot is not in `joints` is left out.
+Posed PoseVerts(const std::vector<Vector3>& verts, const std::vector<BoneWeights>& weights, const FitPose& pose,
+                const std::map<std::string, Vector3>& joints);
+// A SliderBody's weights by bone name.
+std::vector<BoneWeights> NamedWeights(const SliderBody& body);
+
+struct FitPreset {
+    std::string name;
+    std::map<std::string, float> values;  // slider -> value at the weight it was loaded for
+};
+// Every preset of a BodySlide preset file at `weight` 0..1.
+std::vector<FitPreset> LoadFitPresets(const std::filesystem::path& xml, float weight);
+
+// Measures a finished conversion (`outNif`, `outTri`) against its 3BA source at rest, with each preset (the worst
+// counts) and in every pose (with the preset, without one in the bind shape). A face whose skin already comes through
+// in the original, at rest or in the same pose, is not new. Without a torso in the file both sides are measured against
+// the full reference bodies; the 3BA one has no weights and counts at rest only.
+FitScore MeasureFit(const Assets& a, const std::filesystem::path& source, const std::filesystem::path& outNif,
+                    const std::filesystem::path& outTri, const std::vector<FitPreset>& presets);
 
 }  // namespace ubeconv

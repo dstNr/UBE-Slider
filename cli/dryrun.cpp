@@ -82,6 +82,15 @@ std::vector<fs::path> Mo2Roots(const fs::path& mo2, const std::string& profile, 
     return roots;
 }
 
+std::vector<fs::path> BodySlideRoots(const std::vector<fs::path>& roots) {
+    std::vector<fs::path> out;
+    for (const auto& r : roots) {
+        std::error_code ec;
+        if (fs::is_directory(r / "CalienteTools" / "BodySlide", ec)) out.push_back(r / "CalienteTools" / "BodySlide");
+    }
+    return out;
+}
+
 namespace {
     // Index of the first root holding `rel` as a file, or -1.
     int Find(const std::vector<fs::path>& roots, const fs::path& rel) {
@@ -240,11 +249,7 @@ int DryRun(int argc, char** argv) {
 
     auto data = Mo2Roots(mo2, profile, gameData);
     data.insert(data.begin(), extra.begin(), extra.end());
-    std::vector<fs::path> bs;
-    for (const auto& r : data) {
-        std::error_code ec;
-        if (fs::is_directory(r / "CalienteTools" / "BodySlide", ec)) bs.push_back(r / "CalienteTools" / "BodySlide");
-    }
+    const auto bs = BodySlideRoots(data);
     std::printf("%zu data roots, %zu with BodySlide data\n", data.size(), bs.size());
 
     auto t0 = std::chrono::steady_clock::now();

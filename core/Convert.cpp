@@ -218,25 +218,6 @@ namespace {
         return ts;
     }
 
-    // Per vertex the weights of a skinned shape by bone name, with its bone list. False if the shape is not skinned
-    // or its name is not unique (nifly addresses weights by name).
-    bool ReadWeights(nifly::NifFile& nif, nifly::NiShape* shape, std::vector<std::string>& bones, std::vector<BoneWeights>& out) {
-        std::vector<int> ids;
-        const std::string name = shape->name.get();
-        if (nif.GetShapeBoneList(shape, bones) == 0 || nif.GetShapeBoneIDList(shape, ids) != bones.size() ||
-            shape->GetNumVertices() > 0xFFFF ||
-            std::ranges::count_if(nif.GetShapes(), [&](nifly::NiShape* s) { return s->name.get() == name; }) != 1)
-            return false;
-        out.assign(shape->GetNumVertices(), {});
-        for (std::uint32_t b = 0; b < bones.size(); ++b) {
-            std::unordered_map<std::uint16_t, float> w;
-            nif.GetShapeBoneWeights(shape, b, w);
-            for (const auto& [v, x] : w)
-                if (v < out.size() && x > 0.0f) out[v].emplace_back(bones[b], x);
-        }
-        return true;
-    }
-
     // Writes per-vertex weights (bones by name, all in `bones`, the shape's list) with fresh bone bounds and partitions.
     bool WriteWeights(nifly::NifFile& nif, nifly::NiShape* shape, const std::vector<std::string>& bones,
                       const std::vector<BoneWeights>& weights) {
@@ -319,6 +300,23 @@ std::vector<Vector3> SurfaceSamples(const std::vector<Vector3>& verts, const std
         out.push_back((a + b + c) / 3.0f);
     }
     return out;
+}
+
+bool ReadWeights(nifly::NifFile& nif, nifly::NiShape* shape, std::vector<std::string>& bones, std::vector<BoneWeights>& out) {
+    std::vector<int> ids;
+    const std::string name = shape->name.get();
+    if (nif.GetShapeBoneList(shape, bones) == 0 || nif.GetShapeBoneIDList(shape, ids) != bones.size() ||
+        shape->GetNumVertices() > 0xFFFF ||
+        std::ranges::count_if(nif.GetShapes(), [&](nifly::NiShape* s) { return s->name.get() == name; }) != 1)
+        return false;
+    out.assign(shape->GetNumVertices(), {});
+    for (std::uint32_t b = 0; b < bones.size(); ++b) {
+        std::unordered_map<std::uint16_t, float> w;
+        nif.GetShapeBoneWeights(shape, b, w);
+        for (const auto& [v, x] : w)
+            if (v < out.size() && x > 0.0f) out[v].emplace_back(bones[b], x);
+    }
+    return true;
 }
 
 BoneWeights MixWeights(const BoneWeights& own, const BoneWeights& body, float follow,

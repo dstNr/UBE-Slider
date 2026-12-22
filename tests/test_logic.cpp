@@ -1165,3 +1165,14 @@ TEST(FitStillHolds_OnlyForTheSameHeadAndShape) {
     CHECK(!holds(now, 7));
     CHECK(!UBEComp::Logic::FitStillHolds<P>(base, {}, 7, 7));  // no full fit yet
 }
+
+TEST(ParsePresetArg_KeepsTheDriveColon) {
+    const auto p = ParsePresetArg("E:\\a b\\Lush and Lithe - Nude.xml:70");
+    CHECK(p && p->first == "E:\\a b\\Lush and Lithe - Nude.xml");
+    CHECK(p && std::abs(p->second - 0.7f) < 1e-6f);
+    const auto full = ParsePresetArg("E:\\\xc3\xa4\\x.xml");
+    CHECK(full && full->first == "E:\\\xc3\xa4\\x.xml" && full->second == 1.0f);
+    CHECK(!ParsePresetArg("E:\\x.xml:140"));
+    CHECK(!ParsePresetArg(""));
+    CHECK(!ParsePresetArg(":70"));
+}

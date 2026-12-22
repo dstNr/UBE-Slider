@@ -8,6 +8,7 @@
 #include <mutex>
 #include <optional>
 #include <random>
+#include <stdexcept>
 #include <thread>
 #include <tuple>
 
@@ -198,6 +199,288 @@ bool FieldWins(const FitScore& fast, const FitScore& field, std::string& why) {
     check("points standing off (%)", fast.standOff, field.standOff, 0.5f);
     if (why.empty() && !gain) why = "no gain";
     return why.empty();
+}
+
+const std::vector<FitPose>& FitPoses() {
+    static const auto poses = [] {
+        const auto leg = [](const std::string& side) {
+            std::vector<std::string> b;
+            for (const char* n : {"Thigh", "Calf", "RearThigh", "FrontThigh", "RearCalf", "Foot", "Toe"}) b.push_back(" " + side + " " + n);
+            b.push_back(side == "L" ? "CalfLft" : "CalfRgt");
+            return b;
+        };
+        const auto arm = [](const std::string& side) {
+            std::vector<std::string> b;
+            for (const char* n : {"UpperArm", "Upperarm", "Forearm", "Hand", "Finger"}) b.push_back(" " + side + " " + n);
+            return b;
+        };
+        const std::string lThigh = "NPC L Thigh [LThg]", rThigh = "NPC R Thigh [RThg]";
+        const Vector3 side(1, 0, 0), front(0, 1, 0);  // Skyrim bodies face +y, their left is -x
+        // The bend is shared by the three spine joints like in the game's animations.
+        std::vector<std::string> spine{"Spine2", "Clavicle", "Neck", "Head", "Breast"};
+        for (const char* s : {"L", "R"}) std::ranges::copy(arm(s), std::back_inserter(spine));
+        auto spine1 = spine;
+        spine1.push_back("Spine1");
+        auto spine0 = spine1;
+        spine0.insert(spine0.end(), {"NPC Spine [", "Belly"});
+        return std::vector<FitPose>{
+            {"leg_left", {{leg("L"), lThigh, side, 60.0f}}, {}},
+            {"leg_right", {{leg("R"), rThigh, side, 60.0f}}, {}},
+            {"legs_apart", {{leg("L"), lThigh, front, 30.0f}, {leg("R"), rThigh, front, -30.0f}}, {}},
+            {"bend",
+             {{spine, "NPC Spine2 [Spn2]", side, -10.0f}, {spine1, "NPC Spine1 [Spn1]", side, -10.0f}, {spine0, "NPC Spine [Spn0]", side, -10.0f}},
+             {}},
+            {"arms", {{arm("L"), "NPC L UpperArm [LUar]", front, 80.0f}, {arm("R"), "NPC R UpperArm [RUar]", front, -80.0f}}, {}},
+            {"soft", {}, {{{"Breast", "Belly"}, Vector3(0, 1, -1.5f)}, {{"Butt"}, Vector3(0, -1, -1.5f)}}},
+        };
+    }();
+    return poses;
+}
+
+std::map<std::string, Vector3> Joints(const SliderBody& body) {
+    std::map<std::string, Vector3> joints;
+    for (std::size_t b = 0; b < body.bones.size(); ++b)
+        joints[body.bones[b]] = body.globalToBone[b].InverseTransform().translation;
+    return joints;
+}
+
+std::vector<BoneWeights> NamedWeights(const SliderBody& body) {
+    std::vector<BoneWeights> out(body.weights.size());
+    for (std::size_t i = 0; i < out.size(); ++i)
+        for (const auto& [b, w] : body.weights[i]) out[i].emplace_back(body.bones[b], w);
+    return out;
+}
+
+Posed PoseVerts(const std::vector<Vector3>& verts, const std::vector<BoneWeights>& weights, const FitPose& pose,
+                const std::map<std::string, Vector3>& joints) {
+    struct Move {
+        nifly::Matrix3 turn;
+        Vector3 shift;
+    };
+    std::map<std::string, Move> moves;
+    const auto moveOf = [&](const std::string& bone) -> const Move& {
+        const auto [it, isNew] = moves.try_emplace(bone);
+        if (!isNew) return it->second;
+        const auto listed = [&](const std::vector<std::string>& names) {
+            return std::ranges::any_of(names, [&](const std::string& n) { return bone.find(n) != std::string::npos; });
+        };
+        auto& m = it->second;
+        for (const auto& t : pose.turns) {
+            const auto joint = joints.find(t.pivot);
+            if (joint == joints.end() || !listed(t.bones)) continue;
+            // RotVecToMat turns clockwise about its vector.
+            const auto r = nifly::RotVecToMat(t.axis * (-t.degrees / 57.29578f));
+            m.turn = r * m.turn;
+            m.shift = r * (m.shift - joint->second) + joint->second;
+        }
+        for (const auto& s : pose.shifts)
+            if (listed(s.bones)) m.shift += s.by;
+        return m;
+    };
+    Posed out{verts, std::vector<nifly::Matrix3>(verts.size())};
+    for (std::size_t i = 0; i < verts.size() && i < weights.size(); ++i) {
+        float sum = 0.0f;
+        nifly::Matrix3 turn{Vector3(), Vector3(), Vector3()};
+        Vector3 shift;
+        for (const auto& [bone, w] : weights[i]) {
+            const auto& m = moveOf(bone);
+            sum += w;
+            turn += m.turn * w;
+            shift += m.shift * w;
+        }
+        if (sum <= 1e-6f) continue;
+        out.turn[i] = turn / sum;
+        out.verts[i] = out.turn[i] * verts[i] + shift / sum;
+    }
+    return out;
+}
+
+std::vector<FitPreset> LoadFitPresets(const std::filesystem::path& xml, float weight) {
+    std::vector<FitPreset> out;
+    for (const auto& p : ReadPresets(xml)) {
+        FitPreset f{p.name, {}};
+        for (const auto& [slider, v] : p.smallValues) f.values[slider] += v * (1.0f - weight);
+        for (const auto& [slider, v] : p.bigValues) f.values[slider] += v * weight;
+        std::erase_if(f.values, [](const auto& e) { return e.second == 0.0f; });
+        out.push_back(std::move(f));
+    }
+    return out;
+}
+
+namespace {
+    struct Part {
+        FitMesh mesh;
+        std::vector<BoneWeights> weights;
+        const TriShape* morphs = nullptr;
+        nifly::NiShape* shape = nullptr;
+    };
+    // One side of the comparison: the armor shapes and the skin parts under them.
+    struct Side {
+        std::vector<Part> armor, skin;
+    };
+
+    void Append(FitMesh& to, const std::vector<Vector3>& verts, const std::vector<nifly::Triangle>& tris) {
+        const auto at = to.verts.size();
+        if (at + verts.size() > 0xFFFF) throw std::runtime_error("the body has too many vertices to measure");
+        to.verts.insert(to.verts.end(), verts.begin(), verts.end());
+        for (const auto& t : tris)
+            to.tris.emplace_back(static_cast<std::uint16_t>(t.p1 + at), static_cast<std::uint16_t>(t.p2 + at), static_cast<std::uint16_t>(t.p3 + at));
+    }
+
+    Part ReadPart(nifly::NifFile& nif, nifly::NiShape* s) {
+        Part p;
+        p.shape = s;
+        p.mesh.name = s->name.get();
+        p.mesh.verts = GlobalVerts(nif, s);
+        s->GetTriangles(p.mesh.tris);
+        std::vector<std::string> bones;
+        if (!ReadWeights(nif, s, bones, p.weights)) p.weights.clear();
+        return p;
+    }
+
+    bool Shown(nifly::NifFile& nif, nifly::NiShape* s) {
+        std::string tex;
+        nif.GetTextureSlot(s, tex, 0);
+        return !(s->flags & 1) && !tex.empty();  // hidden, or an SMP collision mesh
+    }
+
+    // The part under a preset (null: as it is) and a pose (null: the bind pose).
+    std::vector<Vector3> Shaped(nifly::NifFile& nif, const Part& p, const FitPreset* preset, const FitPose* pose,
+                                const std::map<std::string, Vector3>& joints) {
+        auto v = p.mesh.verts;
+        if (preset && p.morphs)
+            for (const auto& m : p.morphs->morphs)
+                if (const auto it = preset->values.find(m.name); it != preset->values.end())
+                    for (const auto& [i, d] : m.diff)
+                        if (i < v.size()) v[i] += (p.shape ? OffsetToGlobal(nif, p.shape, d) : d) * it->second;
+        return pose ? PoseVerts(v, p.weights, *pose, joints).verts : v;
+    }
+}  // namespace
+
+FitScore MeasureFit(const Assets& a, const std::filesystem::path& source, const std::filesystem::path& outNif,
+                    const std::filesystem::path& outTri, const std::vector<FitPreset>& presets) {
+    nifly::NifFile was, is;
+    if (was.Load(source) != 0) throw std::runtime_error("cannot load " + PathText(source));
+    if (is.Load(outNif) != 0) throw std::runtime_error("cannot load " + PathText(outNif));
+    const auto tri = ReadTri(outTri);
+    const auto joints = Joints(a.ube);
+
+    Side from, to;
+    bool torso = false;
+    for (auto* s : was.GetShapes()) {
+        const auto kind = ClassifyShape(was, s);
+        torso |= kind == PartKind::Torso && !(s->flags & 1);
+        if (kind != PartKind::Armor && !(s->flags & 1)) from.skin.push_back(ReadPart(was, s));
+    }
+    // ClassifyShape does not know UBE bodies: the converter names them after the reference.
+    const auto isBody = [&](nifly::NiShape* s) {
+        const auto n = s->name.get();
+        return n == a.torso.shape || n == a.hands.shape || n == a.feet.shape;
+    };
+    auto shapes = is.GetShapes();
+    const auto morphsOf = [&](const std::string& name) -> const TriShape* {
+        const auto it = std::ranges::find(tri, name, &TriShape::name);
+        return it == tri.end() ? nullptr : &*it;
+    };
+    for (auto* s : shapes)
+        if (isBody(s) && !(s->flags & 1)) {
+            to.skin.push_back(ReadPart(is, s));
+            to.skin.back().morphs = morphsOf(to.skin.back().mesh.name);
+        }
+    // The same armor shape on both sides, in nif order (names may repeat; the build may have left some out).
+    std::size_t next = 0;
+    for (auto* s : was.GetShapes()) {
+        if (ClassifyShape(was, s) != PartKind::Armor) continue;
+        std::size_t j = next;
+        while (j < shapes.size() && (shapes[j]->name.get() != s->name.get() || shapes[j]->GetNumVertices() != s->GetNumVertices())) ++j;
+        if (j == shapes.size()) continue;
+        next = j + 1;
+        if (!Shown(was, s) || !Shown(is, shapes[j])) continue;
+        from.armor.push_back(ReadPart(was, s));
+        to.armor.push_back(ReadPart(is, shapes[j]));
+        to.armor.back().morphs = morphsOf(to.armor.back().mesh.name);
+    }
+    TriShape bodyMorphs;
+    if (!torso) {
+        from.skin.assign(1, Part{{a.ref.shape, a.ref.base, a.ref.tris}, {}, nullptr, nullptr});
+        Part ube;
+        for (const auto* p : {&a.torso, &a.hands, &a.feet}) Append(ube.mesh, p->base, p->tris);
+        ube.weights = NamedWeights(a.ube);
+        for (const auto& [name, diff] : a.ube.sliders) bodyMorphs.morphs.push_back({name, diff});
+        ube.morphs = &bodyMorphs;
+        to.skin.assign(1, std::move(ube));
+    }
+
+    // All armor shapes and the skin in one state.
+    struct State {
+        std::vector<FitMesh> armor;
+        HeadSurface skin;
+    };
+    const auto state = [&](nifly::NifFile& nif, const Side& side, const FitPreset* preset, const FitPose* pose) {
+        FitMesh skin;
+        for (const auto& p : side.skin) Append(skin, Shaped(nif, p, preset, pose, joints), p.mesh.tris);
+        State s{{}, HeadSurface(std::move(skin.verts), skin.tris)};
+        for (const auto& p : side.armor) s.armor.push_back({p.mesh.name, Shaped(nif, p, preset, pose, joints), p.mesh.tris});
+        return s;
+    };
+    using Faces = std::vector<std::vector<bool>>;
+    const auto through = [](const State& s) {
+        Faces f;
+        for (const auto& m : s.armor) f.push_back(SkinThrough(m, s.skin));
+        return f;
+    };
+    const auto rest0 = state(was, from, nullptr, nullptr), rest1 = state(is, to, nullptr, nullptr);
+    const auto shown = through(rest0);
+    const auto fresh = [&](const State& s, const Faces* alsoShown) {
+        const auto now = through(s);
+        int n = 0;
+        for (std::size_t m = 0; m < now.size(); ++m)
+            for (std::size_t f = 0; f < now[m].size(); ++f)
+                n += now[m][f] && !shown[m][f] && !(alsoShown && (*alsoShown)[m][f]);
+        return n;
+    };
+    const auto edges = [&](const State& s, FitScore& score, int column) {
+        for (std::size_t m = 0; m < s.armor.size(); ++m) {
+            const auto e = MeasureEdges(rest0.armor[m], s.armor[m]);
+            score.stretched[column] += e.stretched;
+            score.creases[column] += e.creases;
+            score.maxStretch[column] = std::max(score.maxStretch[column], e.maxStretch);
+        }
+    };
+
+    FitScore score;
+    score.newSkin["rest"] = fresh(rest1, nullptr);
+    edges(rest1, score, 0);
+    score.swapped = SwappedPoints(rest0.armor, rest1.armor);
+    std::size_t close = 0, off = 0;
+    for (std::size_t m = 0; m < rest0.armor.size(); ++m)
+        for (std::size_t i = 0; i < rest0.armor[m].verts.size(); ++i) {
+            const float h0 = rest0.skin.Height(rest0.armor[m].verts[i]);
+            if (!(h0 >= 0.0f && h0 < 1.5f)) continue;
+            const float h1 = rest1.skin.Height(rest1.armor[m].verts[i]);
+            if (std::isnan(h1)) continue;
+            ++close, off += h1 - h0 > kFitStandOff;
+        }
+    score.standOff = close ? 100.0f * static_cast<float>(off) / static_cast<float>(close) : 0.0f;
+
+    std::map<std::string, Faces> posed;
+    if (torso)
+        for (const auto& pose : FitPoses()) posed[pose.name] = through(state(was, from, nullptr, &pose));
+    std::vector<const FitPreset*> shapesOf;
+    for (const auto& p : presets) shapesOf.push_back(&p);
+    if (shapesOf.empty()) shapesOf.push_back(nullptr);
+    for (const auto* preset : shapesOf) {
+        FitScore s;
+        if (preset) {
+            const auto worn = state(is, to, preset, nullptr);
+            s.newSkin["preset"] = fresh(worn, nullptr);
+            edges(worn, s, 1);
+        }
+        for (const auto& pose : FitPoses())
+            s.newSkin[pose.name] = fresh(state(is, to, preset, &pose), torso ? &posed.at(pose.name) : nullptr);
+        score = Worse(score, s);
+    }
+    return score;
 }
 
 }  // namespace ubeconv

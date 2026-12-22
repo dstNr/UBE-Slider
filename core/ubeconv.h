@@ -243,6 +243,9 @@ std::vector<std::uint16_t> AdoptPartitionSlots(const std::vector<std::uint16_t>&
 
 // Bone weights of one vertex by bone name.
 using BoneWeights = std::vector<std::pair<std::string, float>>;
+// The bones of a skinned shape and every vertex's weights. False if it is not skinned or its name is not unique (nifly
+// addresses weights by name).
+bool ReadWeights(nifly::NifFile& nif, nifly::NiShape* shape, std::vector<std::string>& bones, std::vector<BoneWeights>& out);
 // An armor vertex's weights with the body bones (isBody) taken from `body`: the share the body bones had stays, split
 // as in `body`; other bones (skirt, cape) are kept. `follow` 0..1 blends from the old body weights to the new ones. A
 // vertex without body weights is kept as it is. At most 4 bones, largest first, summing to 1.
