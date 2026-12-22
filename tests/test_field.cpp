@@ -413,33 +413,62 @@ namespace {
     }
 }
 
+namespace {
+    // Above the origin: HeadSurface takes the side facing away from it.
+    Mesh HighSkin() { return Shifted(Skin(0.0f), Vector3(0, 0, 10)); }
+    FieldRest Resting(const FieldGuard& g, const Mesh& skin, std::vector<Vector3> points) {
+        FieldRest r{std::move(points)};
+        r.outward = Up(r.points.size());
+        r.skin.emplace(skin.verts, skin.tris);
+        r.under = g.Under(r.points, *r.skin);
+        return r;
+    }
+    int ThroughAt(const FieldShape& s, const FieldRest& on, const Mesh& skin, const SparseDiff& slider, const std::vector<Vector3>& morph, float value) {
+        return Through(s, Add(on.points, Scaled(morph, value)), HeadSurface(With(skin.verts, slider, value), skin.tris));
+    }
+}
+
 TEST(GuardSlider_ABumpFromOneSliderStaysUnder) {
-    const auto flat = Skin(0.0f);
-    const HeadSurface skin(flat.verts, flat.tris);
-    const auto cloth = Shaped("cloth", Cloth(0.1f));
-    const FieldGuard g({cloth}, skin);
+    const auto flat = HighSkin();
+    const auto cloth = Shaped("cloth", Shifted(Cloth(0.4f), Vector3(0, 0, 10)));
+    const FieldGuard g({cloth}, HeadSurface(flat.verts, flat.tris));
     SparseDiff slider;
     Bump(slider, flat, 4.3f, 1.7f, 0.6f);
     const std::vector<Vector3> none(cloth.from.size());
-    const HeadSurface out(With(flat.verts, slider, 1.0f), flat.tris);
-    CHECK(Through(cloth, cloth.from, out) > 0);
-    const auto m = GuardSlider(g, cloth.from, Up(none.size()), g.Under(cloth.from, skin), none, skin, slider, {});
-    CHECK(Through(cloth, Add(cloth.from, m), out) == 0);
+    const FieldRest on[]{Resting(g, flat, cloth.from)};
+    CHECK(ThroughAt(cloth, on[0], flat, slider, none, 1.0f) > 0);
+    CHECK(ThroughAt(cloth, on[0], flat, slider, GuardSlider(g, on, none, slider, {}), 1.0f) == 0);
 }
 
 TEST(GuardSlider_NegativeValueGetsNoWorse) {
-    const auto flat = Skin(0.0f);
-    const HeadSurface skin(flat.verts, flat.tris);
-    const auto cloth = Shaped("cloth", Cloth(0.1f));
-    const FieldGuard g({cloth}, skin);
+    const auto flat = HighSkin();
+    const auto cloth = Shaped("cloth", Shifted(Cloth(0.1f), Vector3(0, 0, 10)));
+    const FieldGuard g({cloth}, HeadSurface(flat.verts, flat.tris));
     SparseDiff slider;
     Bump(slider, flat, 4.3f, 1.7f, 0.6f);
-    Bump(slider, flat, 3.7f, 3.3f, -0.12f);  // at -1 it comes up to just over the cloth's face
     const std::vector<Vector3> none(cloth.from.size());
-    const HeadSurface in(With(flat.verts, slider, -1.0f), flat.tris);
-    const int before = Through(cloth, cloth.from, in);
-    const auto m = GuardSlider(g, cloth.from, Up(none.size()), g.Under(cloth.from, skin), none, skin, slider, {});
-    CHECK(Through(cloth, Add(cloth.from, Scaled(m, -1.0f)), in) <= before);
+    const FieldRest on[]{Resting(g, flat, cloth.from)};
+    CHECK(ThroughAt(cloth, on[0], flat, slider, none, -1.0f) == 0);
+    CHECK(ThroughAt(cloth, on[0], flat, slider, GuardSlider(g, on, none, slider, {}), -1.0f) == 0);
+}
+
+// The looser body's correction is harmless there and too much for the tighter one.
+TEST(GuardSlider_NegativeValueGetsNoWorseOnEitherBody) {
+    const auto flat = HighSkin();
+    for (const auto& [name, mesh] : {std::pair{"cloth", Cloth(0.0f)}, std::pair{"buckle", Shifted(Cube(), Vector3(4.6f, 2.0f, 0.8f))}}) {
+        const auto shape = Shaped(name, Shifted(mesh, Vector3(0, 0, 10.1f)));
+        const FieldGuard g({shape}, HeadSurface(flat.verts, flat.tris));
+        SparseDiff slider;
+        Bump(slider, flat, 4.3f, 1.7f, 0.5f);
+        const std::vector<Vector3> none(shape.from.size());
+        const std::array on{Resting(g, flat, Shifted(mesh, Vector3(0, 0, 10.05f)).verts), Resting(g, flat, Shifted(mesh, Vector3(0, 0, 10.35f)).verts)};
+        const auto m = GuardSlider(g, on, none, slider, {});
+        for (const auto& b : on) {
+            CHECK(ThroughAt(shape, b, flat, slider, none, -1.0f) == 0);
+            CHECK(ThroughAt(shape, b, flat, slider, m, -1.0f) == 0);
+        }
+        if (name == std::string("buckle")) CHECK(EdgeError(mesh, Add(mesh.verts, m)) < 0.02f);
+    }
 }
 
 TEST(FitShapes_MorphOfARigidPieceKeepsItRigid) {

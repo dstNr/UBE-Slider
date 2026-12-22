@@ -448,12 +448,11 @@ std::vector<char> FieldGuard::Touched(const std::vector<std::uint32_t>& under, c
 }
 
 std::set<std::uint32_t> FieldGuard::NewlyThrough(const std::vector<Vector3>& points, const std::vector<Vector3>& before,
-                                                 const HeadSurface& skin, const std::vector<bool>& gone, const std::vector<char>& only) const {
+                                                 const HeadSurface& skin, const std::vector<bool>& gone) const {
     std::set<std::uint32_t> out;
     std::mutex lock;
     ParallelFor(spots_.size(), [&](std::size_t i) {
         const auto& s = spots_[i];
-        if (!only[i]) return;
         const auto p = At(s, points), was = At(s, before);
         if (p.DistanceTo(was) < 1e-4f) return;
         const float h = skin.Height(p);
@@ -461,6 +460,9 @@ std::set<std::uint32_t> FieldGuard::NewlyThrough(const std::vector<Vector3>& poi
         const std::lock_guard g(lock);
         out.insert(s.points.begin(), s.points.end());
     });
+    if (!out.empty())
+        for (const auto& piece : rigid_)
+            if (std::ranges::any_of(piece, [&](std::uint32_t i) { return out.contains(i); })) out.insert(piece.begin(), piece.end());
     return out;
 }
 
@@ -657,33 +659,41 @@ namespace {
     }
 }  // namespace
 
-std::vector<Vector3> GuardSlider(const FieldGuard& g, const std::vector<Vector3>& points, const std::vector<Vector3>& outward,
-                                 const std::vector<std::uint32_t>& under, const std::vector<Vector3>& morph,
-                                 const HeadSurface& skin, const SparseDiff& slider, const std::vector<bool>& gone) {
-    const auto only = g.Touched(under, skin.Triangles(), slider, morph);
-    if (std::ranges::count(only, 1) == 0) return morph;
-    const auto skinAt = [&](float value) {
-        auto v = skin.Points();
+std::vector<Vector3> GuardSlider(const FieldGuard& g, std::span<const FieldRest> bodies, const std::vector<Vector3>& morph,
+                                 const SparseDiff& slider, const std::vector<bool>& gone) {
+    const auto skinAt = [&](const FieldRest& b, float value) {
+        auto v = b.skin->Points();
         for (const auto& [i, d] : slider)
             if (i < v.size()) v[i] += d * value;
-        return HeadSurface(std::move(v), skin);
+        return HeadSurface(std::move(v), *b.skin);
     };
-    const auto worn = [&](const std::vector<Vector3>* push, float value) {
-        auto v = points;
-        for (std::size_t i = 0; i < v.size(); ++i) v[i] += (push ? morph[i] + (*push)[i] : morph[i]) * value;
+    const auto worn = [](const FieldRest& b, const std::vector<Vector3>& by, float value) {
+        auto v = b.points;
+        for (std::size_t i = 0; i < v.size(); ++i) v[i] += by[i] * value;
         return v;
     };
-    auto push = g.PushOut(worn(nullptr, 1.0f), skinAt(1.0f), outward, gone, kFieldSliderRounds, false, &only);
-    if (std::ranges::all_of(push, [](const Vector3& d) { return d.length() < 1e-5f; })) return morph;
-    const auto in = skinAt(-1.0f);
-    const auto plain = worn(nullptr, -1.0f);
-    for (int round = 0; round < 3; ++round) {
-        const auto bad = g.NewlyThrough(worn(&push, -1.0f), plain, in, gone, only);
-        if (bad.empty()) break;
-        for (const auto i : bad) push[i] = Vector3();
+    auto out = morph;
+    for (const auto& b : bodies) {
+        const auto only = g.Touched(b.under, b.skin->Triangles(), slider, morph);
+        if (std::ranges::count(only, 1) == 0) continue;
+        const auto push = g.PushOut(worn(b, morph, 1.0f), skinAt(b, 1.0f), b.outward, gone, kFieldSliderRounds, false, &only);
+        for (std::size_t i = 0; i < push.size(); ++i)
+            if (push[i].length() > std::max(1e-5f, out[i].DistanceTo(morph[i]))) out[i] = morph[i] + push[i];
     }
-    for (std::size_t i = 0; i < push.size(); ++i) push[i] += morph[i];
-    return push;
+    if (out == morph) return out;
+    g.KeepMorphRigid(bodies.back().points, out);
+    // Last, as what one body takes back the other or a rigid piece would bring in again. Ends: every round takes back more.
+    std::vector<HeadSurface> in;
+    for (const auto& b : bodies) in.push_back(skinAt(b, -1.0f));
+    for (bool again = true; again;) {
+        again = false;
+        for (std::size_t k = 0; k < bodies.size(); ++k) {
+            const auto bad = g.NewlyThrough(worn(bodies[k], out, -1.0f), worn(bodies[k], morph, -1.0f), in[k], gone);
+            for (const auto i : bad) out[i] = morph[i];
+            again |= !bad.empty();
+        }
+    }
+    return out;
 }
 
 std::vector<Vector3> GuardPose(const FieldGuard& g, const std::vector<Vector3>& points, const std::vector<Vector3>& outward,
@@ -719,12 +729,7 @@ FieldFit FitShapes(const Assets& a, const std::vector<FieldShape>& shapes, const
     GoAlong(along, SkinField(a.ref.base, a.ref.tris), moves);
     const SkinField ube(a.ube.base, tris);
 
-    struct Variant {
-        std::vector<Vector3> points, outward;
-        std::vector<std::uint32_t> under;
-        std::optional<HeadSurface> skin;
-    };
-    std::array<Variant, 2> rest;
+    std::array<FieldRest, 2> rest;
     for (std::size_t k = 0; k < 2; ++k) {
         auto& points = rest[k].points = along;
         // ... and to the body the user built.
@@ -760,15 +765,8 @@ FieldFit FitShapes(const Assets& a, const std::vector<FieldShape>& shapes, const
         });
     }
     ParallelFor(names.size(), [&](std::size_t k) {
-        auto& morph = morphs[k];
-        guard.KeepMorphRigid(rest[1].points, morph);
-        const auto plain = morph;
-        for (std::size_t v = 0; v < 2; ++v) {
-            const auto guarded = GuardSlider(guard, rest[v].points, rest[v].outward, rest[v].under, plain, *rest[v].skin, *sliders[k], opt.gone);
-            for (std::size_t i = 0; i < morph.size(); ++i)
-                if (guarded[i].DistanceTo(plain[i]) > morph[i].DistanceTo(plain[i])) morph[i] = guarded[i];
-        }
-        guard.KeepMorphRigid(rest[1].points, morph);
+        guard.KeepMorphRigid(rest[1].points, morphs[k]);
+        morphs[k] = GuardSlider(guard, rest, morphs[k], *sliders[k], opt.gone);
     });
 
     // The weights, from the heavy variant for both.

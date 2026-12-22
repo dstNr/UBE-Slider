@@ -79,6 +79,8 @@ namespace UBEComp::Logic {
     inline constexpr std::uint32_t kFieldVersion = 1;
     std::vector<FieldEntry> ParseFieldList(std::string_view text);
     std::string FormatFieldList(const std::vector<FieldEntry>& entries);
+    // Makes FieldUpToDate false for the armor until it is chosen again.
+    void Reopen(std::vector<FieldEntry>& entries, std::string_view output);
     // Armors worn together share a mesh folder and get the same fit: the folder of StripPgDups(mesh).
     std::string GroupOf(std::string_view normalizedMesh);
     // The `groups` asked for: one named exactly, else all that hold the text; all without `wanted`. Order of `groups`.

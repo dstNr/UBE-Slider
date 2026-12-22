@@ -7,7 +7,9 @@
 #include <array>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -98,9 +100,10 @@ public:
     // The spots (see Under) that `slider` moves, or `morph` their points.
     std::vector<char> Touched(const std::vector<std::uint32_t>& under, const std::vector<nifly::Triangle>& tris,
                               const SparseDiff& slider, const std::vector<Vector3>& morph) const;
-    // The points of the faces, among those of `only`, that skin comes through with `points` but not with `before`.
+    // The points of the faces that skin comes through with `points` but not with `before`, and all of the rigid pieces they
+    // belong to.
     std::set<std::uint32_t> NewlyThrough(const std::vector<Vector3>& points, const std::vector<Vector3>& before,
-                                         const HeadSurface& skin, const std::vector<bool>& gone, const std::vector<char>& only) const;
+                                         const HeadSurface& skin, const std::vector<bool>& gone) const;
     // Makes a morph move every rigid piece as a whole: a shift plus a linearized turn (SKEE adds morphs up linearly).
     void KeepMorphRigid(const std::vector<Vector3>& points, std::vector<Vector3>& morph) const;
     const std::vector<float>& Heights() const { return heights_; }  // per point over the 3BA skin, NaN at its open edges
@@ -136,11 +139,16 @@ private:
     std::vector<std::vector<std::uint32_t>> rigid_;
 };
 
-// `morph` (the armor's move for a slider) corrected so that the skin moved by `slider` stays under the armor at 1. Where
-// the correction would let skin through at -1, it is taken back. `under`: FieldGuard::Under at rest.
-std::vector<Vector3> GuardSlider(const FieldGuard& g, const std::vector<Vector3>& points, const std::vector<Vector3>& outward,
-                                 const std::vector<std::uint32_t>& under, const std::vector<Vector3>& morph,
-                                 const HeadSurface& skin, const SparseDiff& slider, const std::vector<bool>& gone);
+// The armor at rest on one body.
+struct FieldRest {
+    std::vector<Vector3> points, outward;
+    std::vector<std::uint32_t> under;  // FieldGuard::Under
+    std::optional<HeadSurface> skin;
+};
+// `morph` (the armor's move for a slider, see KeepMorphRigid) corrected so that the skin moved by `slider` stays under the
+// armor at 1 on all `bodies`. Where the correction would let skin through at -1 on one of them, it is taken back.
+std::vector<Vector3> GuardSlider(const FieldGuard& g, std::span<const FieldRest> bodies, const std::vector<Vector3>& morph,
+                                 const SparseDiff& slider, const std::vector<bool>& gone);
 
 // The lift of each point at rest, at most kFieldLiftMost, that keeps the skin under the armor in a pose. The push happens
 // in the pose and is turned back.

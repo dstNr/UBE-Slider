@@ -208,6 +208,9 @@ int Prebuild(int argc, char** argv) {
         std::fprintf(stderr, "prebuild: Skyrim is running, nothing written\n");
         return 2;
     }
+    // Two at once would delete each other's unfinished files. Held until the process ends.
+    CreateMutexW(nullptr, FALSE, L"Local\\UBESliderPrebuild");
+    if (GetLastError() == ERROR_ALREADY_EXISTS) throw std::runtime_error("armors are already being patched, wait for that to end");
 
     // 2. The data roots; --out first, so its outputs count as there.
     out = fs::absolute(out);
@@ -308,7 +311,16 @@ int Prebuild(int argc, char** argv) {
         std::vector<std::string> parts{rules};
         std::set<std::string> seen;
         for (const auto& mesh : o.meshes) {
-            auto d = Pipeline::Describe(env, mesh);
+            Pipeline::Described d;
+            try {
+                d = Pipeline::Describe(env, mesh);
+            } catch (const fs::filesystem_error&) {
+                throw;
+            } catch (const std::system_error& error) {  // a name that is no UTF-8: the game's list has the system's code page
+                d.done = true;
+                d.result.outcome = Pipeline::Outcome::Unsupported;
+                d.result.detail = error.what();
+            }
             const auto& e = d.result.entry;
             if (!d.done && !seen.insert(e.output).second) continue;  // both weight variants asked for
             if (!d.done) parts.push_back(std::format("{} {} {} {} {}", e.output, e.size, e.mtime, e.materialSize, e.materialMtime));
@@ -370,6 +382,12 @@ int Prebuild(int argc, char** argv) {
             row(o, i, r, o.pieces[i].done || !choice ? "" : choice->picked);
         }
     }
+
+    // Ended halfway, this run leaves outfits with both old and new files: the next one has to go on with them.
+    for (const auto& o : outfits)
+        for (const auto& d : o.pieces)
+            if (!o.current && !d.done) Logic::Reopen(choices, d.result.entry.output);
+    if (todo > 0) WriteText(fieldFile, Logic::FormatFieldList(choices));
 
     // Each outfit's files, lists and rows go out together.
     std::mutex write;
@@ -446,6 +464,10 @@ int Prebuild(int argc, char** argv) {
             w.error = e.what();
         }
         if (--w.left) return;
+        if (SkyrimRunning()) {  // started since
+            stopped = true;
+            return;
+        }
         std::vector<Pipeline::Result> results;
         if (w.error.empty()) {
             results = Pipeline::PublishOutfit(env, std::move(w.ready));

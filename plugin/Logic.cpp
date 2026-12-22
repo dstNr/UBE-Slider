@@ -197,6 +197,11 @@ namespace UBEComp::Logic {
         return own && ownFileIsNewest && own->version == kFieldVersion && own->inputs == inputs;
     }
 
+    void Reopen(std::vector<FieldEntry>& entries, std::string_view output) {
+        for (auto& e : entries)
+            if (e.output == output) e.version = 0;
+    }
+
     std::vector<std::string> PrebuildTasks(const std::vector<ManifestEntry>& game, const std::vector<ManifestEntry>& own) {
         std::vector<std::string> tasks;
         for (const auto* list : {&game, &own})

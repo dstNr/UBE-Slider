@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cwctype>
 #include <stdexcept>
 
@@ -228,6 +229,16 @@ namespace UBEComp::Pipeline {
             v.msMeasure = Since(t0);
         }
 
+        // Measure and FitField work on helper threads, where Guarded does not catch a crash.
+        void RequireWhole(const fs::path& mesh) {
+            nifly::NifFile nif;
+            if (nif.Load(mesh) != 0) throw std::runtime_error("cannot load " + PathText(mesh));
+            for (auto* s : nif.GetShapes())
+                for (const auto& v : ubeconv::GlobalVerts(nif, s))
+                    if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z))
+                        throw std::runtime_error("damaged mesh: a vertex of " + s->name.get() + " has no position");
+        }
+
         // Most of the armor lies above the neck seam: there is no reference skin for heads.
         bool HeadPiece(const Env& env, const Described& d, const std::vector<std::string>& built) {
             const auto& torso = env.assets->torso;
@@ -310,6 +321,7 @@ namespace UBEComp::Pipeline {
         Version field = Named(d, stamp + 1);
         const bool ok = Guarded(
             [&] {
+                RequireWhole(d.source);
                 if (p.fast.report.heels) p.fieldNote = "high heels";
                 else if (HeadPiece(env, d, built)) p.fieldNote = "head piece";
                 p.excluded = !p.fieldNote.empty();

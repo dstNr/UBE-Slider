@@ -1225,6 +1225,18 @@ TEST(FieldUpToDate_RebuildsWhenAnythingChanged) {
     CHECK(!FieldUpToDate(&old, "key", true));
 }
 
+// A run chooses again for an outfit and is ended halfway: the lists then still name the pieces as they were before.
+TEST(Reopen_AnEndedRunGoesOn) {
+    std::vector<FieldEntry> list{{"a", kFieldVersion, "key", "fast"}, {"b", kFieldVersion, "key", "none"}, {"c", kFieldVersion, "key", "field"}};
+    Reopen(list, "a");
+    Reopen(list, "b");
+    Reopen(list, "new");
+    list = ParseFieldList(FormatFieldList(list));
+    CHECK(list.size() == 3);
+    CHECK(!FieldUpToDate(&list[0], "key", true) && !FieldUpToDate(&list[1], "key", true) && FieldUpToDate(&list[2], "key", true));
+    CHECK(list[0].picked == "fast");
+}
+
 // The installed plugin drops lines of any other shape and would convert the armor again.
 TEST(FormatManifest_StillEightFields) {
     const auto text = FormatManifest({{"o", "s", 1, 2, 3, true, 4, 5}});

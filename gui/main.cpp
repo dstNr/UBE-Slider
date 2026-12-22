@@ -271,6 +271,8 @@ namespace {
         char what[64]{};
         if (std::sscanf(line.c_str(), "[%d/%d] %n", &done, &all, &at) == 2 && at > 0) {
             Working(false);
+            // The list now knows what is left: after a cancel the next press goes on instead of starting over.
+            SendMessageW(Item(kForce), BM_SETCHECK, BST_UNCHECKED, 0);
             SendMessageW(Item(kProgress), PBM_SETRANGE32, 0, all);
             SendMessageW(Item(kProgress), PBM_SETPOS, done, 0);
             const auto spent = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
@@ -307,7 +309,6 @@ namespace {
             const auto at = output.find("error: ");
             text += at == std::string::npos ? std::to_wstring(code) : Wide(output.substr(at + 7, output.find('\n', at) - at - 7));
         } else {
-            SendMessageW(Item(kForce), BM_SETCHECK, BST_UNCHECKED, 0);  // done once, the next press skips again
             const int converted = count("converted"), field = count("fit field"), skipped = count("up to date"), failed = count("failed") + count("publishing failed");
             text = std::vformat(L"Done. Patched now: {}, already patched: {}, failed: {}. Armors with the skin fit: {}.",
                                 std::make_wformat_args(converted, skipped, failed, field));

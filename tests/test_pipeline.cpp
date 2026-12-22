@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <limits>
 #include <map>
 #include <memory>
 
@@ -176,6 +177,30 @@ TEST(Prepare_FieldFailureKeepsFast) {
     CHECK(b.Files() == (std::map<std::string, int>{{".tmp", 3}}));
     CHECK(Pipeline::Publish(b.env, std::move(p), true).outcome == Pipeline::Outcome::Converted);
     CHECK(b.Files() == (std::map<std::string, int>{{".nif", 2}, {".tri", 1}}));
+}
+
+// The field works on helper threads, where a crash would end the program. (nifly drops triangles without a vertex.)
+TEST(Prepare_AVertexNowhereGetsNoField) {
+    const char* root = TestData();
+    if (!root) return;
+    const auto good = kZen / "[Zen] - SHLH Cuirass v2/[Zen] - SHLH Cuirass v2.nif";
+    const auto damaged = fs::temp_directory_path() / "ubeconv_damaged.nif";
+    {
+        nifly::NifFile nif;
+        CHECK(nif.Load(fs::path(root) / good) == 0);
+        auto* s = ubeconv::KeptArmorShapes(nif, {}).front();
+        auto verts = *nif.GetVertsForShape(s);
+        verts[verts.size() / 2].x = std::numeric_limits<float>::quiet_NaN();
+        nif.SetVertsForShape(s, verts);
+        CHECK(nif.Save(damaged) == 0);
+        nifly::NifFile again;
+        CHECK(again.Load(damaged) == 0);
+        verts = *again.GetVertsForShape(ubeconv::KeptArmorShapes(again, {}).front());
+        CHECK(std::ranges::any_of(verts, [](const auto& v) { return std::isnan(v.x); }));
+    }
+    const Bench b(root, damaged, "damaged");  // an absolute path replaces the root
+    const auto p = b.Both();
+    CHECK(!p.what.done && !p.field && p.fieldNote.contains("damaged"));
 }
 
 TEST(Prepare_HighHeelsAndHeadPiecesGetNoField) {
