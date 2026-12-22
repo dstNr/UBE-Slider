@@ -10,11 +10,13 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <filesystem>
 #include <format>
 #include <set>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <thread>
 #include <unordered_set>
 #include <vector>
@@ -37,6 +39,7 @@ namespace UBEComp::Figure {
             bool applied = false;               // the morphs under kKey match last
             std::size_t lastCount = 0;          // UBE morphs set by the last conversion
             bool native = false;               // the last check found a preset made for UBE
+            unsigned job = 0;                   // the conversion under way (Job::id), 0: none
             // BodyReady
             std::set<RE::NiAVObject*> shapes;
             Clock::time_point shapesSince{};
@@ -55,6 +58,20 @@ namespace UBEComp::Figure {
         // a check that runs before Refresh's task already belongs to the new epoch. Main thread only, except g_epoch.
         std::atomic<unsigned> g_epoch = 1;
         std::unordered_map<RE::FormID, unsigned> g_nativeLogged;  // actor -> epoch of its last line
+
+        // One conversion (about 5 ms): asked for by CheckBody and written by Commit on the main thread, computed on the
+        // worker in between.
+        struct Job {
+            unsigned id = 0;
+            RE::FormID actor = 0;
+            float weight = 0.0f;
+            std::map<std::string, float> input, out;
+            bool failed = false;
+        };
+        std::mutex g_jobLock;  // g_jobs
+        std::condition_variable g_jobReady;
+        std::vector<std::shared_ptr<Job>> g_jobs;
+        unsigned g_jobId = 0;  // main thread
 
         // Names only, copied out: skee does not lock while visiting (engine notes §11.3).
         struct Names : Skee::IBodyMorphInterface::MorphValueVisitor {
@@ -90,6 +107,7 @@ namespace UBEComp::Figure {
         }
 
         void Check();
+        void Commit(const Job& job);
 
         void Build() {
             const auto start = Clock::now();
@@ -122,9 +140,22 @@ namespace UBEComp::Figure {
                          table->ube.size(), seconds);
             g_table = table.release();
             Refresh();
-            for (;;) {  // the check, on this worker
-                std::this_thread::sleep_for(std::chrono::milliseconds(250));
-                SKSE::GetTaskInterface()->AddTask(Check);
+            for (;;) {  // the conversions, on this worker; a check when none came for 250 ms
+                std::vector<std::shared_ptr<Job>> jobs;
+                {
+                    std::unique_lock lock(g_jobLock);
+                    g_jobReady.wait_for(lock, std::chrono::milliseconds(250), [] { return !g_jobs.empty(); });
+                    jobs.swap(g_jobs);
+                }
+                for (auto& job : jobs) {
+                    try {
+                        job->out = ubeconv::ConvertFigure(*g_table.load(), job->input);
+                    } catch (...) {
+                        job->failed = true;
+                    }
+                    SKSE::GetTaskInterface()->AddTask([job] { Commit(*job); });
+                }
+                if (jobs.empty()) SKSE::GetTaskInterface()->AddTask(Check);
             }
         }
 
@@ -329,18 +360,51 @@ namespace UBEComp::Figure {
                     b.seen = input;
                     return;
                 }
-                if (!BodyReady(actor, b)) return;
-                const auto out = ubeconv::ConvertFigure(*table, input);
-                morphs->ClearBodyMorphKeys(actor, kKey);
-                for (const auto& [name, value] : out) morphs->SetMorph(actor, name.c_str(), kKey, value);
-                Apply(actor);
-                Announce(actor, out.size());
-                logger::info("Figure: {}{} 3BA morphs -> {} UBE morphs, weight {:.0f}", Who(actor), input.size(), out.size(), weight * 100.0f);
-                b.last = std::move(input);
-                b.lastCount = out.size();
-                b.applied = true;
+                if (b.job || !BodyReady(actor, b)) return;
+                if (input.empty() && !morphs->HasBodyMorphKey(actor, kKey)) {  // nothing to convert, nothing of ours to remove
+                    b.last.clear();
+                    b.lastCount = 0;
+                    b.applied = true;
+                    return;
+                }
+                auto job = std::make_shared<Job>(Job{g_jobId + 1, actor->GetFormID(), weight, std::move(input)});
+                {
+                    std::scoped_lock lock(g_jobLock);
+                    g_jobs.push_back(std::move(job));
+                }
+                b.job = ++g_jobId;
+                g_jobReady.notify_one();
             } catch (...) {
                 b.applied = false;  // retry on the next check
+                logger::error("Figure: exception while checking the body morphs, retried on the next check");
+            }
+        }
+
+        // Main thread: sets the UBE morphs of a finished conversion. Dropped, and converted again by a later check, if the
+        // actor is gone, UBE was switched or a save loaded (Refresh, DoClear), the 3BA morphs changed or the body is rebuilt.
+        void Commit(const Job& job) {
+            auto* actor = RE::TESForm::LookupByID<RE::Actor>(job.actor);
+            if (!actor) return;
+            const auto npc = g_npcs.find(job.actor);
+            Body* b = actor->IsPlayerRef() ? &g_player : npc != g_npcs.end() ? &npc->second : nullptr;
+            if (!b || b->job != job.id) return;
+            b->job = 0;
+            try {
+                if (job.failed) throw std::runtime_error("ConvertFigure");
+                auto* morphs = Skee::BodyMorphs();
+                if (!morphs || !(actor->IsPlayerRef() ? Target(g_table.load(), morphs) != nullptr : NpcTarget(actor, morphs))) return;
+                if (!Same(job.input, b->seen) || !BodyReady(actor, *b)) return;
+                morphs->ClearBodyMorphKeys(actor, kKey);
+                for (const auto& [name, value] : job.out) morphs->SetMorph(actor, name.c_str(), kKey, value);
+                Apply(actor);
+                Announce(actor, job.out.size());
+                logger::info("Figure: {}{} 3BA morphs -> {} UBE morphs, weight {:.0f}", Who(actor), job.input.size(), job.out.size(),
+                             job.weight * 100.0f);
+                b->last = job.input;
+                b->lastCount = job.out.size();
+                b->applied = true;
+            } catch (...) {
+                b->applied = false;  // retry on the next check
                 logger::error("Figure: exception during conversion, conversion aborted, retried on the next check");
             }
         }
@@ -389,6 +453,7 @@ namespace UBEComp::Figure {
                 auto* player = RE::PlayerCharacter::GetSingleton();
                 g_player.applied = false;
                 g_player.last.clear();
+                g_player.job = 0;
                 if (!morphs || !player || !morphs->HasBodyMorphKey(player, kKey)) return;
                 morphs->ClearBodyMorphKeys(player, kKey);
                 Apply(player);
@@ -423,6 +488,8 @@ namespace UBEComp::Figure {
         ++g_epoch;
         SKSE::GetTaskInterface()->AddTask([] {
             g_player.applied = false;
+            g_player.job = 0;
+            for (auto& [id, body] : g_npcs) body.job = 0;
             LogUnknown();
             Check();
         });
