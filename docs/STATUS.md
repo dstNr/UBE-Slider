@@ -1002,6 +1002,11 @@ bestätigt markiert ist.
   plugin stays at 0.2.5. Enabling the mod and the MO2 executable are the project lead's.
 - An interrupted run goes on where it stopped. A slider correction that lets skin through at the negative value on one weight
   variant is taken back for both; run times and fits stayed the same, 55 of 394 `.tri` files changed.
+- Improved and installed again on 2026-12-22, 22:06, from commit ae837bd: errors in the measure corrected, up to six other
+  settings tried where the first loses, sliders followed closely (slider epsilon 0.1). 75 of 90 outfits, 234 armors, take the
+  skin fit; none lost it. Run 31 minutes. The 19 losing pieces and the check with body presets are in
+  `docs/measurements/field-fit.md`. Known limit: the presets Chubby and Thiccc show more skin on some armors. Rollback of
+  the state before: `H:\SotN-Rollback\ube-prebuilt-2`.
 
 ## Nützliche Befehle
 

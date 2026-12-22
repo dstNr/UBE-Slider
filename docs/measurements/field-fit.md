@@ -6,70 +6,58 @@ both weight variants counts. The rules are in the [spec](../superpowers/specs/20
 
 ## Result
 
-- 394 armors converted (source not loose: 19, failed: 3), run time 20 minutes.
+- 394 armors converted (source not loose: 19, failed: 3), run time 31 minutes.
 - 297 of them can have both fits. The others are head pieces and high heels, which always keep the standard fit.
-- Piece by piece, the skin fit is nowhere worse for **209 of 297** armors.
-- An outfit takes the skin fit only when that holds for all its pieces: **43 of 90 outfits, 87 armors**.
-- 23 outfits stay on the standard fit because of a single piece.
+- Piece by piece, the skin fit is nowhere worse for **278 of 297** armors.
+- An outfit takes the skin fit only when that holds for all its pieces: **75 of 90 outfits, 234 armors**.
+- 11 outfits stay on the standard fit because of a single piece.
 
 Sum over the 297 armors with both fits:
 
 | | standard fit | skin fit |
 |---|---|---|
-| new skin faces, rest | 1,863 | 2,362 |
-| new skin faces, all motions | 26,463 | 25,076 |
-| edges stretched over 25 % | 118,230 | 17,784 |
-| sharp creases | 33,842 | 1,995 |
-| swapped layer points | 10,582 | 7,352 |
+| new skin faces, rest | 1,141 | 600 |
+| new skin faces, all motions | 19,015 | 13,265 |
+| edges stretched over 25 % | 58,943 | 7,261 |
+| sharp creases | 33,842 | 1,551 |
+| swapped layer points | 3,533 | 521 |
 
 ## Why outfits keep the standard fit
 
-88 pieces are worse in at least one value: new skin faces (44), swapped layer points (27), stretched edges (14), largest stretch (14), % standing off (10), sharp creases (6).
+19 pieces are worse in at least one value: new skin faces (9), swapped layer points (6), % standing off (5), largest stretch (4), sharp creases (3), stretched edges (2).
 
 Pieces with the most new skin faces, the ones to look at first:
 
 | Armor | worse in |
 |---|---|
-| `actors\character\character assets\femalebody_1.nif` | new skin faces (rest) 17 → 563; new skin faces (leg left) 17 → 567 |
-| `armor\studded\female\body_1.nif` | new skin faces (rest) 0 → 76; new skin faces (leg left) 0 → 76 |
-| `armor\aokili\dracania\cuirass_1.nif` | new skin faces (legs apart) 20 → 59 |
-| `armor\steel\f\cuirass_1.nif` | new skin faces (rest) 6 → 35; new skin faces (leg left) 8 → 35 |
-| `bdo reborn shudad\alt\f\sd_main_a_1.nif` | new skin faces (rest) 31 → 58; new skin faces (leg left) 31 → 60 |
-| `armor\bandit\bodyf_1.nif` | new skin faces (rest) 18 → 36; new skin faces (leg left) 21 → 36 |
-| `armor\crudesteel\crudesteelcuirassextraf_1.nif` | new skin faces (rest) 4 → 21; new skin faces (leg left) 4 → 21 |
-| `armor\aokili\senecio\cuirass_1.nif` | new skin faces (rest) 22 → 32; new skin faces (leg left) 22 → 32 |
-| `armor\hedgewitch\gauntlet_1.nif` | new skin faces (rest) 0 → 13; new skin faces (leg left) 0 → 13 |
-| `armor\aokili\shatteredroyalarmor\cuirass_1.nif` | new skin faces (rest) 19 → 31; new skin faces (leg left) 19 → 27 |
-| `armor\steel\f\1stpersoncuirass_1.nif` | new skin faces (rest) 9 → 15; new skin faces (leg left) 9 → 15 |
+| `armor\aokili\dracania\cuirass_1.nif` | new skin faces (legs apart) 11 → 43 |
+| `armor\aokili\shatteredroyalarmor\skirt_1.nif` | new skin faces (legs apart) 1253 → 1263 |
 | `bdo reborn nereid\c_hands_1.nif` | new skin faces (bend) 9 → 19 |
+| `coco_cloths\joanofarc\qipaosmp_1.nif` | new skin faces (legs apart) 1 → 10; sharp creases 1 → 6 |
+| `armor\imperial\f\gauntletsheavy_1.nif` | new skin faces (rest) 0 → 4; new skin faces (leg left) 0 → 4 |
+| `bdo reborn checkmate\cm_main_1.nif` | new skin faces (leg right) 0 → 4; swapped layer points 0 → 2 |
+| `bdo reborn selaine\s_cloak_1.nif` | new skin faces (arms) 89 → 91 |
+| `clothes\yarlclothes03\outfitf_1.nif` | new skin faces (rest) 0 → 1; new skin faces (leg left) 0 → 1 |
+| `bdo reborn nereid\c_main_1.nif` | new skin faces (leg left) 0 → 1 |
+| `clothes\fineclothes02\outfitf_1.nif` | largest stretch 1.01507 → 1.74001; sharp creases 17 → 27 |
+| `armor\[elle] chaosrunner\top_1.nif` | stretched edges 0 → 2; largest stretch 0 → 0.256974 |
+| `clothes\sheogorath\female\sheogorathoutfit_1.nif` | stretched edges 92 → 144; largest stretch 2.00539 → 5.29361 |
 
 Outfits held back by one piece:
 
 | Armor | worse in |
 |---|---|
-| `armor\[elle] chaosrunner\top_1.nif` | stretched edges 13 → 29; swapped layer points 0 → 11 |
-| `armor\[elle] tavern maid\top_1.nif` | stretched edges 53 → 65 |
-| `armor\dd - werehunter\dd - werehunter belt_1.nif` | swapped layer points 3 → 7 |
-| `yoerksun\shadow rabbit\gloves_1.nif` | swapped layer points 3 → 8 |
-| `armor\[elle] bio spike\vambraces_1.nif` | stretched edges 184 → 294 |
-| `actors\character\character assets\femalebody_1.nif` | new skin faces (rest) 17 → 563; new skin faces (leg left) 17 → 567 |
-| `coco_cloths\joanofarc\qipaosmp_1.nif` | new skin faces (legs apart) 1 → 5; sharp creases 1 → 6 |
-| `clothes\minerclothes\1stpersonminerclothesf_1.nif` | stretched edges 42 → 368; largest stretch 1.3776 → 8.31163 |
-| `armor\draugr\draugrarmorfemale_1.nif` | new skin faces (rest) 2 → 8; new skin faces (leg left) 2 → 8 |
-| `armor\aokili\senecio\cuirass_1.nif` | new skin faces (rest) 22 → 32; new skin faces (leg left) 22 → 32 |
+| `armor\aokili\shatteredroyalarmor\skirt_1.nif` | new skin faces (legs apart) 1253 → 1263 |
+| `armor\aokili\dracania\cuirass_1.nif` | new skin faces (legs apart) 11 → 43 |
+| `armor\[elle] chaosrunner\top_1.nif` | stretched edges 0 → 2; largest stretch 0 → 0.256974 |
+| `bdo reborn checkmate\cm_main_1.nif` | new skin faces (leg right) 0 → 4; swapped layer points 0 → 2 |
+| `coco_cloths\joanofarc\qipaosmp_1.nif` | new skin faces (legs apart) 1 → 10; sharp creases 1 → 6 |
 | `actors\character\daedra-seducer\tails\fc\cc_tail_1.nif` | % standing off 49.7881 → 73.6617 |
 | `clothes\fineclothes02\outfitf_1.nif` | largest stretch 1.01507 → 1.74001; sharp creases 17 → 27 |
-| `clothes\farmclothes01\torsof_1.nif` | swapped layer points 9 → 10 |
-| `clothes\yarlclothes03\outfitf_1.nif` | new skin faces (rest) 10 → 19; new skin faces (leg left) 10 → 19 |
 | `armor\imperial\f\gauntletsheavy_1.nif` | new skin faces (rest) 0 → 4; new skin faces (leg left) 0 → 4 |
-| `clothes\barkeeper\f\torso_1.nif` | swapped layer points 22 → 38 |
-| `creationclub\bgssse021\armor\lordsmail\f\cuirass_1.nif` | new skin faces (rest) 1 → 2; new skin faces (leg left) 1 → 2 |
-| `twilight princess armor\f\twilightprincess_cuirass_home_1.nif` | new skin faces (rest) 0 → 4; new skin faces (leg left) 0 → 4 |
+| `clothes\yarlclothes03\outfitf_1.nif` | new skin faces (rest) 0 → 1; new skin faces (leg left) 0 → 1 |
+| `clothes\sheogorath\female\sheogorathoutfit_1.nif` | stretched edges 92 → 144; largest stretch 2.00539 → 5.29361 |
 | `armor\claws\clawsblackf_1.nif` | % standing off 0 → 75.1566 |
-| `tmhousecarls\lydiacuirassf_1.nif` | new skin faces (rest) 985 → 988; new skin faces (soft) 985 → 988 |
-| `dlc01\clothes\blindmothpriest\blindmothpriestsandalsf_1.nif` | stretched edges 4 → 13; largest stretch 0.394908 → 0.425398 |
-| `coco_cloths\pandora box v6\briefschain_1.nif` | swapped layer points 17 → 28 |
-| `armor\scrapdwarven\scrapdwarvencuirass2f_1.nif` | new skin faces (rest) 1 → 4; new skin faces (leg left) 1 → 4 |
 
 ## Reference set
 
@@ -79,27 +67,66 @@ and 7 of the 10 probe armors.
 | Armor | skin fit |
 |---|---|
 | `bdo reborn gotha rensa f\gr_main_1.nif` | fits better |
-| `armor\bandit\1stpersonbodyf_1.nif` | worse: new skin faces (rest) 0 → 1; new skin faces (leg left) 0 → 1 |
+| `armor\bandit\1stpersonbodyf_1.nif` | fits better |
 | `armor\hide\f\1stpersoncuirassheavy_1.nif` | fits better |
 | `armor\iron\f\cuirassheavy_1.nif` | fits better |
 | `clothes\monk\1stpersonmonkrobes_f_1.nif` | fits better |
 | `dlc01\clothes\vampire\vampirerobesf_v2_1.nif` | fits better |
-| `hwybee\silverdesire\silver desire sfw top_1.nif` | worse: swapped layer points 8 → 14 |
-| `bdo reborn nereid\c_main_1.nif` | fits better |
+| `hwybee\silverdesire\silver desire sfw top_1.nif` | fits better |
+| `bdo reborn nereid\c_main_1.nif` | worse: new skin faces (leg left) 0 → 1 |
 | `armor\orcish\cuirassf_1.nif` | fits better |
-| `hmmworks\marika_the_eternal\dress_1.nif` | worse: new skin faces (leg right) 0 → 1 |
+| `hmmworks\marika_the_eternal\dress_1.nif` | fits better |
 | `armor\orcish\gauntletsf_1.nif` | fits better |
 | `armor\orcish\bootsf_1.nif` | fits better |
 | `hmmworks\marika_the_eternal\belt_1.nif` | fits better |
-| `hmmworks\marika_the_eternal\panties_1.nif` | worse: swapped layer points 3 → 4 |
+| `hmmworks\marika_the_eternal\panties_1.nif` | fits better |
 | `hmmworks\marika_the_eternal\heels_1.nif` | standard fit only |
+
+## With body presets
+
+The choice above uses no preset. As a check, visible skin faces with six real body presets at weight 70, summed over the
+armors with the skin fit.
+
+147 armors that had the standard fit before:
+
+| | standard fit | skin fit | armors better | armors worse |
+|---|---|---|---|---|
+| no preset (zeroed) | 507 | 342 | 21 | 1 |
+| Lush and Lithe Nude | 628 | 372 | 30 | 5 |
+| Big | 1,800 | 811 | 30 | 36 |
+| Chubby | 13,807 | 18,001 | 16 | 41 |
+| Thiccc | 9,242 | 8,005 | 48 | 31 |
+| Skinny | 165 | 36 | 19 | 4 |
+| UBE Slim Curvy3 | 504 | 345 | 21 | 1 |
+
+87 armors that had the skin fit already (first full run against this one):
+
+| | before | now | armors better | armors worse |
+|---|---|---|---|---|
+| no preset (zeroed) | 270 | 270 | 0 | 0 |
+| Lush and Lithe Nude | 691 | 371 | 25 | 2 |
+| Big | 2,593 | 658 | 38 | 2 |
+| Chubby | 11,041 | 5,626 | 29 | 4 |
+| Thiccc | 8,120 | 3,372 | 36 | 5 |
+| Skinny | 77 | 70 | 3 | 1 |
+| UBE Slim Curvy3 | 282 | 276 | 6 | 0 |
+
+## What the check of the measurement changed
+
+The first full run gave the skin fit to 43 of 90 outfits. Looking at the pieces that lost showed errors in the measure itself:
+
+- Skin in the original counted as "through" although it was far away or past the open border of the body.
+- Skin under a solid layer, on the far side or cut away in the file counted as visible.
+- Tiny edges counted as stretched although the change was too small to see.
+- Doubled cloth counted as swapped layers although it has no order to lose.
+
+The rules for the choice are unchanged. Where the first setting of the field still loses, up to six others are tried.
 
 ## Known weaknesses of the measurement
 
-- A sample at the open border of the skin counts as "no skin" in the original. A face there can flip by chance.
-- The layer check takes the nearest face of the other shape. With doubled or folded cloth a point counts as swapped although
-  nothing can be seen.
-- Sliders are checked one by one, not in sum. No preset takes part.
+- Sliders are checked one by one, not in sum, and no preset takes part. Presets with many strong sliders can show more skin
+  than the standard fit, see the table above.
+- Counts are faces, not areas: one large face weighs as much as a small one.
 
 ## What tuning changed
 

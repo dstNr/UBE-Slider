@@ -59,3 +59,5 @@ Once `UBESliderPrebuild.exe` is an MO2 executable and its output mod is enabled:
 - [ ] AP5: Change the body with OBody while wearing it: the armor follows.
 - [ ] AP6: Wear an outfit that kept the standard fit: looks as before.
 - [ ] AP7: Mix pieces of two outfits, one of each fit: note where one comes through the other.
+- [ ] AP8: Outfits new on the skin fit (hide, draugr, dragonbone): no skin through the cloth, plates and straps keep their shape.
+- [ ] AP9: NPCs with very large presets (Chubby, Thiccc) in such an outfit: note armor and preset if skin shows.
