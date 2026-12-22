@@ -273,7 +273,7 @@ FieldGuard::FieldGuard(const std::vector<FieldShape>& shapes, const HeadSurface&
             const std::array<std::uint32_t, 3> p{t.p1 + first, t.p2 + first, t.p3 + first};
             const auto &a = from_[p[0]], &b = from_[p[1]], &c = from_[p[2]];
             // Every half unit along the edges and inside, at least the corners, the edge middles and the center.
-            const int m = std::clamp(static_cast<int>(std::ceil(std::max({a.DistanceTo(b), b.DistanceTo(c), c.DistanceTo(a)}) / 0.5f)), 2, 6);
+            const int m = std::clamp(static_cast<int>(std::ceil(std::max({a.DistanceTo(b), b.DistanceTo(c), c.DistanceTo(a)}) / 0.5f)), 2, 24);
             for (int i = 0; i <= m; ++i)
                 for (int j = 0; i + j <= m; ++j) {
                     const std::array<int, 3> n{m - i - j, i, j};
@@ -298,9 +298,11 @@ FieldGuard::FieldGuard(const std::vector<FieldShape>& shapes, const HeadSurface&
     ParallelFor(spots.size(), [&](std::size_t i) {
         const auto p = At(spots[i], from_);
         float h = skin3ba.Height(p);
-        if (const float other = own ? own->Height(p) : NAN; other > h) h = other;
-        keep[i] = h > -kFitThrough;  // false for NaN
-        spots[i].least = std::min(h, kFieldLimit);
+        if (const float other = own ? own->Height(p) : h; !(other <= h)) h = other;
+        // Beyond the border of the original's skin (NaN) the UBE body may go on: cover it if the armor lies about there.
+        keep[i] = !(h <= -kFitThrough);
+        spots[i].least = std::isnan(h) ? kFieldLimit : std::min(h, kFieldLimit);
+        spots[i].deepest = std::isnan(h) ? -kFieldShown : kFieldFarSide;
     });
     for (std::size_t i = 0; i < spots.size(); ++i)
         if (keep[i]) spots_.push_back(spots[i]);
@@ -389,7 +391,7 @@ std::set<std::uint32_t> FieldGuard::NewlyThrough(const std::vector<Vector3>& poi
         const auto p = At(s, points), was = At(s, before);
         if (p.DistanceTo(was) < 1e-4f) return;
         const float h = skin.Height(p);
-        if (!(h < 0.0f && h > kFieldFarSide) || skin.Height(was) < 0.0f || Gone(p, skin, gone)) return;
+        if (!(h < 0.0f && h > s.deepest) || skin.Height(was) < 0.0f || Gone(p, skin, gone)) return;
         const std::lock_guard g(lock);
         out.insert(s.points.begin(), s.points.end());
     });
@@ -429,26 +431,33 @@ std::vector<Vector3> FieldGuard::PushOut(const std::vector<Vector3>& points, con
     Patience spots(spots_.size()), contacts(contacts_.size());
     for (int round = 0; round < rounds; ++round) {
         std::mutex lock;
-        std::vector<std::pair<std::size_t, Vector3>> low;  // spot, push
+        std::vector<std::tuple<std::size_t, Vector3, bool>> low;  // spot, push, at its corners
         ParallelFor(look.size(), [&](std::size_t k) {
             const auto i = look[k];
             const auto p = At(spots_[i], now);
             const float h = skin.Height(p);
             const float target = spots_[i].least + kFieldOver;
-            if (!(h < spots_[i].least && h > kFieldFarSide) || Gone(p, skin, gone) || !spots.Try(i, h, target)) return;
-            // On a coarse face the corners take only a part of the push (Spread): ask for more.
+            if (!(h < spots_[i].least && h > spots_[i].deepest) || Gone(p, skin, gone) || !spots.Try(i, h, target)) return;
+            // On a coarse face the corners take only a part of the push (Spread): ask for more, or push them themselves.
             float arrives = 0.0f;
             for (int c = 0; c < 3; ++c) {
                 const float d = p.DistanceTo(now[spots_[i].points[c]]);
                 arrives += spots_[i].part[c] * std::exp(-d * d / (2 * kFieldSpread * kFieldSpread));
             }
-            const auto push = Unit(At(spots_[i], outward)) * ((target - h) / std::max(arrives, 0.3f));
+            const auto push = Unit(At(spots_[i], outward)) * (target - h);
             const std::lock_guard g(lock);
-            low.emplace_back(i, push);
+            arrives < 0.3f ? low.emplace_back(i, push, true) : low.emplace_back(i, push / arrives, false);
         });
-        std::ranges::sort(low, {}, &std::pair<std::size_t, Vector3>::first);  // the same result whatever the threads did
+        std::ranges::sort(low, {}, [](const auto& l) { return std::get<0>(l); });  // the same result whatever the threads did
         Pushes skinPushes;
-        for (const auto& [i, push] : low) skinPushes.at.push_back(At(spots_[i], now)), skinPushes.by.push_back(push);
+        for (const auto& [i, push, corners] : low) {
+            const auto& s = spots_[i];
+            if (!corners) skinPushes.at.push_back(At(s, now)), skinPushes.by.push_back(push);
+            else
+                for (int c = 0; c < 3; ++c)  // the smallest moves that lift the spot by the push
+                    skinPushes.at.push_back(now[s.points[c]]),
+                        skinPushes.by.push_back(push * (s.part[c] / (s.part[0] * s.part[0] + s.part[1] * s.part[1] + s.part[2] * s.part[2])));
+        }
         skinPushes.Spread(now, 0, now.size());
 
         bool crossed = false;

@@ -28,7 +28,7 @@ inline constexpr int kFieldRestRounds = 12;
 inline constexpr float kFieldSliderEps = 0.6f;    // softening radius of the field that carries the sliders over
 inline constexpr int kFieldSliderRounds = 5;      // per slider, preset and pose
 inline constexpr float kFieldMorphLeast = 0.001f; // shorter morph offsets are dropped
-inline constexpr float kFieldLiftMost = 0.5f;     // presets and poses together lift the rest shape at most this far
+inline constexpr float kFieldLiftMost = 0.4f;     // presets and poses together lift the rest shape at most this far; below kFitStandOff
 inline constexpr float kFieldRigidSize = 3.0f;    // a loose piece with a smaller bounding box diagonal is rigid; at 6 the buckles and
                                                   // zips on the curved chest cut through the cloth under them
 
@@ -102,6 +102,7 @@ private:
         std::array<std::uint32_t, 3> points;
         std::array<float, 3> part;
         float least = kFieldLimit;  // lower than this it is pushed out: its height in the original, at most kFieldLimit
+        float deepest = 0.0f;       // lower than this it is not the skin's surface the spot belongs over
     };
     struct Contact {  // a point close to a face of another shape
         std::uint32_t point;

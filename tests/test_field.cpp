@@ -204,6 +204,41 @@ TEST(PushOut_TheSkinInTheArmorsOwnFileCounts) {
     CHECK(Through(cloth, moved(FieldGuard({cloth}, was, &own)), was) == 0);
 }
 
+TEST(PushOut_CoversSkinTheOriginalBodyDidNotHave) {
+    // The 3BA body ends (a neck seam), the UBE body goes on a little under the collar.
+    const auto wide = Skin(0.0f);
+    const auto narrow = GridMesh(41, 0.1f, [](float, float) { return 0.0f; });
+    const HeadSurface was(narrow.verts, narrow.tris), is(wide.verts, wide.tris);
+    const auto collar = Shaped("collar", Cloth(-0.1f));
+    const FieldGuard g({collar}, was);
+    CHECK(std::isnan(g.Heights().back()));
+    CHECK(Add(collar.from, g.PushOut(collar.from, is, Up(collar.from.size()), {}, 12, true)).back().z > 0.0f);
+    // Deep inside it is no collar but a lining.
+    const auto lining = Shaped("lining", Cloth(-1.0f));
+    CHECK(FieldGuard({lining}, was).PushOut(lining.from, is, Up(lining.from.size()), {}, 12, true).back().length() < 1e-4f);
+}
+
+TEST(PushOut_CoversSkinTheArmorsOwnFileDidNotHave) {
+    // The reference body goes on where the file's own ends: the skin that shows there now is new.
+    const auto wide = Shifted(Skin(0.0f), Vector3(0, 0, 10)), narrow = Shifted(GridMesh(41, 0.1f, [](float, float) { return 0.0f; }), Vector3(0, 0, 10));
+    const HeadSurface was(wide.verts, wide.tris), own(narrow.verts, narrow.tris);
+    const auto collar = Shaped("collar", Cloth(9.9f));
+    const auto d = FieldGuard({collar}, was, &own).PushOut(collar.from, was, Up(collar.from.size()), {}, 12, true);
+    CHECK(d.back().z > 0.1f);
+}
+
+TEST(PushOut_LargeFacesAreCheckedEveryHalfUnit) {
+    // A narrow bump under a face 6 wide.
+    const auto flat = Skin(0.0f);
+    const auto bumpy = GridMesh(81, 0.1f, [](float x, float y) { return std::hypot(x - 3.5f, y - 2.5f) < 0.3f ? 0.3f : 0.0f; });
+    const HeadSurface was(flat.verts, flat.tris), is(bumpy.verts, bumpy.tris);
+    const auto plate = Shaped("plate", Shifted(GridMesh(2, 6.0f, [](float, float) { return 0.0f; }), Vector3(1, 1, 0.1f)));
+    const auto moved = Add(plate.from, FieldGuard({plate}, was).PushOut(plate.from, is, Up(plate.from.size()), {}, 12, true));
+    float most = 0.0f;
+    for (const auto& v : moved) most = std::max(most, v.z);
+    CHECK(most > 0.15f);
+}
+
 TEST(PushOut_LiftsTheOuterLayer) {
     const auto flat = Skin(0.0f);
     const HeadSurface was(flat.verts, flat.tris);
@@ -404,7 +439,7 @@ TEST(GuardPose_LiftComesBackToTheRestShape) {
     CHECK(through(Add(cloth.from, lift)) == 0);
 }
 
-TEST(GuardPose_NeverLiftsMoreThanHalfAUnit) {
+TEST(GuardPose_NeverLiftsMoreThanTheLimit) {
     const auto flat = Skin(0.0f);
     const auto cloth = Shaped("cloth", Cloth(0.1f));
     const FieldGuard g({cloth}, HeadSurface(flat.verts, flat.tris));
@@ -413,7 +448,7 @@ TEST(GuardPose_NeverLiftsMoreThanHalfAUnit) {
     float most = 0.0f;
     for (const auto& d : GuardPose(g, cloth.from, Up(cloth.from.size()), still, flat.verts, moved, flat.tris, pose, {}, {}))
         most = std::max(most, static_cast<float>(d.length()));
-    CHECK(most > 0.4f && most < 0.501f);
+    CHECK(most > 0.3f && most < kFieldLiftMost + 0.001f);
 }
 
 TEST(FitShapes_PosesKeepRigidPiecesRigid) {
