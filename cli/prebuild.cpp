@@ -1,7 +1,8 @@
 // Converts the armors the game asked for before (its manifest), plus listed ones, into a mod folder of their own, before
 // the game starts. The plugin reads the list written here (UBEComp.prebuild.manifest) and skips what is up to date.
 // Every armor is converted with the game's fit (fast) and the one of core/Field.h, both are measured against the 3BA
-// original, and an outfit takes the field versions only when none of its pieces gets worse.
+// original, and an outfit takes the field versions only when none of its pieces gets worse. Built and compared on the
+// zeroed body, no preset: the TRI carries the sliders, OBody sets them in game.
 // Writes only below --out.
 #include "Logic.h"
 #include "Parallel.h"
@@ -111,14 +112,6 @@ namespace {
         fs::rename(Tmp(file), file);
     }
 
-    // Size and time of a file, "-" without one.
-    std::string Stamp(const fs::path& file) {
-        std::error_code ec, ec2;
-        const auto size = fs::file_size(file, ec);
-        const auto time = fs::last_write_time(file, ec2);
-        return ec || ec2 ? "-" : std::format("{} {}", size, time.time_since_epoch().count());
-    }
-
     // Armors that get the same fit.
     struct Outfit {
         std::string name;
@@ -185,8 +178,6 @@ int Prebuild(int argc, char** argv) {
     fs::path mo2, gameData, out, list;
     std::string profile, only;
     std::vector<std::string> groups;
-    std::vector<std::pair<std::string, float>> presetFiles;
-    Pipeline::FieldRequest request;
     bool force = false, chooses = true;
     for (int i = 2; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--force")) {
@@ -205,11 +196,6 @@ int Prebuild(int argc, char** argv) {
             const std::string fit = argv[i + 1];
             if (fit != "field" && fit != "fast") throw std::runtime_error("--fit is field or fast, not " + fit);
             chooses = fit == "field";
-        } else if (!std::strcmp(argv[i], "--preset")) {
-            const auto arg = Logic::ParsePresetArg(argv[i + 1]);
-            if (!arg) throw std::runtime_error(std::string("--preset needs <xml>:<weight 0..100>, not ") + argv[i + 1]);
-            presetFiles.push_back(*arg);
-            for (auto& p : ubeconv::LoadFitPresets(arg->first, arg->second)) request.presets.push_back(std::move(p));
         } else throw std::runtime_error(std::string("unknown option ") + argv[i]);
         ++i;
     }
@@ -240,8 +226,6 @@ int Prebuild(int argc, char** argv) {
     const auto gen = meshes / "!UBEGen";
     if (const auto n = Pipeline::RemoveLeftovers(gen)) std::printf("removed %zu leftover .tmp files\n", n);
     SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);  // takes a while: other programs go first
-    if (chooses && request.presets.empty())
-        std::printf("prebuild: no --preset given: the fits are compared on the zeroed body only, not on your character's shape\n");
 
     // 4. References, slider sets, the zeroed check.
     const auto bs = BodySlideRoots(roots);
@@ -316,14 +300,12 @@ int Prebuild(int argc, char** argv) {
             return pick && fs::is_regular_file(meshes / rel.parent_path() / Utf8Path(*pick), ec);
         });
     };
-    std::vector<std::string> shared{std::format("converter {} unknown {}", Logic::kConverterVersion, env.convertUnknown)};
-    for (const auto& p : presetFiles) shared.push_back("preset " + p.first + ' ' + Stamp(p.first) + ' ' + std::to_string(p.second));
-    for (const char* v : {"0", "1"})
-        shared.push_back(std::string("torso ") + v + ' ' +
-                         Stamp(env.resolve(fs::path("meshes") / "!UBE" / "Body" / (std::string("femalebody_tangent_") + v + ".nif"))));
+    // An outfit stays as built until one of its armors changes. Another body does not count (the user's wish, a run
+    // takes a while): --force chooses again.
+    const std::string rules = std::format("converter {} unknown {}", Logic::kConverterVersion, env.convertUnknown);
     ubeconv::ParallelFor(outfits.size(), [&](std::size_t n) {
         auto& o = outfits[n];
-        auto parts = shared;
+        std::vector<std::string> parts{rules};
         std::set<std::string> seen;
         for (const auto& mesh : o.meshes) {
             auto d = Pipeline::Describe(env, mesh);
@@ -447,6 +429,7 @@ int Prebuild(int argc, char** argv) {
         waiting[n].left = outfits[n].pieces.size();
         for (std::size_t i = 0; i < outfits[n].pieces.size(); ++i) work.push_back({n, i});
     }
+    const Pipeline::FieldRequest zeroed;
     std::atomic<bool> stopped = false;
     const auto convert = [&](std::size_t k) {
         if (stopped) return;
@@ -457,7 +440,7 @@ int Prebuild(int argc, char** argv) {
         const auto& o = outfits[work[k].outfit];
         auto& w = waiting[work[k].outfit];
         try {
-            w.ready[work[k].piece] = Pipeline::Prepare(env, o.pieces[work[k].piece], chooses ? &request : nullptr);
+            w.ready[work[k].piece] = Pipeline::Prepare(env, o.pieces[work[k].piece], chooses ? &zeroed : nullptr);
         } catch (const std::exception& e) {
             const std::scoped_lock lock(w.lock);
             w.error = e.what();

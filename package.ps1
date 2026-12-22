@@ -20,6 +20,7 @@ function Put($src, $dst) {
 Put build\UBESlider.dll $plugins
 New-Item -ItemType Directory -Force "$stage\tools" | Out-Null
 Put build\ubeconv-cli.exe "$stage\tools"
+Put build\UBESliderPrebuild.exe "$stage\tools"
 Put data\SKSE\Plugins\UBESlider.ini $plugins
 Put build\UBESlider.esp $stage
 # The compiler writes the Windows user name and machine name into the .pex header; scrub them.

@@ -64,33 +64,6 @@ namespace {
 
 }  // namespace
 
-// The game's view of Data under MO2, highest priority first: overwrite, enabled mods (modlist.txt
-// lists the highest priority first), then the game's own Data folder.
-std::vector<fs::path> Mo2Roots(const fs::path& mo2, const std::string& profile, const fs::path& gameData) {
-    std::vector<fs::path> roots{mo2 / "overwrite"};
-    std::ifstream in(mo2 / "profiles" / Utf8Path(profile) / "modlist.txt");
-    if (!in) throw std::runtime_error("cannot read modlist.txt of profile " + profile);
-    std::string line;
-    while (std::getline(in, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line.size() < 2 || line[0] != '+') continue;
-        auto dir = mo2 / "mods" / Utf8Path(line.substr(1));
-        std::error_code ec;
-        if (fs::is_directory(dir, ec)) roots.push_back(std::move(dir));
-    }
-    roots.push_back(gameData);
-    return roots;
-}
-
-std::vector<fs::path> BodySlideRoots(const std::vector<fs::path>& roots) {
-    std::vector<fs::path> out;
-    for (const auto& r : roots) {
-        std::error_code ec;
-        if (fs::is_directory(r / "CalienteTools" / "BodySlide", ec)) out.push_back(r / "CalienteTools" / "BodySlide");
-    }
-    return out;
-}
-
 namespace {
     // Index of the first root holding `rel` as a file, or -1.
     int Find(const std::vector<fs::path>& roots, const fs::path& rel) {

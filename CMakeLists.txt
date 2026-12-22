@@ -43,15 +43,26 @@ add_executable(ubeconv-tests
     tests/test_headfit.cpp
     tests/test_fitmeasure.cpp
     tests/test_field.cpp
+    tests/test_mo2.cpp
+    cli/mo2.cpp
 )
 target_link_libraries(ubeconv-tests PRIVATE ubeconv)
 add_test(NAME ubeconv-tests COMMAND ubeconv-tests)
 
-add_executable(ubeconv-cli cli/main.cpp cli/dryrun.cpp cli/prebuild.cpp cli/morphs.cpp cli/fitcheck.cpp cli/ubeconv-cli.manifest)
+add_executable(ubeconv-cli cli/main.cpp cli/dryrun.cpp cli/prebuild.cpp cli/morphs.cpp cli/fitcheck.cpp cli/mo2.cpp cli/ubeconv-cli.manifest)
 target_link_libraries(ubeconv-cli PRIVATE ubeconv)
 if (MSVC)
     target_compile_options(ubeconv-cli PRIVATE /permissive- /Zc:preprocessor /utf-8)
     target_link_options(ubeconv-cli PRIVATE /PDBALTPATH:%_PDB%)
+endif()
+
+# The window around `ubeconv-cli prebuild`.
+add_executable(UBESliderPrebuild WIN32 gui/main.cpp cli/mo2.cpp gui/UBESliderPrebuild.manifest)
+target_link_libraries(UBESliderPrebuild PRIVATE ubeconv comctl32 dwmapi gdiplus uxtheme)
+target_compile_definitions(UBESliderPrebuild PRIVATE UNICODE _UNICODE NOMINMAX)
+if (MSVC)
+    target_compile_options(UBESliderPrebuild PRIVATE /permissive- /Zc:preprocessor /utf-8)
+    target_link_options(UBESliderPrebuild PRIVATE /PDBALTPATH:%_PDB%)
 endif()
 
 if (MSVC)

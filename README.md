@@ -129,17 +129,30 @@ Settings live in `Data\SKSE\Plugins\UBESlider.ini` (delete any line to restore i
 | `[Debug]` | `bDiag` | `0` | `1`: extra `DIAG` lines in `UBESlider.log` (grows fast) |
 | `[Races]` | `<RaceEditorID>` | *(auto)* | Map a custom race to a UBE race (`MyCustomRace = 00UBE_DarkElfRace`) or exclude it (`= none`) |
 
-**Converting before the game (prebuild):** `ubeconv-cli prebuild` converts, outside the game, every armour the game or an earlier prebuild converted (`UBEComp.manifest`, `UBEComp.prebuild.manifest`) plus any you list, into a mod folder of its own. In game those armours are then up to date and skipped, so they need no slot and no rebuild. Add it as an MO2 executable (Program: `tools\ubeconv-cli.exe` in the UBE Slider mod folder) with these arguments and run it from MO2 after BodySlide:
+**Armor patcher (`UBESliderPrebuild.exe`):** converts your armours before the game starts and fits them better than the game can on the fly. In game they are then up to date and skipped, so nothing has to be rebuilt.
+
+1. In MO2 add an executable once: `tools\UBESliderPrebuild.exe` in the UBE Slider mod folder, no arguments. Run it after BodySlide, with the game closed.
+2. It lists every outfit the game has converted so far (armours you have worn or seen). Press **Patch armors**.
+3. The first time, press F5 in MO2 and enable the new mod `UBE Slider - Prebuilt Armour`.
+
+- Everything is built with zeroed sliders plus a `.tri`, ready for OBody. There is no body preset to choose.
+- Each outfit is converted in two ways, the game's own (*standard fit*) and one along the skin (*skin fit*), and both are measured against the 3BA original. The skin fit is used only when no piece of the outfit gets worse.
+- Finished outfits are skipped until one of their armours changes. Tick *Patch finished outfits again* after building a new body.
+- You can cancel at any time; finished outfits stay. It stops by itself when Skyrim starts.
+
+The same from the command line, for scripts or armours the game has not converted yet:
 
 ```
-prebuild --mo2 "<instance>" --profile "<profile>" --data "<Game Root>\Data" --out "<instance>\mods\UBE Slider - Prebuilt Armour"
+ubeconv-cli prebuild --mo2 "<instance>" --profile "<profile>" --data "<Game Root>\Data" --out "<instance>\mods\UBE Slider - Prebuilt Armour"
 ```
 
+- `--group <folder>`: only this outfit (its mesh folder, e.g. `armor\orcish`); repeatable.
 - `--list <file>`: also convert these meshes (one game path per line, e.g. `armor\foo\cuirass_1.nif`; `#` starts a comment).
 - `--only <text>`: also convert every 3BA BodySlide project whose output path contains the text.
+- `--fit fast`: the game's own fit for everything, much quicker.
 - `--force`: convert again even when up to date.
 - The `--out` folder must be an enabled mod in the profile, else the game does not see the results (the command warns).
-- Writes only below `--out`: the stamped meshes, `meshes\!UBEGen\UBEComp.prebuild.manifest` and `prebuild.csv` (one row per armour). Exit code `0` (also when single armours fail, see the CSV), `2` when Skyrim is running (nothing written) or an option is missing.
+- Writes only below `--out`: the stamped meshes, `meshes\!UBEGen\UBEComp.prebuild.manifest`, `UBEComp.prebuild.field` (which fit each armour got) and `prebuild.csv` (one row per armour with all measured values). Exit code `0` (also when single armours fail, see the CSV), `2` when Skyrim is running (nothing written) or an option is missing, `3` when Skyrim was started meanwhile (run it again to go on).
 
 **Converted-mesh cache:** Generated meshes live in `meshes\!UBEGen` (MO2 Overwrite or the game's `Data` folder). Delete that folder at any time to force a fresh conversion; a hand-made UBE conversion always wins over a generated one.
 
@@ -211,6 +224,7 @@ ubeconv-cli clip --root <BodySlide dir> [--root ...] <3BA nif> [<converted nif>]
 | `core/` | Game-free conversion & fitting library (`ubeconv`): BodySlide OSD/OSP/NIF reader, 3BA → UBE mesh converter, weight transfer, UV matcher, least-squares figure solver, head-part fitter |
 | `plugin/` | SKSE plugin (`UBESlider.dll`): RaceMenu slider & body swap, background armour auto-converter, eye/brow runtime head-part swap, head-part fitter, figure transfer, custom-race mapper |
 | `cli/` | Offline CLI (`ubeconv-cli.exe`) for dry runs, preset conversion, expression TRI transfer and mesh inspection |
+| `gui/` | Armor patcher window (`UBESliderPrebuild.exe`) around `ubeconv-cli prebuild` |
 | `papyrus/` | RaceMenu callback script sources |
 | `data/` | Shipped `SKSE\Plugins\UBESlider.ini` and `facegenmorphs\UBESlider.esp\races.ini` |
 | `docs/` | Development notes, partly in German: engine research, working status, in-game test checklist, design specs and the Nexus page text |
