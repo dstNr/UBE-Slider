@@ -28,7 +28,8 @@ inline constexpr float kFieldOver = 0.01f;        // ... to this much above the 
 inline constexpr float kFieldSpread = 0.8f;       // Gaussian radius of a push
 inline constexpr float kFieldCrossSpread = 0.3f;  // ... of a push between two shapes that run through each other
 inline constexpr int kFieldRestRounds = 12;
-inline constexpr float kFieldSliderEps = 0.6f;    // softening radius of the field that carries the sliders over
+inline constexpr float kFieldSliderEps = 0.1f;    // ... of the field that carries the sliders over: what a softer one lags behind the
+                                                  // skin adds up over a preset's many sliders
 inline constexpr int kFieldSliderRounds = 5;      // per slider, preset and pose
 inline constexpr float kFieldMorphLeast = 0.001f; // shorter morph offsets are dropped
 inline constexpr float kFieldLiftMost = 0.4f;     // presets and poses together lift the rest shape at most this far; below kFitStandOff

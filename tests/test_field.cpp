@@ -481,6 +481,21 @@ TEST(FitShapes_MorphOfARigidPieceKeepsItRigid) {
     CHECK(EdgeError({rest, cube.tris}, With(rest, morph, 0.1f)) < 1e-2f);
 }
 
+// Each slider alone stays under the cloth, so no check corrects it: what the cloth lags behind the skin adds up in a preset.
+TEST(FitShapes_ManySlidersTogetherStayUnder) {
+    auto a = Balls([](const Vector3&) { return Vector3(); });
+    std::map<std::string, float> all;
+    SparseDiff bump;
+    for (std::uint32_t i = 0; i < a.ube.base.size(); ++i)
+        if (const float d = a.ube.base[i].DistanceTo(Vector3(5, 0, 0)); d < 2.5f) bump[i] = Vector3(0.1f * (1.0f - d / 2.5f), 0, 0);
+    for (int k = 0; k < 12; ++k) a.ube.sliders["S" + std::to_string(k)] = bump, all["S" + std::to_string(k)] = 1.0f;
+    const auto shell = Shaped("shell", SphereMesh(5.3f, 48, 64));
+    const auto fit = FitShapes(a, {shell}, {a.ube.base, a.ube.base}, {});
+    auto skin = a.ube.base, cloth = fit.verts[1].at(0);
+    for (const auto& [name, value] : all) skin = With(skin, a.ube.sliders.at(name), value), cloth = With(cloth, fit.morphs.at(0).at(name), value);
+    CHECK(Through(shell, cloth, HeadSurface(skin, a.torso.tris)) == 0);
+}
+
 TEST(FitShapes_DropsTinyMorphOffsets) {
     const auto a = BallWithSliders(0.3f);
     const auto fit = FitShapes(a, {Shaped("shell", SphereMesh(5.3f, 24, 32))}, {a.ube.base, a.ube.base}, {});

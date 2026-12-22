@@ -88,7 +88,8 @@ torso is the zeroed one. No body preset takes part: the armor is built with zero
 - **Weights:** the body bone weights of an armor point come from the same field over the UBE skin instead of the 8 nearest skin
   points (reference set, all motions: 186 new skin faces instead of 451). The other rules of `TransferWeights` stay: the
   armor's own bones, fading with the distance, at most 4 bones. Both variants get the weights computed at the heavy one.
-- **Sliders:** every UBE slider goes through the same field with ε = 0.6. Shifts below 0.001 are dropped.
+- **Sliders:** every UBE slider goes through the same field with ε = 0.1. What a softer field (0.6 before) lags
+  behind the skin adds up over the many sliders of a body preset. Shifts below 0.001 are dropped.
 - **One `.tri` for both variants:** sliders are computed on `_1`, the border check per slider runs against both.
 
 ### 5. Border check
@@ -111,6 +112,12 @@ What is corrected:
   point changes sides the outer layer is lifted, never the inner one pressed in. Outer is the shape that lies higher over the
   skin there in the original. Shapes that cross each other already in the original give way by half each.
 
+**Other settings where that loses** (2026-12-22): every correction bends the armor a little, and on hands, boots and thick
+folds it can cost more than it gains. An armor whose fit loses against Fast (section 6) is fitted again with up to six other
+settings (`kFieldTries`): without restoring heights, with a softer field (ε = 2 or 2.2), without lifting for motions, without
+pushing at rest. The first that is nowhere worse is taken; if none is, the first fit speaks for the armor. The checks of the
+sliders always stay.
+
 Limits: at most 12 rounds at rest, 5 per slider and per motion. Motions may lift a point by at most 0.4 together, so that
 nothing stands off. What is left then counts in the measurement.
 
@@ -126,15 +133,20 @@ one bad piece keeps the whole outfit on Fast.
 
 | Measure | States | Field at most |
 |---|---|---|
-| new skin faces | rest, every motion | Fast, per state |
-| edges stretched over 25 % | rest | Fast |
-| largest stretch | rest | Fast |
+| new visible skin faces | rest, every motion | Fast, per state |
+| edges stretched over 25 % and by at least 0.1 | rest | Fast |
+| largest stretch among them | rest | Fast |
 | new sharp creases (over 30°) | rest | Fast + 2 |
 | layer points with swapped order | rest | Fast |
 | points standing off more than 0.5 | rest | Fast + 0.5 percentage points |
 
 - The two small tolerances keep a single crease or a few points from deciding. There is none for skin.
-- A skin face is **new** when no skin comes through it in the 3BA original, neither at rest nor in the same motion.
+- A skin face is **new** when no skin lies over it in the 3BA original, neither at rest nor in the same motion. Past the
+  border of the original's skin (neck, wrists) the skin counts as going on straight.
+- Skin counts as **visible** unless a solid face (no alpha property) lies within 2.0 over it. It does not count where the
+  outfit cuts it away, or deeper than 2.5: there the closest skin is the other side of the body.
+- A layer point is **swapped** when it changes sides both of the face closest now and of the place that was closest before.
+  Doubled cloth has a face on either side; the closest one alone flips without anything moving.
 - Measured at other spots than the border check uses (12 random ones per face, fixed seed). Otherwise the method would grade
   itself.
 - **Both variants** are measured, the worse one counts per measure.
@@ -210,6 +222,8 @@ Values tuned on the reference set, seen by the user with images before the full 
 | weights through the field | to be measured | kept, 186 instead of 451 new skin faces |
 | body preset in check and choice | optional | none, always zeroed |
 | key of the inputs | presets, torsos, armors | armors, converter version |
+| what counts as a flaw | skin under another layer, any change of length, closest layer face | only what can be seen (section 6) |
+| settings per armor | one | up to seven, the first that is nowhere worse |
 
 ## Installing
 
