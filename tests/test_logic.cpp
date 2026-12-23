@@ -59,6 +59,32 @@ TEST(PickRedirect_HandMadeBeatsGenerated) {
     CHECK(PickRedirect("!ubegen\\armor\\x.nif", both) == Redirect::None);
 }
 
+TEST(PaintRedirect_ConvertedInUbeOriginalOtherwise) {
+    const std::string conv = "!ubegen\\paints\\body\\actors\\rx\\dragon.dds";
+    const auto has = [&](const std::string& p) { return p == conv; };
+    const auto none = [](const std::string&) { return false; };
+    // As RaceMenu writes it, and with the prefixes the engine may add.
+    CHECK(PaintRedirect("Actors\\RX\\Dragon.dds", PaintArea::kBody, true, has) == conv);
+    CHECK(PaintRedirect("Data/Textures/Actors/RX/Dragon.dds", PaintArea::kBody, true, has) == conv);
+    CHECK(!PaintRedirect(conv, PaintArea::kBody, true, has));                     // already right
+    CHECK(!PaintRedirect("textures\\" + conv, PaintArea::kBody, true, has));
+    CHECK(!PaintRedirect("Actors\\RX\\Dragon.dds", PaintArea::kBody, true, none)); // nothing converted
+    CHECK(!PaintRedirect("Actors\\RX\\Dragon.dds", PaintArea::kBody, false, has)); // UBE off
+    CHECK(!PaintRedirect("", PaintArea::kBody, true, has));
+    // UBE off, or the converted file is gone: the original comes back.
+    CHECK(PaintRedirect(conv, PaintArea::kBody, false, has) == std::optional<std::string>("actors\\rx\\dragon.dds"));
+    CHECK(PaintRedirect(conv, PaintArea::kBody, true, none) == std::optional<std::string>("actors\\rx\\dragon.dds"));
+}
+
+TEST(PaintRedirect_EachAreaHasItsOwnFile) {
+    const auto all = [](const std::string&) { return true; };
+    CHECK(PaintRedirect("rx\\face.dds", PaintArea::kHands, true, all) == std::optional<std::string>("!ubegen\\paints\\hands\\rx\\face.dds"));
+    CHECK(PaintRedirect("rx\\face.dds", PaintArea::kFace, true, all) == std::optional<std::string>("!ubegen\\paints\\face\\rx\\face.dds"));
+    CHECK(PaintRedirect("!ubegen\\paints\\hands\\rx\\face.dds", PaintArea::kFace, true, all) ==
+          std::optional<std::string>("!ubegen\\paints\\face\\rx\\face.dds"));
+    CHECK(PaintOriginal("!ubegen\\paints\\nothing\\x.dds") == "!ubegen\\paints\\nothing\\x.dds");  // not an area of ours
+}
+
 TEST(EffectiveSlots_AddsSlot53OnlyWithBodySlot) {
     constexpr std::uint32_t k32 = 1u << 2, k53 = 1u << 23, k33 = 1u << 3;
     CHECK(EffectiveSlots(k32, true) == (k32 | k53));

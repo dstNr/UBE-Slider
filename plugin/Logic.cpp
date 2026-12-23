@@ -71,6 +71,39 @@ namespace UBEComp::Logic {
         return Redirect::None;
     }
 
+    namespace {
+        constexpr std::string_view kPaintRoot = "!ubegen\\paints\\";
+        constexpr std::array<std::string_view, 3> kPaintAreas{"body\\", "hands\\", "face\\"};  // PaintArea
+    }
+
+    std::string NormalizeTexturePath(std::string_view path) {
+        auto s = Lower(path);
+        for (const std::string_view prefix : {"data\\", "textures\\"}) {
+            if (s.starts_with(prefix)) s.erase(0, prefix.size());
+        }
+        return s;
+    }
+
+    std::string PaintOriginal(std::string_view live) {
+        auto s = NormalizeTexturePath(live);
+        if (!s.starts_with(kPaintRoot)) return s;
+        const auto rest = std::string_view(s).substr(kPaintRoot.size());
+        for (const auto area : kPaintAreas) {
+            if (rest.starts_with(area)) return std::string(rest.substr(area.size()));
+        }
+        return s;
+    }
+
+    std::optional<std::string> PaintRedirect(std::string_view live, PaintArea area, bool ube,
+                                             const std::function<bool(const std::string&)>& exists) {
+        const auto original = PaintOriginal(live);
+        if (original.empty()) return std::nullopt;
+        auto want = std::string(kPaintRoot).append(kPaintAreas[static_cast<std::size_t>(area)]).append(original);
+        if (!ube || !exists(want)) want = original;
+        if (want == NormalizeTexturePath(live)) return std::nullopt;
+        return want;
+    }
+
     std::uint32_t EffectiveSlots(std::uint32_t mask, bool slot53Rule) {
         return slot53Rule && (mask & kSlot32) ? (mask | kSlot53) : mask;
     }

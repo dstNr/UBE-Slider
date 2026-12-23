@@ -38,6 +38,18 @@ namespace UBEComp::Logic {
     // Stage 2 (hand-made "!ube\" + StripPgDups) before stage 3 ("!ubegen\"); never re-redirects such paths.
     Redirect PickRedirect(std::string_view normalized, const std::function<bool(const std::string&)>& exists);
 
+    // Paints: tattoos, makeup and warpaint made for the normal body, converted to UBE's texture layout, lie in
+    // textures\!ubegen\paints\<body|hands|face>\<original path>. Feet use body, as in 3BA.
+    enum class PaintArea : std::uint8_t { kBody, kHands, kFace };
+    // Lowercase, backslashes, no leading "data\" and "textures\".
+    std::string NormalizeTexturePath(std::string_view path);
+    // Normalized; a converted path gives the path it was made from.
+    std::string PaintOriginal(std::string_view live);
+    // The path a paint that shows `live` must show instead: in UBE mode its converted file if there is one (`exists`,
+    // relative to textures\), else its original. nullopt if `live` is right.
+    std::optional<std::string> PaintRedirect(std::string_view live, PaintArea area, bool ube,
+                                             const std::function<bool(const std::string&)>& exists);
+
     // Spec A, P1: body armor also covers slot 53 so the UBE torso (32+53) hides under it.
     std::uint32_t EffectiveSlots(std::uint32_t mask, bool slot53Rule);
 
