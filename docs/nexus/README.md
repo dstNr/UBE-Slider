@@ -10,7 +10,7 @@ Everything for the Nexus Mods page of **UBE Slider**. The upload itself is done 
 | Adult content | yes (UBE 2.0 itself is marked adult) |
 | Summary | Early release. UBE 2.0 body and head for the vanilla races, without a custom race. One RaceMenu slider; 3BA armour, 3BA/CBBE figures, eyes, brows and hair are converted or fitted to UBE automatically. |
 | Description | [description.bbcode](description.bbcode) (paste in the BBCode editor) |
-| Images | [images](images), in this order; rendered from game meshes, outfits by Dayhawk and the Legion of Modders (credited in the pictures) |
+| Images | [images](images), in this order; rendered from game meshes, outfits, eyes, brows and hair from other mods, credited in the pictures |
 | Main file | `dist\UBE-Slider-0.2.0.7z`, built by `package.ps1` |
 | Requirements | SKSE64 (30379), Address Library (32444), RaceMenu (19080), UBE 2.0 (92989), CBBE 3BA (30174), BodySlide and Outfit Studio (201) |
 | Permissions | GPL-3.0; source link github.com/dstNr/UBE-Slider (the repository must be public before the upload) |
