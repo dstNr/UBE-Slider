@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -507,6 +508,23 @@ namespace UBEComp::Logic {
             return x * x + y * y + z * z <= 1e-8f;  // 1e-4 units
         });
     }
+
+    // Tells when the player's head is done after a change (3D rebuild, CharGen preset, moved head): nothing is being
+    // fitted, nothing changed for kQuiet, and the face texture, scar and mouth were checked since. Once per change.
+    class HeadReady {
+    public:
+        using Time = std::chrono::steady_clock::time_point;
+        static constexpr std::chrono::milliseconds kQuiet{500};
+        void Changed(Time now) { changed_ = now; }
+        bool Done(Time now, Time faceCheck, bool working) {
+            if (!changed_ || working || faceCheck < *changed_ || now - *changed_ < kQuiet) return false;
+            changed_.reset();
+            return true;
+        }
+
+    private:
+        std::optional<Time> changed_;
+    };
 
     // RCS gives each UBE race an armor race (00UBE_NordRace -> NordRace) and checks addons against that race, so an
     // addon naming UBE races only (UBE's SOS addon) renders nothing. The races to add to such an addon: the vanilla

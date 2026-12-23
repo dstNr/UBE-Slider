@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -19,6 +20,8 @@ namespace UBEComp::BodySwap {
     // data) is replaced by its UBE counterpart, and the vanilla scar and mouth the same preset brings come off the UBE
     // head (run 17). True if it changed (the head needs a rebuild).
     bool PollFaceTexture();
+    // Main thread: when PollFaceTexture last checked.
+    std::chrono::steady_clock::time_point LastFaceCheck();
     void RegisterPapyrus();
     // Full body and head rebuild of the player, queued to the main thread. Also used by AutoConvert.
     void Rebuild3D();

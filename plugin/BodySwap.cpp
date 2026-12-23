@@ -273,6 +273,8 @@ namespace UBEComp::BodySwap {
         return false;
     }
 
+    std::chrono::steady_clock::time_point LastFaceCheck() { return g_lastFaceCheck; }
+
     void Rebuild3D() {
         SKSE::GetTaskInterface()->AddTask([] {
             try {

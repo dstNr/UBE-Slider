@@ -1008,7 +1008,7 @@ bestätigt markiert ist.
   `docs/measurements/field-fit.md`. Known limit: the presets Chubby and Thiccc show more skin on some armors. Rollback of
   the state before: `H:\SotN-Rollback\ube-prebuilt-2`.
 
-### 41. Tattoos, makeup and warpaint from normal mods on UBE (test build 2026-12-23, not installed, untested in game)
+### 41. Tattoos, makeup and warpaint from normal mods on UBE (test build installed 2026-12-23, untested in game)
 
 - `[Paints] bEnabled` (default 0). In UBE mode the player's RaceMenu overlays and makeup layers show
   `textures\!ubegen\paints\<body|hands|face>\<original path>` if that file exists, else the original. No converter yet.
@@ -1019,6 +1019,16 @@ bestätigt markiert ist.
 - Known: a RaceMenu preset saved in UBE mode contains converted paths for makeup layers (Daedra Seducers saves presets by
   itself). The plugin gives such layers their originals when needed, also with `bEnabled=0`.
 - Spec `docs/superpowers/specs/2026-12-23-paints-design.md`, checks in game PT1 to PT9 in `docs/TESTING-pending.md`.
+
+### 42. Signal "the head is done" for other mods (built 2026-12-23, not installed, untested in game)
+
+- SKSE mod event `UBESlider_HeadReady` (sender: the player), wanted by SotN - Allure to end the smoke of a form change.
+- `Logic::HeadReady`, driven by the HeadFit tick: sent once after the last change of the head (other shapes under the face
+  node, moved head, a corrected eye, face texture, scar or mouth), when no part is being fitted, nothing changed for 0.5 s and
+  the face texture was checked since. Not sent in RaceMenu, on the vanilla head or with HeadFit off.
+- Also comes after changes nobody waits for (loading, changing armor). A listener clears its flag before its own change and
+  needs a time limit. Log: `HeadFit: head ready`.
+- Expected about 3 to 3.5 s after the start of a Daedra Seducers form change (log of 2026-12-21, 0.2.5).
 
 ## Nützliche Befehle
 

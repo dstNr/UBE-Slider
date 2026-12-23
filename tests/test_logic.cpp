@@ -1182,6 +1182,23 @@ TEST(VanillaRacesFor_CounterpartsOfUbeOnlyAddons) {
 }
 
 // HeadFit keeps a part's last fit after a 3D rebuild only for the same head and the same part shape.
+TEST(HeadReady_OnceAfterTheLastChangeWhenAllIsDone) {
+    using namespace std::chrono_literals;
+    const UBEComp::Logic::HeadReady::Time t{};
+    UBEComp::Logic::HeadReady ready;
+    CHECK(!ready.Done(t + 10s, t + 10s, false));  // nothing changed yet
+    ready.Changed(t + 10s);
+    CHECK(!ready.Done(t + 12s, t + 12s, true));                   // hair still being fitted
+    CHECK(!ready.Done(t + 10s + 400ms, t + 10s + 300ms, false));  // the next rebuild may follow
+    CHECK(!ready.Done(t + 10s + 600ms, t + 9s + 900ms, false));   // face texture and mouth not checked since
+    ready.Changed(t + 11s);                                       // counts from the last change
+    CHECK(!ready.Done(t + 11s + 400ms, t + 11s + 300ms, false));
+    CHECK(ready.Done(t + 11s + 500ms, t + 11s + 300ms, false));
+    CHECK(!ready.Done(t + 20s, t + 20s, false));  // once
+    ready.Changed(t + 21s);
+    CHECK(ready.Done(t + 22s, t + 22s, false));  // again after the next change
+}
+
 TEST(FitStillHolds_OnlyForTheSameHeadAndShape) {
     using P = ubeconv::Vector3;
     const std::vector<P> base{{0, 0, 120}, {1, 2, 121}, {-3, 4, 119}};

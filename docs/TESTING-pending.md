@@ -85,3 +85,10 @@ Needs `[Paints] bEnabled=1` and the six converted files. Everything is in `UBESl
 - [ ] PT8: Daedra Seducers: with UBE on, change the form in RaceMenu and back, close, "UBE Body" 0: no makeup in the wrong place.
 - [ ] PT9: Quit, set `[Paints] bEnabled=0`, load the save of PT5: all six are the originals (in the wrong place), none purple.
   Open and close RaceMenu once, so the log lists the makeup paths: none contains `!ubegen\paints`.
+
+## Signal "head ready" in game
+
+- [ ] HR1: "UBE Body" 1, close RaceMenu, change to the Daedra form and back. `UBESlider.log` has `HeadFit: head ready` after the
+  last `head part shapes fitted` of each change, and hair, brows, eyes and mouth do not move any more after it.
+- [ ] HR2: Stand still for a minute: no further `head ready` lines.
+- [ ] HR3: "UBE Body" 0: no `head ready` lines.

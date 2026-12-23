@@ -50,6 +50,8 @@ When UBE mode is on, the player's **3BA or CBBE body shape** (from OBody, RaceMe
 
 With `[Figure] bNpcs=1` (on by default), female NPCs of a fixed UBE race (`00UBE_NordRace`, etc.) whose preset is 3BA/CBBE also get their figure converted to UBE morphs and dressed in UBE armour addons. After every figure update, the plugin sends the `UBEComp_FigureChanged` SKSE mod event so companion plugins such as `BodyFitPhysics` can re-evaluate colliders.
 
+For other mods: when the player's UBE head is done after a change (3D rebuild, RaceMenu preset, new hair), the plugin sends the SKSE mod event `UBESlider_HeadReady` (sender: the player). It comes after any such change, not only yours; it does not come while RaceMenu is open, on the vanilla head or with `[HeadFit] bEnabled=0`. Always wait with a time limit.
+
 <details>
 <summary><b>Figure transfer prerequisites and limits</b></summary>
 

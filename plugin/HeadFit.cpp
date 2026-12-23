@@ -432,6 +432,18 @@ namespace UBEComp::HeadFit {
             }
         }
 
+        // Main thread only.
+        Logic::HeadReady g_ready;
+        std::vector<const RE::NiAVObject*> g_shapes;  // the face's children at the last tick, only compared
+
+        // SKSE mod event "UBESlider_HeadReady" (sender: the player): the head is done after a change, e.g. for a mod that
+        // hides a form change behind an effect. Not sent while RaceMenu is open or without the UBE head.
+        void AnnounceReady() {
+            logger::info("HeadFit: head ready");
+            SKSE::ModCallbackEvent e{"UBESlider_HeadReady", "", 0.0f, RE::PlayerCharacter::GetSingleton()};
+            if (auto* source = SKSE::GetModCallbackEventSource()) source->SendEvent(&e);
+        }
+
         int g_diagLines = 0;  // DIAG
         void Tick() {
             g_queued = false;
@@ -439,7 +451,10 @@ namespace UBEComp::HeadFit {
                 if (State::GetSettings().diag) DiagFaces();  // DIAG
                 // A part chosen in RaceMenu goes on the UBE mesh; a CharGen preset's face texture set takes its UBE
                 // counterpart (STATUS.md item 39). One rebuild for both (no short-circuit).
-                if (Eyes::Poll() | BodySwap::PollFaceTexture()) BodySwap::Rebuild3D();
+                if (Eyes::Poll() | BodySwap::PollFaceTexture()) {
+                    BodySwap::Rebuild3D();
+                    g_ready.Changed(std::chrono::steady_clock::now());
+                }
                 auto* ui = RE::UI::GetSingleton();
                 const bool wasMenu = g_raceMenu;  // DIAG
                 g_raceMenu = ui && ui->IsMenuOpen(RE::RaceSexMenu::MENU_NAME);
@@ -448,6 +463,8 @@ namespace UBEComp::HeadFit {
                 const auto fit = CurrentFit(player);
                 if (!fit) {
                     g_done.clear();  // UBE off or male: the head is rebuilt without our offsets
+                    g_ready = {};
+                    g_shapes.clear();
                     return;
                 }
                 auto* face = player->GetFaceNode();
@@ -459,6 +476,13 @@ namespace UBEComp::HeadFit {
                 if (head->sum != g_lastHead) {
                     g_lastHead = head->sum;
                     g_headSince = now;
+                    g_ready.Changed(now);
+                }
+                std::vector<const RE::NiAVObject*> shapes;
+                for (auto& child : face->GetChildren()) shapes.push_back(child.get());
+                if (shapes != g_shapes) {
+                    g_shapes = std::move(shapes);
+                    g_ready.Changed(now);
                 }
 
                 // Hair follows the evened head (EvenMorph, a few ms), worked out once per tick when needed.
@@ -571,6 +595,7 @@ namespace UBEComp::HeadFit {
                 }
                 std::erase_if(g_done, [&](const auto& e) { return !seen.contains(e.first); });
                 if (kept) logger::info("HeadFit: {} head part shapes kept their fit after a 3D rebuild", kept);
+                if (g_ready.Done(now, BodySwap::LastFaceCheck(), !job->parts.empty() || g_busy || g_raceMenu)) AnnounceReady();
                 if (job->parts.empty() || g_busy || now - g_headSince < std::chrono::milliseconds(200)) return;
                 const auto& s = State::GetSettings();
                 job->fit = fit;
