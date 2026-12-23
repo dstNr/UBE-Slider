@@ -61,3 +61,26 @@ Once `UBESliderPrebuild.exe` is an MO2 executable and its output mod is enabled:
 - [ ] AP7: Mix pieces of two outfits, one of each fit: note where one comes through the other.
 - [ ] AP8: Outfits new on the skin fit (hide, draugr, dragonbone): no skin through the cloth, plates and straps keep their shape.
 - [ ] AP9: NPCs with very large presets (Chubby, Thiccc) in such an outfit: note armor and preset if skin shows.
+
+## Paints test build in game
+
+Needs `[Paints] bEnabled=1` and the six converted files. Everything is in `UBESlider.log`: `Paints:` and `TintSwap: paint`.
+
+| Name in RaceMenu | List |
+|---|---|
+| RX 29 (dragon, right arm) | body paint |
+| RX 177 (small stars, thumb and fingers) | hand paint |
+| Simple Toenail Polish | foot paint |
+| SDZ21 Lovely Makeup 3 Eyeliner 2 Facepaint | face paint |
+| SDZ21 Lovely Makeup 3 Eyeshadow 3 | warpaint |
+| SDZ21 Lovely Makeup 3 Lips 1 | warpaint |
+
+- [ ] PT1: "UBE Body" 1, choose each of the six and give it a strong colour. Does it jump to the right place, and how fast?
+- [ ] PT2: Change only the colour, then choose another paint: still right?
+- [ ] PT3: Close RaceMenu. Eyeshadow and lips may sit wrong for about 3 seconds, then right again. How disturbing is it?
+- [ ] PT4: "UBE Body" 0: tattoos sit right on the normal body. Back to 1: right again, eyeshadow and lips too.
+- [ ] PT5: Save, quit, start, load: right again without touching anything.
+- [ ] PT6: First person: arm and hand right.
+- [ ] PT7: Undress, change armour, change cell: the paints stay, no stutter.
+- [ ] PT8: Quit, set `[Paints] bEnabled=0`, load the save of PT5: all six are the originals (in the wrong place), none purple.
+  Open and close RaceMenu once, so the log lists the makeup paths: none contains `!ubegen\paints`.

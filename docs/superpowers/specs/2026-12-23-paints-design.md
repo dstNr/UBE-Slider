@@ -65,8 +65,9 @@ Consequences:
 3. **Swap:** four times a second the plugin compares the paths shown on the player with what they should be and corrects the
    difference. UBE on and a converted file exists: converted path. Otherwise: original path.
 4. **Conversion (after the test):** the mapping is computed once, because the meshes are fixed, and shipped as data. In the
-   game only the lookup runs, on a worker thread. The result is written to the folder above and used from then on. Size
-   and mip levels follow the source.
+   game only the lookup runs, on a worker thread. The result is written to the folder above and used from then on. It
+   keeps the detail of the source: same size, for hand paints twice the edge length (UBE gives hands half the texels), at
+   most 4K.
 5. **Paints made for UBE are left alone:** "UBE" as a word of its own in the path (`!UBE\`, ` UBE `, `UBE_`), or a texture of
    the UBE races' own tint lists. A UBE paint without any such hint would be converted by mistake.
 6. **Makeup per head stays as it is:** UBE Slider already remembers makeup separately for the vanilla and the UBE head.

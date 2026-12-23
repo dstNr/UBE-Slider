@@ -1008,6 +1008,17 @@ bestätigt markiert ist.
   `docs/measurements/field-fit.md`. Known limit: the presets Chubby and Thiccc show more skin on some armors. Rollback of
   the state before: `H:\SotN-Rollback\ube-prebuilt-2`.
 
+### 41. Tattoos, makeup and warpaint from normal mods on UBE (test build 2026-12-23, not installed, untested in game)
+
+- `[Paints] bEnabled` (default 0). In UBE mode the player's RaceMenu overlays and makeup layers show
+  `textures\!ubegen\paints\<body|hands|face>\<original path>` if that file exists, else the original. No converter yet.
+- `plugin/Paints.cpp` checks the overlays four times a second (`SetNodeProperty`, stored values stay),
+  `TintSwap::RedirectPaints` the makeup layers. When RaceMenu closes, the layers go back to their originals for 3 seconds,
+  because its script stores the paths then. The makeup in the co-save keeps originals too.
+- Six converted paints for the test are made by git-ignored scripts (`.superpowers/paint-spike/testpaints.py`).
+- Known: a RaceMenu preset saved in UBE mode contains converted paths for makeup layers.
+- Spec `docs/superpowers/specs/2026-12-23-paints-design.md`, checks in game PT1 to PT8 in `docs/TESTING-pending.md`.
+
 ## Nützliche Befehle
 
 ```

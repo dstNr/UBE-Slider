@@ -159,7 +159,7 @@ TEST(PaintRedirect_EachAreaHasItsOwnFile) {
 | SDZ21 Lovely Makeup 3 Eyeshadow 3 | warpaint | Lovely Makeup 3, 4K | face |
 | SDZ21 Lovely Makeup 3 Lips 1 | warpaint | Lovely Makeup 3, 4K | face |
 
-- [ ] **Step 1: Write `testpaints.py`.** Bake the maps at 4096 (`R` in `bake.py`/`bake2.py`; the 600-texel triangle limit becomes 1200), run head, hands, feet and torso at the same time. The body file is torso plus feet. Fill 8 texels beyond the UV islands with the nearest colour, so mip levels do not bleed. Write PNG, encode with `Texconvx64.exe -f BC7_UNORM -m 0`, size as the source. The mod files are only read.
+- [ ] **Step 1: Write `testpaints.py`.** Bake the maps at 4096 (`R` in `bake.py`/`bake2.py`; the 600-texel triangle limit becomes 1200), run head, hands, feet and torso at the same time. The body file is torso plus feet. Fill 8 texels beyond the UV islands with the nearest colour, so mip levels do not bleed. Write PNG, encode with `Texconvx64.exe -f BC7_UNORM -m 0`, size as the source, hands twice that (at most 4K). The mod files are only read.
 - [ ] **Step 2: Run it.** Expected: six `.dds`, each found again by `NormalizeTexturePath` of the path the mod registers (compare by script with the paths in its `.psc`/`.pex`).
 - [ ] **Step 3: Look at them** on the UBE mesh in Blender: arm, hand, foot, head only. Expected: like the probe's picture, no seam lines.
 - [ ] **Step 4: Add the checklist** to `docs/TESTING-pending.md`, section "Paints test build":
