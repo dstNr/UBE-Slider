@@ -78,6 +78,8 @@ namespace UBEComp::Paints {
                     if (g_lines++ >= kMaxLines) continue;
                     logger::info("Paints: {} ({} person) {} -> {} ({:.1f} ms)", node, firstPerson ? "first" : "third", live.value, *want,
                                  std::chrono::duration<double, std::milli>(Clock::now() - start).count());
+                    // Not in RaceMenu: skee hands out the stored value without its lock, and picking a paint replaces it.
+                    if (auto* ui = RE::UI::GetSingleton(); !ui || ui->IsMenuOpen(RE::RaceSexMenu::MENU_NAME)) continue;
                     Text stored;
                     if (!overrides->GetNodeOverride(player, true, node.c_str(), Override::kShaderTexture, 0, stored)) continue;
                     if (Logic::PaintOriginal(stored.value) != Logic::NormalizeTexturePath(stored.value)) {
@@ -95,9 +97,11 @@ namespace UBEComp::Paints {
                 auto* player = RE::PlayerCharacter::GetSingleton();
                 if (!player || !player->Is3DLoaded()) return;
                 const auto start = Clock::now();
-                const bool ube = BodySwap::UbeHead() && Records::UbeFor(player->GetRace());
+                const bool mapped = Records::UbeFor(player->GetRace()) != nullptr;
+                const bool ube = State::GetSettings().paints && mapped && BodySwap::UbeHead();
                 if (Skee::Overrides() && !g_nodes.empty()) Overlays(player, ube);
-                if (const auto layers = TintSwap::RedirectPaints(ube, Exists)) {
+                // Not in a beast form: it has no face to rebuild.
+                if (const auto layers = mapped ? TintSwap::RedirectPaints(ube, Exists) : 0) {
                     logger::info("Paints: {} makeup layers changed, face rebuilt", layers);
                     TintSwap::RegenerateFace();
                 }
@@ -106,7 +110,7 @@ namespace UBEComp::Paints {
                 if (g_ticks++ == 0) g_statsSince = start;
                 g_sum += took;
                 g_longest = std::max(g_longest, took);
-                if (now - g_statsSince >= std::chrono::seconds(60)) {
+                if (State::GetSettings().paints && now - g_statsSince >= std::chrono::seconds(60)) {
                     logger::info("Paints: {} checks, mean {} us, longest {} us", g_ticks, g_sum.count() / static_cast<std::int64_t>(g_ticks),
                                  g_longest.count());
                     g_ticks = 0;
@@ -127,11 +131,11 @@ namespace UBEComp::Paints {
     }
 
     void Install() {
-        if (!State::GetSettings().paints) {
-            logger::info("Paints: off (bEnabled=0)");
-            return;
-        }
-        if (auto* overlays = Skee::Overlays(); overlays && Skee::Overrides()) {
+        const bool on = State::GetSettings().paints;
+        if (!on) {
+            // Off heals too: a RaceMenu preset saved while it was on may still name converted makeup.
+            logger::info("Paints: off (bEnabled=0), makeup layers left on converted paints get their originals");
+        } else if (auto* overlays = Skee::Overlays(); overlays && Skee::Overrides()) {
             using Location = Overlay::OverlayLocation;
             for (const auto& [location, name, area] : {std::tuple{Location::Body, "Body", Logic::PaintArea::kBody},
                                                        std::tuple{Location::Feet, "Feet", Logic::PaintArea::kBody},
@@ -148,12 +152,12 @@ namespace UBEComp::Paints {
         } else {
             logger::warn("Paints: RaceMenu's overlay interfaces unavailable, only makeup layers are swapped");
         }
-        std::thread([] {
+        std::thread([interval = std::chrono::milliseconds(on ? 250 : 2000)] {
             for (;;) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                std::this_thread::sleep_for(interval);
                 if (!g_queued.exchange(true)) SKSE::GetTaskInterface()->AddTask(Tick);
             }
         }).detach();
-        logger::info("Paints: TEST BUILD, {} overlay slots checked four times a second", g_nodes.size());
+        if (on) logger::info("Paints: TEST BUILD, {} overlay slots checked four times a second", g_nodes.size());
     }
 }

@@ -54,8 +54,9 @@ Consequences:
   so it may not highlight the chosen paint. That is cosmetic.
 - **Tint layers:** RaceMenu's script remembers the paths when its menu closes and writes them back after a load. So the
   originals go back into the layers the moment the menu closes, and the converted ones return a few seconds later.
-- **A preset saved in RaceMenu's menu** in UBE mode contains the converted path of tint layers. It works for this user, but
-  not for someone else. Open point for after the test.
+- **A preset saved in RaceMenu's menu** in UBE mode contains the converted path of tint layers. Daedra Seducers does that by
+  itself on every change of form in the menu. The plugin heals such a path when the preset is loaded, also with the feature
+  off. Without the plugin, or for someone else, the paint is missing. Open point for after the test.
 
 ## Design
 
@@ -71,7 +72,8 @@ Consequences:
 5. **Paints made for UBE are left alone:** "UBE" as a word of its own in the path (`!UBE\`, ` UBE `, `UBE_`), or a texture of
    the UBE races' own tint lists. A UBE paint without any such hint would be converted by mistake.
 6. **Makeup per head stays as it is:** UBE Slider already remembers makeup separately for the vanilla and the UBE head.
-7. **Setting:** `[Paints] bEnabled` in `UBESlider.ini`, 0 until the feature is finished.
+7. **Setting:** `[Paints] bEnabled` in `UBESlider.ini`, 0 until the feature is finished. Off, only point 2 stays active for
+   makeup layers.
 
 ## Test build
 

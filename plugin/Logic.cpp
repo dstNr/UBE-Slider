@@ -104,6 +104,10 @@ namespace UBEComp::Logic {
         return want;
     }
 
+    bool PaintWritable(std::string_view live, bool isPrivate, bool menuOpen) {
+        return isPrivate || menuOpen || PaintOriginal(live) != NormalizeTexturePath(live);
+    }
+
     std::uint32_t EffectiveSlots(std::uint32_t mask, bool slot53Rule) {
         return slot53Rule && (mask & kSlot32) ? (mask | kSlot53) : mask;
     }

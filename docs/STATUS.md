@@ -1016,8 +1016,9 @@ bestätigt markiert ist.
   `TintSwap::RedirectPaints` the makeup layers. When RaceMenu closes, the layers go back to their originals for 3 seconds,
   because its script stores the paths then. The makeup in the co-save keeps originals too.
 - Six converted paints for the test are made by git-ignored scripts (`.superpowers/paint-spike/testpaints.py`).
-- Known: a RaceMenu preset saved in UBE mode contains converted paths for makeup layers.
-- Spec `docs/superpowers/specs/2026-12-23-paints-design.md`, checks in game PT1 to PT8 in `docs/TESTING-pending.md`.
+- Known: a RaceMenu preset saved in UBE mode contains converted paths for makeup layers (Daedra Seducers saves presets by
+  itself). The plugin gives such layers their originals when needed, also with `bEnabled=0`.
+- Spec `docs/superpowers/specs/2026-12-23-paints-design.md`, checks in game PT1 to PT9 in `docs/TESTING-pending.md`.
 
 ## Nützliche Befehle
 

@@ -944,7 +944,7 @@ namespace UBEComp::TintSwap {
         }
 
         struct PaintLayer {
-            RE::TESTexture* texture = nullptr;  // private or, with RaceMenu open, a race asset: neither is ever freed
+            RE::TESTexture* texture = nullptr;  // private or a race asset: neither is ever freed
             std::string path;
             std::size_t list = 0;
             std::uint32_t index = 0, type = 0;
@@ -952,7 +952,7 @@ namespace UBEComp::TintSwap {
             std::string want;
         };
 
-        // g_moveLock and g_privLock held: the layers whose path may be written (the rule of PutBackMakeup).
+        // g_moveLock and g_privLock held: the layers whose path may be written (Logic::PaintWritable).
         std::vector<PaintLayer> PaintLayers() {
             std::vector<PaintLayer> out;
             if (g_window.IsOpen()) return out;
@@ -967,7 +967,7 @@ namespace UBEComp::TintSwap {
                     auto* mask = (*lists[l])[i];
                     if (!mask || !mask->texture ||
                         mask->type.underlying() == static_cast<std::uint32_t>(Logic::TintType::kSkinTone) ||
-                        (!menuOpen && !g_pool.IsPrivate(mask->texture)) ||
+                        !Logic::PaintWritable(mask->texture->textureName.c_str(), g_pool.IsPrivate(mask->texture), menuOpen) ||
                         std::ranges::find(out, mask->texture, &PaintLayer::texture) != out.end())
                         continue;
                     out.push_back({mask->texture, mask->texture->textureName.c_str(), l, i, mask->type.underlying(),

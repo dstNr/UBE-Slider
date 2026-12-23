@@ -85,6 +85,16 @@ TEST(PaintRedirect_EachAreaHasItsOwnFile) {
     CHECK(PaintOriginal("!ubegen\\paints\\nothing\\x.dds") == "!ubegen\\paints\\nothing\\x.dds");  // not an area of ours
 }
 
+TEST(PaintWritable_OwnLayersMenuAndLeftovers) {
+    const std::string conv = "!ubegen\\paints\\face\\sdz\\lips 1.dds";
+    CHECK(PaintWritable("sdz\\lips 1.dds", true, false));    // the player's private texture
+    CHECK(PaintWritable("sdz\\lips 1.dds", false, true));    // RaceMenu open: it writes there too
+    CHECK(!PaintWritable("sdz\\lips 1.dds", false, false));  // an asset every actor of the race shares
+    // A converted path a RaceMenu preset brought along is healed wherever it sits.
+    CHECK(PaintWritable(conv, false, false));
+    CHECK(PaintWritable("textures\\" + conv, false, false));
+}
+
 TEST(EffectiveSlots_AddsSlot53OnlyWithBodySlot) {
     constexpr std::uint32_t k32 = 1u << 2, k53 = 1u << 23, k33 = 1u << 3;
     CHECK(EffectiveSlots(k32, true) == (k32 | k53));

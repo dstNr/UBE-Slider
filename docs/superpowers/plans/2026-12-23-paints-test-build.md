@@ -183,11 +183,11 @@ TEST(PaintRedirect_EachAreaHasItsOwnFile) {
 
 ## After the plan: installing (needs the user's yes)
 
-Report to the user, tell the project lead, check that the instance is not in use, then into `mods\UBEComp`: new `UBESlider.dll` and `.pdb`, the six files, and `[Paints] bEnabled=1` added to the installed ini. The installed DLL, PDB and ini go to `H:\SotN-Rollback\ube-paints-test` first. Undo: copy these three back and remove `mods\UBEComp\textures\!ubegen\paints`.
+Report to the user, tell the project lead, check that the instance is not in use, then into `mods\UBEComp`: new `UBESlider.dll` and `.pdb`, the six files, and `[Paints] bEnabled=1` added to the installed ini. The installed DLL, PDB and ini and the preset folder `overwrite\SKSE\Plugins\CharGen\Presets\deadra-seducer` go to `H:\SotN-Rollback\ube-paints-test` first. Undo: copy the three back, remove `mods\UBEComp\textures\!ubegen\paints`, and search the presets for `!ubegen\\paints`: a hit gets its original path back (the part behind `face\\`).
 
 | Result | What follows |
 |---|---|
-| PT1 to PT8 pass | plan for the converter |
+| PT1 to PT9 pass | plan for the converter |
 | Overlays fail, tint layers pass | ask the user about approach C for overlays |
 | Tint layers fail, overlays pass | ask the user about a first version without warpaint and makeup |
 | A stored path is one of ours | fix before anything else: the save must stay clean |

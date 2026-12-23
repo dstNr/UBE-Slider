@@ -82,5 +82,6 @@ Needs `[Paints] bEnabled=1` and the six converted files. Everything is in `UBESl
 - [ ] PT5: Save, quit, start, load: right again without touching anything.
 - [ ] PT6: First person: arm and hand right.
 - [ ] PT7: Undress, change armour, change cell: the paints stay, no stutter.
-- [ ] PT8: Quit, set `[Paints] bEnabled=0`, load the save of PT5: all six are the originals (in the wrong place), none purple.
+- [ ] PT8: Daedra Seducers: with UBE on, change the form in RaceMenu and back, close, "UBE Body" 0: no makeup in the wrong place.
+- [ ] PT9: Quit, set `[Paints] bEnabled=0`, load the save of PT5: all six are the originals (in the wrong place), none purple.
   Open and close RaceMenu once, so the log lists the makeup paths: none contains `!ubegen\paints`.

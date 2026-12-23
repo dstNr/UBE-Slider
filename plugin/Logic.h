@@ -49,6 +49,9 @@ namespace UBEComp::Logic {
     // relative to textures\), else its original. nullopt if `live` is right.
     std::optional<std::string> PaintRedirect(std::string_view live, PaintArea area, bool ube,
                                              const std::function<bool(const std::string&)>& exists);
+    // Whether a makeup layer's path may be written: the player's private texture, any while RaceMenu is open (it writes
+    // there itself), and a converted path anywhere: a preset saved in UBE mode brings it along into the race's asset.
+    bool PaintWritable(std::string_view live, bool isPrivate, bool menuOpen);
 
     // Spec A, P1: body armor also covers slot 53 so the UBE torso (32+53) hides under it.
     std::uint32_t EffectiveSlots(std::uint32_t mask, bool slot53Rule);
