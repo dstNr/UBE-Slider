@@ -71,8 +71,87 @@ namespace UBEComp::Skee {
         virtual std::size_t ClearMorphCache() = 0;
     };
 
-    // kPostPostLoad: asks skee for its interface map and keeps the body morph interface.
+    // Overlays (tattoos, body, hand, foot and face paint): meshes named by GetOverlayFormat over the skin. Both classes
+    // follow IPluginInterface.h as shipped with RaceMenu 0.4.20 (ModderResource); slots 0-2 are IPluginInterface.
+    class IOverlayInterface : public IPluginInterface {
+    public:
+        enum class OverlayType { Normal, Spell };
+        enum class OverlayLocation { Body, Hand, Feet, Face };
+        using OverlayInstallCallback = void (*)(RE::TESObjectREFR* ref, RE::NiAVObject* node);
+
+        virtual bool HasOverlays(RE::TESObjectREFR* ref) = 0;  // slot 3
+        virtual void AddOverlays(RE::TESObjectREFR* ref, bool defer) = 0;
+        virtual void RemoveOverlays(RE::TESObjectREFR* ref, bool defer) = 0;
+        virtual void RevertOverlays(RE::TESObjectREFR* ref, bool resetDiffuse, bool defer) = 0;
+        virtual void RevertOverlay(RE::TESObjectREFR* ref, const char* node, std::uint32_t armorMask, std::uint32_t addonMask,
+                                   bool resetDiffuse, bool defer) = 0;
+        virtual void EraseOverlays(RE::TESObjectREFR* ref, bool defer) = 0;
+        virtual void RevertHeadOverlays(RE::TESObjectREFR* ref, bool resetDiffuse, bool defer) = 0;
+        virtual void RevertHeadOverlay(RE::TESObjectREFR* ref, const char* node, std::uint32_t partType, std::uint32_t shaderType,
+                                       bool resetDiffuse, bool defer) = 0;
+        virtual std::uint32_t GetOverlayCount(OverlayType type, OverlayLocation location) = 0;        // slot 11
+        virtual const char* GetOverlayFormat(OverlayType type, OverlayLocation location) = 0;         // slot 12
+        virtual bool RegisterInstallCallback(const char* key, OverlayInstallCallback callback) = 0;
+        virtual bool UnregisterInstallCallback(const char* key) = 0;
+    };
+
+    // Shader values of a mesh of an actor. "Override": the value RaceMenu stores and saves. "Property": what the mesh
+    // shows now; setting it does not touch the stored value. Declared up to the last slot used.
+    class IOverrideInterface : public IPluginInterface {
+    public:
+        static constexpr std::uint16_t kShaderTexture = 9;  // key; the index is the texture slot
+
+        // No virtual destructors, see IBodyMorphInterface.
+        class GetVariant {
+        public:
+            virtual void Int(std::int32_t value) = 0;
+            virtual void Float(float value) = 0;
+            virtual void String(const char* value) = 0;
+            virtual void Bool(bool value) = 0;
+            virtual void TextureSet(const RE::BGSTextureSet* value) = 0;
+        };
+        class SetVariant {
+        public:
+            enum class Type { None, Int, Float, String, Bool, TextureSet };
+            virtual Type GetType() { return Type::None; }
+            virtual std::int32_t Int() { return 0; }
+            virtual float Float() { return 0.0f; }
+            virtual const char* String() { return nullptr; }
+            virtual bool Bool() { return false; }
+            virtual RE::BGSTextureSet* TextureSet() { return nullptr; }
+        };
+
+        using Ref = RE::TESObjectREFR;
+        using Armor = RE::TESObjectARMO;
+        using Addon = RE::TESObjectARMA;
+        virtual bool HasArmorAddonNode(Ref* ref, bool firstPerson, Armor* armor, Addon* addon, const char* node, bool debug) = 0;  // slot 3
+        virtual bool HasArmorOverride(Ref* ref, bool female, Armor* armor, Addon* addon, const char* node, std::uint16_t key, std::uint8_t index) = 0;
+        virtual void AddArmorOverride(Ref* ref, bool female, Armor* armor, Addon* addon, const char* node, std::uint16_t key, std::uint8_t index, SetVariant& value) = 0;
+        virtual bool GetArmorOverride(Ref* ref, bool female, Armor* armor, Addon* addon, const char* node, std::uint16_t key, std::uint8_t index, GetVariant& value) = 0;
+        virtual void RemoveArmorOverride(Ref* ref, bool female, Armor* armor, Addon* addon, const char* node, std::uint16_t key, std::uint8_t index) = 0;
+        virtual void SetArmorProperties(Ref* ref, bool immediate) = 0;
+        virtual void SetArmorProperty(Ref* ref, bool firstPerson, Armor* armor, Addon* addon, const char* node, std::uint16_t key, std::uint8_t index, SetVariant& value, bool immediate) = 0;
+        virtual bool GetArmorProperty(Ref* ref, bool firstPerson, Armor* armor, Addon* addon, const char* node, std::uint16_t key, std::uint8_t index, GetVariant& value) = 0;
+        virtual void ApplyArmorOverrides(Ref* ref, Armor* armor, Addon* addon, RE::NiAVObject* object, bool immediate) = 0;
+        virtual void RemoveAllArmorOverrides() = 0;
+        virtual void RemoveAllArmorOverridesByReference(Ref* ref) = 0;
+        virtual void RemoveAllArmorOverridesByArmor(Ref* ref, bool female, Armor* armor) = 0;
+        virtual void RemoveAllArmorOverridesByAddon(Ref* ref, bool female, Armor* armor, Addon* addon) = 0;
+        virtual void RemoveAllArmorOverridesByNode(Ref* ref, bool female, Armor* armor, Addon* addon, const char* node) = 0;
+        virtual bool HasNodeOverride(Ref* ref, bool female, const char* node, std::uint16_t key, std::uint8_t index) = 0;  // slot 17
+        virtual void AddNodeOverride(Ref* ref, bool female, const char* node, std::uint16_t key, std::uint8_t index, SetVariant& value) = 0;
+        virtual bool GetNodeOverride(Ref* ref, bool female, const char* node, std::uint16_t key, std::uint8_t index, GetVariant& value) = 0;  // slot 19
+        virtual void RemoveNodeOverride(Ref* ref, bool female, const char* node, std::uint16_t key, std::uint8_t index) = 0;
+        virtual void SetNodeProperties(Ref* ref, bool immediate) = 0;
+        virtual void SetNodeProperty(Ref* ref, bool firstPerson, const char* node, std::uint16_t key, std::uint8_t index, SetVariant& value, bool immediate) = 0;  // slot 22
+        virtual bool GetNodeProperty(Ref* ref, bool firstPerson, const char* node, std::uint16_t key, std::uint8_t index, GetVariant& value) = 0;  // slot 23
+    };
+
+    // kPostPostLoad: asks skee for its interface map and keeps the interfaces below.
     void Exchange();
     // nullptr if skee is missing or too old (engine notes §11.2: minimum version).
     IBodyMorphInterface* BodyMorphs();
+    // nullptr as above; both exist since version 2 of their interface in this form.
+    IOverlayInterface* Overlays();
+    IOverrideInterface* Overrides();
 }
