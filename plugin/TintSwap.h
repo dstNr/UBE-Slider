@@ -1,5 +1,9 @@
 #pragma once
 
+#include <cstddef>
+#include <functional>
+#include <string>
+
 namespace UBEComp::TintSwap {
     // Face-data hooks (engine notes §4) and the RaceSexMenu sink; at kDataLoaded after ArmorSelect.
     // Without face data site 1 (SE, VR) TintSwap stays off: no menu sink, and the three functions below
@@ -35,4 +39,8 @@ namespace UBEComp::TintSwap {
     std::vector<std::uint8_t> SaveMakeup(bool ube);
     void LoadMakeup(bool ube, std::span<const std::uint8_t> data);
     void ClearMakeup();
+    // Paints, main thread: every visible layer of the player shows its converted UBE texture (`ube`, and `exists` knows
+    // it) or its original (Logic::PaintRedirect). Returns how many changed; the caller rebuilds the face. 0 while a save,
+    // another tint change or RaceMenu's own saving right after its menu closed is under way: call again later.
+    std::size_t RedirectPaints(bool ube, const std::function<bool(const std::string&)>& exists);
 }

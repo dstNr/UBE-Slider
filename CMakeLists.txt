@@ -100,6 +100,8 @@ add_commonlibsse_plugin(
         plugin/HeadFit.h
         plugin/Hook.h
         plugin/main.cpp
+        plugin/Paints.cpp
+        plugin/Paints.h
         plugin/PCH.h
         plugin/RaceEvents.cpp
         plugin/RaceEvents.h

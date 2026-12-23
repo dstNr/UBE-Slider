@@ -139,6 +139,7 @@ namespace UBEComp::State {
         g_settings.headFitFadeStart = static_cast<float>(ini.GetDoubleValue("HeadFit", "fFadeStart", g_settings.headFitFadeStart));
         g_settings.headFitFadeEnd = static_cast<float>(ini.GetDoubleValue("HeadFit", "fFadeEnd", g_settings.headFitFadeEnd));
         g_settings.headFitHairSmooth = std::max(0, static_cast<int>(ini.GetLongValue("HeadFit", "iHairSmooth", g_settings.headFitHairSmooth)));
+        g_settings.paints = ini.GetBoolValue("Paints", "bEnabled", g_settings.paints);
         g_settings.diag = ini.GetBoolValue("Debug", "bDiag", g_settings.diag);
         CSimpleIniA::TNamesDepend races;
         ini.GetAllKeys("Races", races);

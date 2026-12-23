@@ -7,11 +7,13 @@
 #include "State.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <format>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -415,6 +417,7 @@ namespace UBEComp::TintSwap {
         }
 
         void PrivatizeMasks(const char* when);  // below, with the T4 pool
+        void RestorePaints();                   // below, with RedirectPaints
 
         struct MenuSink final : RE::BSTEventSink<RE::MenuOpenCloseEvent> {
             RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* e,
@@ -422,6 +425,7 @@ namespace UBEComp::TintSwap {
                 try {
                     if (e && e->menuName == RE::RaceSexMenu::MENU_NAME) {
                         if (!e->opening) {
+                            RestorePaints();  // first: RaceMenu's script reads the paths once the menu is closed
                             RestoreMenuSwap();  // also clears g_menuOpen
                             if (BodySwap::UbeHead()) {
                                 DumpMasks("at RaceMenu close");
@@ -726,12 +730,20 @@ namespace UBEComp::TintSwap {
             return out;
         }
 
+        // The original of a converted paint's path, nullopt for any other path.
+        std::optional<std::string> OriginalPaint(std::string_view path) {
+            return Logic::PaintRedirect(path, Logic::PaintArea::kFace, false, [](const std::string&) { return false; });
+        }
+
         // g_moveLock held. Remembers the visible layers of the state the toggle leaves, wherever RaceMenu pointed them.
         void TakeMakeup(bool ube) {
             std::vector<Logic::MakeupLayer> stash;
             const auto lists = PlayerTintLists();
             for (std::size_t l = 0; l < lists.size(); ++l) {
                 auto layers = Logic::SnapshotMakeup(static_cast<std::uint32_t>(l), MaskViews(*lists[l]));
+                for (auto& layer : layers) {  // the co-save keeps originals, never a converted paint
+                    if (auto original = OriginalPaint(layer.path)) layer.path = std::move(*original);
+                }
                 stash.insert(stash.end(), std::make_move_iterator(layers.begin()), std::make_move_iterator(layers.end()));
             }
             logger::info("TintSwap: {} makeup layers of the {} head remembered", stash.size(), ube ? "UBE" : "vanilla");
@@ -920,6 +932,105 @@ namespace UBEComp::TintSwap {
     }
 
     FaceData* RealFaceData(RE::TESRace* race, RE::SEX sex) { return RealFace(race, sex); }
+
+    namespace {
+        // Paints: RaceMenu's script stores every layer's path after its menu closed (SaveTints); until then the layers
+        // keep the originals. Milliseconds of steady_clock.
+        std::atomic<std::int64_t> g_paintsHold = 0;
+        constexpr std::int64_t kPaintsHoldMs = 3000;
+
+        std::int64_t NowMs() {
+            return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        }
+
+        struct PaintLayer {
+            RE::TESTexture* texture = nullptr;  // private or, with RaceMenu open, a race asset: neither is ever freed
+            std::string path;
+            std::size_t list = 0;
+            std::uint32_t index = 0, type = 0;
+            bool visible = false;
+            std::string want;
+        };
+
+        // g_moveLock and g_privLock held: the layers whose path may be written (the rule of PutBackMakeup).
+        std::vector<PaintLayer> PaintLayers() {
+            std::vector<PaintLayer> out;
+            if (g_window.IsOpen()) return out;
+            bool menuOpen = false;
+            {
+                std::scoped_lock lock(g_lock);
+                menuOpen = g_menuOpen;
+            }
+            const auto lists = PlayerTintLists();
+            for (std::size_t l = 0; l < lists.size(); ++l) {
+                for (std::uint32_t i = 0; i < lists[l]->size(); ++i) {
+                    auto* mask = (*lists[l])[i];
+                    if (!mask || !mask->texture ||
+                        mask->type.underlying() == static_cast<std::uint32_t>(Logic::TintType::kSkinTone) ||
+                        (!menuOpen && !g_pool.IsPrivate(mask->texture)) ||
+                        std::ranges::find(out, mask->texture, &PaintLayer::texture) != out.end())
+                        continue;
+                    out.push_back({mask->texture, mask->texture->textureName.c_str(), l, i, mask->type.underlying(),
+                                   mask->alpha > 0.0f, {}});
+                }
+            }
+            return out;
+        }
+
+        // UI thread, RaceMenu closing.
+        void RestorePaints() {
+            if (!g_active || !State::GetSettings().paints) return;
+            g_paintsHold = NowMs() + kPaintsHoldMs;
+            std::size_t restored = 0;
+            {
+                std::scoped_lock moving(g_moveLock);
+                std::scoped_lock privatizing(g_privLock);
+                for (const auto& layer : PaintLayers()) {
+                    const auto original = OriginalPaint(layer.path);
+                    if (!original) continue;
+                    SetPath(layer.texture->textureName, original->c_str());
+                    ++restored;
+                }
+            }
+            logger::info("TintSwap: {} converted makeup layers back on their originals while RaceMenu saves", restored);
+        }
+    }
+
+    std::size_t RedirectPaints(bool ube, const std::function<bool(const std::string&)>& exists) {
+        if (!g_active || NowMs() < g_paintsHold) return 0;
+        // Never waits: the main thread tries again on the next check. Same order as everywhere (g_moveLock, g_privLock).
+        const auto collect = [](std::vector<PaintLayer>& layers) {
+            std::unique_lock moving(g_moveLock, std::try_to_lock);
+            if (!moving) return;
+            std::unique_lock privatizing(g_privLock, std::try_to_lock);
+            if (privatizing) layers = PaintLayers();
+        };
+        std::vector<PaintLayer> layers;
+        collect(layers);
+        // The file lookup runs without a lock.
+        std::erase_if(layers, [&](PaintLayer& layer) {
+            auto want = Logic::PaintRedirect(layer.path, Logic::PaintArea::kFace, ube && layer.visible, exists);
+            if (want) layer.want = std::move(*want);
+            return !want;
+        });
+        if (layers.empty()) return 0;
+
+        std::unique_lock moving(g_moveLock, std::try_to_lock);
+        if (!moving) return 0;
+        std::unique_lock privatizing(g_privLock, std::try_to_lock);
+        if (!privatizing || NowMs() < g_paintsHold) return 0;
+        const auto now = PaintLayers();
+        std::size_t changed = 0;
+        for (const auto& layer : layers) {
+            const auto it = std::ranges::find(now, layer.texture, &PaintLayer::texture);
+            if (it == now.end() || it->path != layer.path) continue;  // changed meanwhile: the next check sees it
+            SetPath(layer.texture->textureName, layer.want.c_str());
+            logger::info("TintSwap: paint list {} mask {} ({}) {} -> {}", layer.list, layer.index, TintTypeName(layer.type),
+                         layer.path, layer.want);
+            ++changed;
+        }
+        return changed;
+    }
 
     std::vector<std::uint8_t> SaveMakeup(bool ube) {
         std::scoped_lock lock(g_makeupLock);
