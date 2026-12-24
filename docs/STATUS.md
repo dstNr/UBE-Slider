@@ -184,7 +184,10 @@ bestätigt markiert ist.
 - Fix: SKEE meldet jedes Anhängen (`ActorUpdateManager`), danach und nach jeder eigenen Umrechnung wird einmal neu
   angewendet, sobald 200 ms Ruhe ist. Passte der Körper vorher nicht, steht `Figure: the body did not match its morphs (up to N units
   off, <shape>), applied again` im Log. Gilt auch für UBE-Presets und UBE-NPCs. Im Spiel zu bestätigen.
-- Dazu: Auslesen der Morphs und eigenes Anwenden laufen auf dem Figure-Thread; die Umrechnung wertet Abweichungen quer zur Haut
+- Absturz 2026-12-24 13:29 (`skee64.dll+0x19727`) mit dem ersten Stand des Fixes: Er las die Morphs auf dem Figure-Thread, während
+  BodyFitPhysics auf dem Hauptthread `VisitKeys` aufrief (engine notes §11.3). Jetzt liest der Hauptthread, höchstens 0,5 ms je
+  Bild und Körper. Das Anwenden bleibt auf dem Figure-Thread; ganz sicher ist es erst mit einem BodyFitPhysics ohne `VisitKeys`.
+- Dazu: Eigenes Anwenden läuft auf dem Figure-Thread; die Umrechnung wertet Abweichungen quer zur Haut
   höher als entlang der Haut (`FigureOptions::slide`, docs/TESTING.md).
 
 ### 11. Daedra Seducer: nach Verwandeln Standardkopf statt UBE-Kopf (Tester 2026-10-17: behoben)

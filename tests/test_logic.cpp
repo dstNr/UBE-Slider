@@ -1306,3 +1306,30 @@ TEST(TakeQuiet_OnlyWhatHeldStillLongEnough) {
     CHECK(touched.size() == 1 && touched.contains(2));  // still being rebuilt: stays for a later check
     CHECK(TakeQuiet(touched, now, 200ms).empty());
 }
+
+TEST(Portion_StopsAtTheBudgetAndGoesOnWhereItStopped) {
+    using namespace std::chrono_literals;
+    std::chrono::steady_clock::time_point now{};
+    std::vector<std::size_t> done;
+    std::size_t at = 0;
+    const auto portion = [&](std::size_t count) {
+        return Portion(at, count, 500us, [&](std::size_t i) { done.push_back(i), now += 200us; }, [&] { return now; });
+    };
+    CHECK(!portion(7));
+    CHECK((done == std::vector<std::size_t>{0, 1, 2}));  // 600 us: the budget is spent
+    CHECK(!portion(7));
+    CHECK(portion(7));
+    CHECK((done == std::vector<std::size_t>{0, 1, 2, 3, 4, 5, 6}));  // each once, in order
+    at = 0;
+    CHECK(portion(0));
+}
+
+// A step that costs more than the whole budget must not keep the reading from ever ending.
+TEST(Portion_DoesAtLeastOneStep) {
+    std::chrono::steady_clock::time_point now{};
+    std::size_t at = 0;
+    const auto step = [&](std::size_t) { now += std::chrono::seconds(1); };
+    CHECK(!Portion(at, 2, std::chrono::microseconds(500), step, [&] { return now; }));
+    CHECK(at == 1);
+    CHECK(Portion(at, 2, std::chrono::microseconds(500), step, [&] { return now; }));
+}

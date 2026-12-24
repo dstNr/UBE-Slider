@@ -60,15 +60,18 @@ namespace UBEComp::Figure {
         std::atomic<unsigned> g_epoch = 1;
         std::unordered_map<RE::FormID, unsigned> g_nativeLogged;  // actor -> epoch of its last line
 
-        // The worker's tasks for one body, each asked for and answered on the main thread:
-        // kRead: CheckBody -> Decide, some thousand locked calls of SKEE. kConvert: Decide -> Commit, about 5 ms.
-        // kApply: Apply -> Touch, Repair -> Compare; SKEE morphs every worn mesh.
+        // The tasks for one body, each asked for on the main thread and handed through the worker:
+        // kRead: CheckBody -> Read -> Decide, some thousand calls of SKEE, on the main thread in portions; the worker only
+        // passes the job on to the next frame. kConvert: Decide -> Commit, about 5 ms on the worker.
+        // kApply: Apply -> Touch, Repair -> Compare; SKEE morphs every worn mesh, on the worker.
         struct Job {
             enum class Kind { kRead, kConvert, kApply } kind = Kind::kRead;
             RE::NiPointer<RE::Actor> actor;
             unsigned id = 0;
             float weight = 0.0f;
             std::map<std::string, float> input, out;
+            std::map<std::string, float> clothe, own;  // kRead: OBody's refit, and the UBE sliders that are no 3BA slider
+            std::size_t at = 0;                        // kRead: the next name
             bool native = false;
             bool failed = false;
             std::vector<std::pair<RE::NiPointer<RE::BSGeometry>, std::vector<RE::NiPoint3>>> before;  // kApply from Repair
@@ -140,7 +143,7 @@ namespace UBEComp::Figure {
         }
 
         void Check();
-        void Read(const ubeconv::FigureTable& table, Job& job);
+        void ReadOn(const std::shared_ptr<Job>& job);
         void Decide(const std::shared_ptr<Job>& job);
         void Commit(const Job& job);
         void Compare(const Job& job);
@@ -186,15 +189,14 @@ namespace UBEComp::Figure {
                 }
                 for (auto& job : jobs) {
                     try {
-                        if (job->kind == Job::Kind::kRead) Read(*g_table.load(), *job);
-                        else if (job->kind == Job::Kind::kConvert) job->out = ubeconv::ConvertFigure(*g_table.load(), job->input);
-                        else ApplyMorphs(job->actor.get());
+                        if (job->kind == Job::Kind::kConvert) job->out = ubeconv::ConvertFigure(*g_table.load(), job->input);
+                        else if (job->kind == Job::Kind::kApply) ApplyMorphs(job->actor.get());
                     } catch (...) {
                         job->failed = true;
                     }
                     // Moved: the last reference to the actor and its shapes goes on the main thread.
                     SKSE::GetTaskInterface()->AddTask([job = std::move(job)] {
-                        if (job->kind == Job::Kind::kRead) Decide(job);
+                        if (job->kind == Job::Kind::kRead) ReadOn(job);
                         else if (job->kind == Job::Kind::kConvert) Commit(*job);
                         else if (!job->before.empty()) Compare(*job);
                         else Touch(job->actor->GetFormID());  // our own apply may have come before an attach
@@ -446,7 +448,7 @@ namespace UBEComp::Figure {
             return morphs && (actor->IsPlayerRef() ? Target(g_table.load(), morphs) != nullptr : NpcTarget(actor, morphs)) ? b : nullptr;
         }
 
-        // Main thread: has the worker read the morphs of `actor`, unless it is busy with that body.
+        // Main thread: has the morphs of `actor` read, unless a job for that body is under way.
         void CheckBody(RE::Actor* actor, Body& b) {
             if (State::GetSettings().diag && !actor->IsPlayerRef()) DiagNpc(actor);  // DIAG
             if (b.job) return;
@@ -458,38 +460,55 @@ namespace UBEComp::Figure {
             Post(std::move(job));
         }
 
-        // Worker: the 3BA/CBBE morphs to convert, as job.input.
-        void Read(const ubeconv::FigureTable& table, Job& job) {
+        // Main thread only: the locked reads crash inside SKEE when another thread is in VisitKeys, which does not lock
+        // (engine notes §11.3); BodyFitPhysics calls that on the main thread for the same names.
+        // Reads on for at most kReadBudget; true once job.input is complete, the 3BA/CBBE morphs to convert. Values that
+        // change between two portions are caught by Decide: only an input that came out the same twice is converted.
+        constexpr auto kReadBudget = std::chrono::microseconds(500);
+
+        bool Read(const ubeconv::FigureTable& table, Job& job) {
             auto* morphs = Skee::BodyMorphs();
             auto* actor = job.actor.get();
-            // Locked reads only (engine notes §11.3): per 3BA name the sum over all keys, minus our own key where
-            // the name is a UBE slider too. Assumes skee's sum mode (iBodyMorphMode=0, §11.1).
-            std::map<std::string, float> input, clothe;
-            for (const auto& name : table.src) {
+            // Per 3BA name the sum over all keys, minus our own key where the name is a UBE slider too. Assumes skee's sum
+            // mode (iBodyMorphMode=0, §11.1).
+            const auto read = [&](std::size_t i) {
+                const bool src = i < table.src.size();
+                const auto& name = src ? table.src[i] : table.ube[i - table.src.size()];
+                if (!src && std::ranges::binary_search(table.src, name)) return;
                 float value = morphs->GetBodyMorphs(actor, name.c_str());
-                if (std::ranges::binary_search(table.ube, name)) value -= morphs->GetMorph(actor, name.c_str(), kKey);
-                if (std::abs(value) > 1e-6f) input[name] = value;
+                if (!src || std::ranges::binary_search(table.ube, name)) value -= morphs->GetMorph(actor, name.c_str(), kKey);
+                if (std::abs(value) > 1e-6f) (src ? job.input : job.own)[name] = value;
+                if (!src) return;
                 const float refit = morphs->GetMorph(actor, name.c_str(), kClotheKey);
-                if (std::abs(refit) > 1e-6f) clothe[name] = refit;
-            }
+                if (std::abs(refit) > 1e-6f) job.clothe[name] = refit;
+            };
+            if (!Logic::Portion(job.at, table.src.size() + table.ube.size(), kReadBudget, read)) return false;
             // A preset made for UBE already fits the UBE body: only OBody's clothed refit (3BA sliders) is
             // converted. The refit does not count when telling the preset apart.
-            auto all = input;
-            for (const auto& [name, refit] : clothe) {
+            auto all = job.input;
+            for (const auto& [name, refit] : job.clothe) {
                 if (std::abs(all[name] -= refit) <= 1e-6f) all.erase(name);
             }
-            for (const auto& name : table.ube) {
-                if (std::ranges::binary_search(table.src, name)) continue;
-                const float value = morphs->GetBodyMorphs(actor, name.c_str()) - morphs->GetMorph(actor, name.c_str(), kKey);
-                if (std::abs(value) > 1e-6f) all[name] = value;
-            }
+            all.merge(job.own);
             job.native = ubeconv::UbeNative(table, all);
             // A 3BA preset: the AnkleSize/WristSize defaults OBody NG 5.3.3 subtracts come back (the 3BA body has them
             // built in, the zeroed UBE body does not), blended by weight as between the _0 and _1 mesh.
-            job.input = job.native ? std::move(clothe) : ubeconv::WithBuildDefaults(table, std::move(input), job.weight);
+            job.input = job.native ? std::move(job.clothe) : ubeconv::WithBuildDefaults(table, std::move(job.input), job.weight);
+            return true;
         }
 
-        // Main thread: has the worker convert what it read once it held still for one check.
+        // Main thread: the next portion of a reading. The rest goes through the worker: a task added here would still run
+        // in this frame.
+        void ReadOn(const std::shared_ptr<Job>& job) {
+            try {
+                if (!Read(*g_table.load(), *job)) return Post(job);
+            } catch (...) {
+                job->failed = true;
+            }
+            Decide(job);
+        }
+
+        // Main thread: has the worker convert what was read once it held still for one check.
         void Decide(const std::shared_ptr<Job>& job) {
             auto* morphs = Skee::BodyMorphs();
             auto* actor = job->actor.get();
@@ -565,7 +584,7 @@ namespace UBEComp::Figure {
             }
         }
 
-        // A few NPCs per check, round robin over the loaded ones: each read costs some hundred locked SKEE calls.
+        // A few NPCs per check, round robin over the loaded ones: each read costs some hundred SKEE calls.
         void CheckNpcs(Skee::IBodyMorphInterface* morphs) {
             if (!State::GetSettings().figureNpcs) return;
             if (g_npcQueue.empty()) {

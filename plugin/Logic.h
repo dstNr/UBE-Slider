@@ -548,4 +548,16 @@ namespace UBEComp::Logic {
     // Takes out and returns the actors whose last entry in `touched` is at least `quiet` old.
     std::vector<std::uint32_t> TakeQuiet(std::unordered_map<std::uint32_t, std::chrono::steady_clock::time_point>& touched,
                                          std::chrono::steady_clock::time_point now, std::chrono::steady_clock::duration quiet);
+
+    // Runs step(at) for the entries from `at` on until `budget` is spent, at least one. True once all `count` are done.
+    template <class Step, class Now = std::chrono::steady_clock::time_point (*)()>
+    bool Portion(std::size_t& at, std::size_t count, std::chrono::steady_clock::duration budget, Step&& step,
+                 Now&& now = &std::chrono::steady_clock::now) {
+        const auto start = now();
+        while (at < count) {
+            step(at++);
+            if (at < count && now() - start >= budget) return false;
+        }
+        return true;
+    }
 }
