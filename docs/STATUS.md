@@ -1034,7 +1034,7 @@ bestätigt markiert ist.
   itself). The plugin gives such layers their originals when needed, also with `bEnabled=0`.
 - Spec `docs/superpowers/specs/2026-12-23-paints-design.md`, checks in game PT1 to PT9 in `docs/TESTING-pending.md`.
 
-### 42. Signal "the head is done" for other mods (built 2026-12-23, not installed, untested in game)
+### 42. Signal "the head is done" for other mods (built 2026-12-23, installed, signals after every rebuild since 2026-12-24)
 
 - SKSE mod event `UBESlider_HeadReady` (sender: the player), wanted by SotN - Allure to end the smoke of a form change.
 - `Logic::HeadReady`, driven by the HeadFit tick: sent once after the last change of the head (other shapes under the face
@@ -1046,7 +1046,7 @@ bestätigt markiert ist.
   needs a time limit. Log: `HeadFit: head ready`.
 - Expected about 3 to 3.5 s after the start of a Daedra Seducers form change (log of 2026-12-21, 0.2.5).
 
-### 43. Daedra Seducers form change: slow and stuttering (built 2026-12-24, not installed, untested in game)
+### 43. Daedra Seducers form change: slow and stuttering (built and installed 2026-12-24, untested in game)
 
 - Play test 2026-12-24, six form changes: UBE Slider rebuilt the player's 3D once or twice more per change (a poll found the
   preset's eyes, up to a second later the vanilla mouth). In 7 of the 8 stalls (0.42 to 0.78 s) such a rebuild fell into the
