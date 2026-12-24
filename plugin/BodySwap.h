@@ -15,6 +15,8 @@ namespace UBEComp::BodySwap {
     void ReapplyForRace();
     // After loading a save: put the UBE skin back if the flag is set (idempotent).
     void ReapplySkin();
+    // kDataLoaded, after Eyes: puts eyes and face right inside Actor::DoReset3D, before the player's 3D is built.
+    void Install();
     // STATUS.md item 39. Main thread, each HeadFit tick, at most one check per second: with the UBE head, a face texture
     // set someone else put on the player (RaceMenu's CharGen.LoadPreset writes the preset's set into the NPC's head
     // data) is replaced by its UBE counterpart, and the vanilla scar and mouth the same preset brings come off the UBE

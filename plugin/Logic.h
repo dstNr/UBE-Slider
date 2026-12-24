@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <list>
 #include <optional>
 #include <span>
 #include <string>
@@ -500,15 +501,44 @@ namespace UBEComp::Logic {
         return next;
     }
 
-    // A head part's full fit, made from the points `base` for the head `fitHead` (a checksum), is right again for a rebuilt
-    // shape: the head is still that one and the shape holds `base` to float noise (same part, same chargen morphs).
-    template <class P>
-    bool FitStillHolds(std::span<const P> now, std::span<const P> base, std::uint64_t head, std::uint64_t fitHead) {
-        return head == fitHead && std::ranges::equal(now, base, [](const P& a, const P& b) {
-            const float x = a.x - b.x, y = a.y - b.y, z = a.z - b.z;
+    // The same points to float noise.
+    template <class A, class B>
+    bool SamePoints(const A& a, const B& b) {
+        return std::ranges::equal(a, b, [](const auto& p, const auto& q) {
+            const float x = p.x - q.x, y = p.y - q.y, z = p.z - q.z;
             return x * x + y * y + z * z <= 1e-8f;  // 1e-4 units
         });
     }
+
+    // The last finished head part fits, so a head that comes back (3D rebuild, a change between two forms) is not fitted
+    // again. T has: owner (the race's fit), name (the part's), headVerts (pointer) and lashes (what it was fitted to),
+    // fullBase (the part's own points it was made from).
+    template <class T>
+    class KeptFits {
+    public:
+        static constexpr std::size_t kMost = 12;  // two forms with three parts each, twice
+
+        // The fit for exactly this input, nullptr if there is none. Valid until the next Put.
+        const T* Find(const void* owner, std::string_view name, const auto& headVerts, const auto& lashes, const auto& base) {
+            const auto it = std::ranges::find_if(fits_, [&](const T& f) {
+                return f.owner == owner && f.name == name && SamePoints(f.fullBase, base) && SamePoints(f.lashes, lashes) &&
+                       SamePoints(*f.headVerts, headVerts);
+            });
+            if (it == fits_.end()) return nullptr;
+            fits_.splice(fits_.begin(), fits_, it);
+            return &fits_.front();
+        }
+
+        // Replaces the fit for the same input; the one unused for longest goes when there are too many.
+        void Put(T fit) {
+            if (Find(fit.owner, fit.name, *fit.headVerts, fit.lashes, fit.fullBase)) fits_.pop_front();
+            fits_.push_front(std::move(fit));
+            if (fits_.size() > kMost) fits_.pop_back();
+        }
+
+    private:
+        std::list<T> fits_;  // last used first
+    };
 
     // Tells when the player's head is done after a change (3D rebuild, CharGen preset, moved head): nothing is being
     // fitted, nothing changed for kQuiet, and the face texture, scar and mouth were checked since. Once per change.

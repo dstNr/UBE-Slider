@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <format>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -63,9 +64,21 @@ namespace UBEComp::HeadFit {
             std::vector<ubeconv::HeadBinding> bind;
             std::shared_ptr<const std::vector<ubeconv::Vector3>> boundHead;
             bool even = false;  // bound to the evened head (hair), not the real one
+            // What the full fit was made for besides name and fullBase (Logic::KeptFits).
+            const void* owner = nullptr;  // its Fit, compared only
+            std::shared_ptr<const std::vector<ubeconv::Vector3>> headVerts;
+            std::vector<ubeconv::Vector3> lashes;
         };
         std::unordered_map<const RE::BSGeometry*, Done> g_done;  // shape -> its FOD after our last write (engine notes §12.4)
+        Logic::KeptFits<Done> g_kept;                             // main thread: the last full fits, worn or not
         std::unordered_set<std::string> g_skipLogged;
+
+        // The longest single piece of HeadFit's work on the main thread since the last "head ready", for the log.
+        std::chrono::steady_clock::duration g_longest{};
+        struct MainThreadTime {
+            const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+            ~MainThreadTime() { g_longest = std::max(g_longest, std::chrono::steady_clock::now() - start); }
+        };
 
         // Copies the shape's FOD into its dynamic data (engine notes §12.2).
         void UpdateModelFace(RE::NiAVObject* geo) {
@@ -439,7 +452,8 @@ namespace UBEComp::HeadFit {
         // SKSE mod event "UBESlider_HeadReady" (sender: the player): the head is done after a change, e.g. for a mod that
         // hides a form change behind an effect. Not sent while RaceMenu is open or without the UBE head.
         void AnnounceReady() {
-            logger::info("HeadFit: head ready");
+            logger::info("HeadFit: head ready (at most {:.1f} ms at once on the main thread)",
+                         std::chrono::duration<double, std::milli>(std::exchange(g_longest, {})).count());
             SKSE::ModCallbackEvent e{"UBESlider_HeadReady", "", 0.0f, RE::PlayerCharacter::GetSingleton()};
             if (auto* source = SKSE::GetModCallbackEventSource()) source->SendEvent(&e);
         }
@@ -447,6 +461,7 @@ namespace UBEComp::HeadFit {
         int g_diagLines = 0;  // DIAG
         void Tick() {
             g_queued = false;
+            const MainThreadTime time;
             try {
                 if (State::GetSettings().diag) DiagFaces();  // DIAG
                 // A part chosen in RaceMenu goes on the UBE mesh; a CharGen preset's face texture set takes its UBE
@@ -533,26 +548,22 @@ namespace UBEComp::HeadFit {
                         if (old != g_done.end()) last = g_done.emplace(geo, old->second).first;
                     }
                     const Done* prev = last != g_done.end() ? &last->second : nullptr;
-                    // A 3D rebuild (equipping, RaceMenu) gives the shape a fresh FOD. If it holds what the last full fit
-                    // started from and the head is the one that fit was for, a new full fit would compute the same (about
-                    // 800 ms on the ticker thread for hair): the last one is written again at once.
-                    if (prev && prev->data != fod->vertexData && prev->fullFitted.size() == fod->vertexCount &&
-                        Logic::FitStillHolds<RE::NiPoint3>({fod->vertexData, fod->vertexCount}, prev->fullBase, head->sum, prev->head)) {
-                        Done next = *prev;
+                    const bool held = prev && prev->data == fod->vertexData && prev->sum == sum;
+                    // A 3D rebuild (equipping, RaceMenu, a form change) gives the shape a fresh FOD. If this part was fitted
+                    // from these points to this head before, that fit is written again at once: a new one would compute the
+                    // same (about 800 ms on the ticker thread for hair).
+                    const std::span<const RE::NiPoint3> points{fod->vertexData, fod->vertexCount};
+                    if (const auto* full = held ? nullptr : g_kept.Find(fit.get(), child->name.c_str(), head->verts, head->lashes, points)) {
+                        Done next = *full;
                         next.data = fod->vertexData;
                         std::ranges::copy(next.fullFitted, fod->vertexData);
-                        next.fitted = next.fullFitted;
-                        next.offset.resize(next.fullFitted.size());
-                        for (std::size_t i = 0; i < next.offset.size(); ++i) next.offset[i] = next.fullFitted[i] - next.fullBase[i];
                         next.sum = Checksum(fod->vertexData, fod->vertexCount);
-                        next.followed = head->sum;
-                        next.provisional = false;
+                        next.head = next.followed = head->sum;
                         g_done[geo] = std::move(next);  // prev is gone from here on
                         UpdateModelFace(geo);
                         ++kept;
                         continue;
                     }
-                    const bool held = prev && prev->data == fod->vertexData && prev->sum == sum;
                     if (held && !prev->provisional && prev->head == head->sum && prev->followed == head->sum) continue;
                     auto base = Base(fod, prev);
                     if (prev && (!held || prev->followed != head->sum) && prev->offset.size() == base.size()) {
@@ -624,10 +635,11 @@ namespace UBEComp::HeadFit {
                     job.headEven = std::make_shared<const std::vector<ubeconv::Vector3>>(job.fit->evenMorph->Apply(*job.headVerts));
                     ubeEven.emplace(*job.headEven, job.fit->ubeTris);
                 }
-                for (auto& part : job.parts) {
+                // A hair and its hairline have the same size: side by side they take half the time, with the same result.
+                const auto fitOne = [&](Job::Part& part) {
                     const bool even = part.smooth > 0;
                     const auto* measured = part.lashes ? nullptr : Measure(*job.fit, part.name, part.nif, part.base.size(), even);
-                    if (!part.lashes && !measured) continue;
+                    if (!part.lashes && !measured) return;
                     const auto verts = HeadBone(part.toBone, part.base.data(), part.base.size());
                     const auto fit = part.lashes ? ubeconv::FitLashes(verts, job.head.lashes)
                                      : even ? ubeconv::FitPartMorphed(*job.fit->ubeRefEven, *ubeEven, *measured, verts, job.fadeStart,
@@ -640,7 +652,10 @@ namespace UBEComp::HeadFit {
                         part.offset[i] = toShape.rotate * (RE::NiPoint3(fit[i].x, fit[i].y, fit[i].z) * toShape.scale);
                         part.bind[i] = (even ? *ubeEven : ube).Bind(verts[i] + fit[i], job.fadeStart, job.fadeEnd);
                     }
-                }
+                };
+                std::vector<std::future<void>> running;
+                for (auto& part : job.parts) running.push_back(std::async(std::launch::async, fitOne, std::ref(part)));
+                for (auto& r : running) r.get();  // throws what the fit threw; the others are waited for either way
             } catch (const std::exception& e) {
                 job.failed = true;
                 logger::error("HeadFit: exception in fit: {}", e.what());
@@ -650,43 +665,55 @@ namespace UBEComp::HeadFit {
             }
         }
 
-        // Main thread: writes base + offset into the FOD of each part that still holds what the job was built from, if
-        // the player's UBE head is still the one it was fitted to. Each write is recorded at once, so a later exception
-        // cannot lose it. Anything stale (a slider moved on meanwhile) is fitted again by the next tick.
+        // Main thread: keeps each fit, and writes base + offset into the FOD of each part that still holds what the job was
+        // built from, if the player's UBE head is still the one it was fitted to. Each write is recorded at once, so a later
+        // exception cannot lose it. Anything stale (a slider moved on meanwhile) is fitted again by the next tick, or taken
+        // from the kept fits if only the 3D was rebuilt.
         void Commit(const std::shared_ptr<Job>& job) {
+            const MainThreadTime time;
             try {
                 auto* player = RE::PlayerCharacter::GetSingleton();
                 auto* face = !job->failed && CurrentFit(player) == job->fit ? player->GetFaceNode() : nullptr;
                 const auto head = face ? PlayerHead(*job->fit, face, PlayerParts(player)) : std::nullopt;
-                if (head && head->sum == job->head.sum) {
-                    std::size_t fitted = 0;
-                    for (auto& child : face->GetChildren()) {
-                        auto* geo = child ? child->AsDynamicTriShape() : nullptr;
-                        const auto part = std::ranges::find(job->parts, static_cast<const RE::BSGeometry*>(geo), &Job::Part::geo);
-                        if (!geo || part == job->parts.end()) continue;
-                        auto* fod = UsableFod(geo);
-                        if (!fod || fod->vertexData != part->data || fod->vertexCount != part->offset.size() ||
-                            Checksum(fod->vertexData, fod->vertexCount) != part->sum) {
-                            continue;
+                const bool sameHead = head && head->sum == job->head.sum;
+                std::size_t fitted = 0, stale = 0;
+                for (auto& part : job->parts) {
+                    if (job->failed || part.offset.empty()) continue;  // empty: not measurable
+                    Done full;
+                    full.name = part.name;
+                    full.head = full.followed = job->head.sum;
+                    full.offset = std::move(part.offset);
+                    full.bind = std::move(part.bind);
+                    full.even = part.smooth > 0;
+                    full.boundHead = full.even ? job->headEven : job->headVerts;
+                    full.fitted.resize(full.offset.size());
+                    for (std::size_t i = 0; i < full.fitted.size(); ++i) full.fitted[i] = part.base[i] + full.offset[i];
+                    full.fullFitted = full.fitted;
+                    full.fullBase = std::move(part.base);
+                    full.owner = job->fit.get();
+                    full.headVerts = job->headVerts;
+                    full.lashes = job->head.lashes;
+                    ++stale;
+                    if (sameHead) {
+                        const auto& shapes = face->GetChildren();
+                        const auto shape = std::ranges::find_if(shapes, [&](const auto& c) { return c && c->AsDynamicTriShape() == part.geo; });
+                        auto* geo = shape != shapes.end() ? (*shape)->AsDynamicTriShape() : nullptr;
+                        auto* fod = geo ? UsableFod(geo) : nullptr;
+                        if (fod && fod->vertexData == part.data && fod->vertexCount == full.fitted.size() &&
+                            Checksum(fod->vertexData, fod->vertexCount) == part.sum) {
+                            Done next = full;
+                            next.data = fod->vertexData;
+                            std::ranges::copy(next.fitted, fod->vertexData);
+                            next.sum = Checksum(fod->vertexData, fod->vertexCount);
+                            g_done[geo] = std::move(next);
+                            UpdateModelFace(geo);
+                            ++fitted, --stale;
                         }
-                        Done next{fod->vertexData, geo->name.c_str()};
-                        next.head = next.followed = job->head.sum;
-                        next.offset = std::move(part->offset);
-
-                        next.bind = std::move(part->bind);
-                        next.even = part->smooth > 0;
-                        next.boundHead = next.even ? job->headEven : job->headVerts;
-                        for (std::size_t i = 0; i < next.offset.size(); ++i) fod->vertexData[i] = part->base[i] + next.offset[i];
-                        next.fitted.assign(fod->vertexData, fod->vertexData + fod->vertexCount);
-                        next.fullFitted = next.fitted;
-                        next.fullBase = std::move(part->base);
-                        next.sum = Checksum(fod->vertexData, fod->vertexCount);
-                        g_done[geo] = std::move(next);
-                        UpdateModelFace(geo);
-                        ++fitted;
                     }
-                    if (fitted) logger::info("HeadFit: {} head part shapes fitted ({} ms)", fitted, job->ms);
+                    g_kept.Put(std::move(full));
                 }
+                if (fitted) logger::info("HeadFit: {} head part shapes fitted ({} ms)", fitted, job->ms);
+                if (stale) logger::info("HeadFit: {} fits kept only, head or shape changed meanwhile ({} ms)", stale, job->ms);
             } catch (const std::exception& e) {
                 logger::error("HeadFit: exception in commit: {}", e.what());
             } catch (...) {

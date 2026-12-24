@@ -3,6 +3,7 @@
 #include "ArmorSelect.h"
 #include "Eyes.h"
 #include "Figure.h"
+#include "Hook.h"
 #include "Logic.h"
 #include "Records.h"
 #include "State.h"
@@ -240,40 +241,82 @@ namespace UBEComp::BodySwap {
         return State::IsUBE() && npc && npc->GetSex() == RE::SEX::kFemale;
     }
 
-    bool PollFaceTexture() {
-        try {
-            const auto now = std::chrono::steady_clock::now();
-            if (now - g_lastFaceCheck < std::chrono::seconds(1)) return false;
-            g_lastFaceCheck = now;
-            if (!Records::Enabled()) return false;
-            const std::scoped_lock lock(g_faceLock);
-            auto* player = RE::PlayerCharacter::GetSingleton();
-            auto* npc = player ? player->GetActorBase() : nullptr;
-            if (!npc) return false;
-            // UBE on: the UBE head (female). UBE off, female: a preset's UBE set (Daedra form) on the vanilla head goes
-            // back to its vanilla counterpart, as a toggle would. Males are left alone either way.
-            const bool on = UbeHead();
-            if (!on && (State::IsUBE() || npc->GetSex() != RE::SEX::kFemale)) return false;
-            // The same preset brings the vanilla head's scar and mouth (run 17); not in beast form.
-            const bool cleaned = on && Records::UbeFor(player->GetRace()) && CleanUbeHead(npc);
-            if (cleaned) npc->AddChange(RE::TESNPC::ChangeFlags::kFace);
-            const auto* before = npc->headRelatedData ? npc->headRelatedData->faceDetails : nullptr;
-            if (!SyncFaceTexture(npc, on)) return cleaned;  // also false for a race without a UBE race
-            const auto* after = npc->headRelatedData ? npc->headRelatedData->faceDetails : nullptr;
-            npc->AddChange(RE::TESNPC::ChangeFlags::kFace);  // as Apply: the save keeps the corrected set
-            logger::info("BodySwap: face texture {} ({:08X}) on the {} head replaced by {} ({:08X}) after an outside change",
-                         before ? before->GetFormEditorID() : "none", before ? before->GetFormID() : 0, on ? "UBE" : "vanilla",
-                         after ? after->GetFormEditorID() : "none", after ? after->GetFormID() : 0);
-            return true;
-        } catch (const std::exception& e) {
-            logger::error("BodySwap: exception in PollFaceTexture: {}", e.what());
-        } catch (...) {
-            logger::error("BodySwap: unknown exception in PollFaceTexture");
+    namespace {
+        // PollFaceTexture's check. Any thread (g_faceLock).
+        bool CheckFace() {
+            try {
+                if (!Records::Enabled()) return false;
+                const std::scoped_lock lock(g_faceLock);
+                auto* player = RE::PlayerCharacter::GetSingleton();
+                auto* npc = player ? player->GetActorBase() : nullptr;
+                if (!npc) return false;
+                // UBE on: the UBE head (female). UBE off, female: a preset's UBE set (Daedra form) on the vanilla head goes
+                // back to its vanilla counterpart, as a toggle would. Males are left alone either way.
+                const bool on = UbeHead();
+                if (!on && (State::IsUBE() || npc->GetSex() != RE::SEX::kFemale)) return false;
+                // The same preset brings the vanilla head's scar and mouth (run 17); not in beast form.
+                const bool cleaned = on && Records::UbeFor(player->GetRace()) && CleanUbeHead(npc);
+                if (cleaned) npc->AddChange(RE::TESNPC::ChangeFlags::kFace);
+                const auto* before = npc->headRelatedData ? npc->headRelatedData->faceDetails : nullptr;
+                if (!SyncFaceTexture(npc, on)) return cleaned;  // also false for a race without a UBE race
+                const auto* after = npc->headRelatedData ? npc->headRelatedData->faceDetails : nullptr;
+                npc->AddChange(RE::TESNPC::ChangeFlags::kFace);  // as Apply: the save keeps the corrected set
+                logger::info("BodySwap: face texture {} ({:08X}) on the {} head replaced by {} ({:08X}) after an outside change",
+                             before ? before->GetFormEditorID() : "none", before ? before->GetFormID() : 0, on ? "UBE" : "vanilla",
+                             after ? after->GetFormEditorID() : "none", after ? after->GetFormID() : 0);
+                return true;
+            } catch (const std::exception& e) {
+                logger::error("BodySwap: exception in CheckFace: {}", e.what());
+            } catch (...) {
+                logger::error("BodySwap: unknown exception in CheckFace");
+            }
+            return false;
         }
-        return false;
+
+        using Update3D = void(RE::AIProcess*, RE::Actor*);
+        Update3D* g_update3D = nullptr;
+
+        // Inside Actor::DoReset3D, before it builds the new 3D. A CharGen preset (Daedra Seducers' form change) has put its
+        // eyes, mouth and face texture on the player by now: put right here, the game builds the UBE head once. Found by the
+        // next poll instead, each of them cost a second and third rebuild. Papyrus natives call DoReset3D on the VM's
+        // thread, so only code under g_faceLock and Eyes' lock runs here.
+        void Update3DHook(RE::AIProcess* process, RE::Actor* actor) {
+            if (!actor || !actor->IsPlayerRef()) return g_update3D(process, actor);
+            const auto start = std::chrono::steady_clock::now();
+            const bool corrected = Eyes::BeforeRebuild() | CheckFace();  // no short-circuit
+            const auto build = std::chrono::steady_clock::now();
+            g_update3D(process, actor);
+            const auto ms = [](auto d) { return std::chrono::duration<double, std::milli>(d).count(); };
+            logger::info("BodySwap: 3D of the player rebuilt in {:.1f} ms, checked before in {:.1f} ms{}",
+                         ms(std::chrono::steady_clock::now() - build), ms(build - start), corrected ? ", eyes or face put right" : "");
+        }
+    }  // namespace
+
+    bool PollFaceTexture() {
+        const auto now = std::chrono::steady_clock::now();
+        if (now - g_lastFaceCheck < std::chrono::seconds(1)) return false;
+        g_lastFaceCheck = now;
+        return CheckFace();
     }
 
     std::chrono::steady_clock::time_point LastFaceCheck() { return g_lastFaceCheck; }
+
+    void Install() {
+        if (!REL::Module::IsAE()) {
+            logger::info("Hook Update3D: no SE offset known, eyes and face are put right by the next poll");
+            return;
+        }
+        const auto site = REL::ID(40255).address() + 0x197;  // engine notes §10.2
+        const auto* code = reinterpret_cast<const std::uint8_t*>(site);
+        const auto target = site + 5 + *reinterpret_cast<const std::int32_t*>(site + 1);
+        if (code[0] != 0xE8 || target != REL::ID(39395).address()) {
+            logger::error("Hook Update3D: unexpected code at {:X} ({}), skipped", site - REL::Module::get().base(),
+                          Hook::HexDump({code, 5}));
+            return;
+        }
+        g_update3D = reinterpret_cast<Update3D*>(target);  // before the call site changes: another thread may be there
+        Hook::WriteCallChecked(site, reinterpret_cast<std::uintptr_t>(&Update3DHook), "Update3D");
+    }
 
     void Rebuild3D() {
         SKSE::GetTaskInterface()->AddTask([] {

@@ -1044,6 +1044,22 @@ bestätigt markiert ist.
   needs a time limit. Log: `HeadFit: head ready`.
 - Expected about 3 to 3.5 s after the start of a Daedra Seducers form change (log of 2026-12-21, 0.2.5).
 
+### 43. Daedra Seducers form change: slow and stuttering (built 2026-12-24, not installed, untested in game)
+
+- Play test 2026-12-24, six form changes: UBE Slider rebuilt the player's 3D once or twice more per change (a poll found the
+  preset's eyes, up to a second later the vanilla mouth). In 7 of the 8 stalls (0.42 to 0.78 s) such a rebuild fell into the
+  stall. That is a link in time; the log samples the main thread only, so the cause is not proven.
+- `BodySwap::Install` hooks the build call inside `Actor::DoReset3D` (AE 40255+0x197): eyes, mouth, scar and face texture are
+  put right before the game builds. The polls stay for changes without a full rebuild and for SE (no offset known).
+- `Logic::KeptFits`: the last 12 full fits stay, so the head and hair of the other form are written at once. A fit that a
+  rebuild overtook is kept too and used by the next tick. Head, lashes and part must match to 1e-4 units.
+- The parts of one job are fitted side by side: two hairs of 11,708 points 1034 -> 535 ms offline, same result bit for bit.
+- To check in game: `HeadFit: 3 head part shapes kept their fit after a 3D rebuild` from the second change into each form on;
+  no `Eyes: a newly worn eye or brow part now uses the UBE mesh` and no second rebuild during a change; hair, eyes, mouth and
+  scar right in both forms; fewer stalls. `BodySwap: 3D of the player rebuilt in ... ms` and `HeadFit: head ready (at most ... ms
+  at once on the main thread)` give our share.
+- Install together with SotN - Allure's change: its `kHeadLeast` ignores a signal that comes early and would then wait longer.
+
 ## Nützliche Befehle
 
 ```

@@ -6,6 +6,7 @@
 #include <array>
 #include <deque>
 #include <map>
+#include <memory>
 #include <string>
 
 using namespace UBEComp::Logic;
@@ -1181,7 +1182,6 @@ TEST(VanillaRacesFor_CounterpartsOfUbeOnlyAddons) {
     CHECK(VanillaRacesFor<int>(none, vanillaFor, {}).empty());
 }
 
-// HeadFit keeps a part's last fit after a 3D rebuild only for the same head and the same part shape.
 TEST(HeadReady_OnceAfterTheLastChangeWhenAllIsDone) {
     using namespace std::chrono_literals;
     const UBEComp::Logic::HeadReady::Time t{};
@@ -1199,24 +1199,65 @@ TEST(HeadReady_OnceAfterTheLastChangeWhenAllIsDone) {
     CHECK(ready.Done(t + 22s, t + 22s, false));  // again after the next change
 }
 
-TEST(FitStillHolds_OnlyForTheSameHeadAndShape) {
-    using P = ubeconv::Vector3;
-    const std::vector<P> base{{0, 0, 120}, {1, 2, 121}, {-3, 4, 119}};
-    const auto holds = [&](const std::vector<P>& now, std::uint64_t head) {
-        return UBEComp::Logic::FitStillHolds<P>(now, base, head, 7);
+namespace {
+    struct KeptFit {
+        const void* owner = nullptr;
+        std::string name;
+        std::shared_ptr<const std::vector<ubeconv::Vector3>> headVerts;
+        std::vector<ubeconv::Vector3> lashes;
+        std::vector<ubeconv::Vector3> fullBase;
+        int id = 0;
     };
-    CHECK(holds(base, 7));
-    auto now = base;
-    now[1].x += 0.00005f;  // float noise
-    CHECK(holds(now, 7));
-    CHECK(!holds(base, 8));  // a face slider moved the head
-    now = base;
-    now[2].z += 0.001f;  // the part's own chargen morph changed
-    CHECK(!holds(now, 7));
-    now = base;
-    now.pop_back();  // another part of the same name
-    CHECK(!holds(now, 7));
-    CHECK(!UBEComp::Logic::FitStillHolds<P>(base, {}, 7, 7));  // no full fit yet
+    using Points = std::vector<ubeconv::Vector3>;
+}
+
+// HeadFit writes a finished fit again only for the same race fit, part, head, lashes and part shape.
+TEST(KeptFits_FoundOnlyForTheSameHeadAndShape) {
+    const int nord = 0, elf = 0;
+    const Points head{{0, 0, 120}, {5, 0, 121}}, lashes{{1, 1, 122}}, base{{0, 0, 120}, {1, 2, 121}, {-3, 4, 119}};
+    UBEComp::Logic::KeptFits<KeptFit> kept;
+    const auto found = [&](const void* owner, const char* name, const Points& h, const Points& l, const Points& b) {
+        const auto* fit = kept.Find(owner, name, h, l, b);
+        return fit ? fit->id : 0;
+    };
+    CHECK(found(&nord, "hair", head, lashes, base) == 0);  // nothing fitted yet
+    kept.Put({&nord, "hair", std::make_shared<const Points>(head), lashes, base, 1});
+    CHECK(found(&nord, "hair", head, lashes, base) == 1);
+    CHECK(found(&elf, "hair", head, lashes, base) == 0);
+    CHECK(found(&nord, "hairline", head, lashes, base) == 0);
+
+    const auto moved = [](Points points, float by) {
+        points.back().x += by;
+        return points;
+    };
+    CHECK(found(&nord, "hair", moved(head, 0.00005f), moved(lashes, 0.00005f), moved(base, 0.00005f)) == 1);  // float noise
+    CHECK(found(&nord, "hair", moved(head, 0.001f), lashes, base) == 0);  // a face slider moved the head
+    CHECK(found(&nord, "hair", head, moved(lashes, 0.001f), base) == 0);
+    CHECK(found(&nord, "hair", head, lashes, moved(base, 0.001f)) == 0);  // the part's own chargen morph changed
+    CHECK(found(&nord, "hair", head, lashes, {base[0]}) == 0);
+    CHECK(found(&nord, "hair", head, {}, base) == 0);
+}
+
+// The two forms of Daedra Seducers have their own head and hair: both stay, and the oldest unused fit goes first.
+TEST(KeptFits_KeepsBothFormsAndDropsTheOldest) {
+    const Points mortal{{0, 0, 120}}, daedric{{0, 1, 120}};
+    UBEComp::Logic::KeptFits<KeptFit> kept;
+    const auto put = [&](const std::string& name, const Points& head, int id) {
+        kept.Put({nullptr, name, std::make_shared<const Points>(head), {}, head, id});
+    };
+    const auto found = [&](const std::string& name, const Points& head) {
+        const auto* fit = kept.Find(nullptr, name, head, Points{}, head);
+        return fit ? fit->id : 0;
+    };
+    put("hair", mortal, 1);
+    put("hair", daedric, 2);
+    CHECK(found("hair", mortal) == 1);
+    CHECK(found("hair", daedric) == 2);
+    put("hair", mortal, 3);  // fitted again: replaces
+    CHECK(found("hair", mortal) == 3);
+    for (int i = 0; i < static_cast<int>(UBEComp::Logic::KeptFits<KeptFit>::kMost) - 1; ++i) put("other" + std::to_string(i), mortal, 10 + i);
+    CHECK(found("hair", mortal) == 3);   // used last before the others came
+    CHECK(found("hair", daedric) == 0);  // the oldest
 }
 
 TEST(ParsePresetArg_KeepsTheDriveColon) {

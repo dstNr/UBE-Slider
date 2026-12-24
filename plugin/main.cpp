@@ -64,6 +64,7 @@ namespace {
                 TryInstall("TintSwap", UBEComp::TintSwap::Install);
                 TryInstall("RaceEvents", UBEComp::RaceEvents::Install);
                 TryInstall("Eyes", UBEComp::Eyes::Install);
+                TryInstall("BodySwap", UBEComp::BodySwap::Install);
                 TryInstall("Figure", UBEComp::Figure::Install);
                 TryInstall("HeadFit", UBEComp::HeadFit::Install);
                 TryInstall("Paints", UBEComp::Paints::Install);

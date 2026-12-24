@@ -303,6 +303,16 @@ namespace UBEComp::Eyes {
         return false;
     }
 
+    bool BeforeRebuild() {
+        try {
+            const std::lock_guard lock(g_mutex);
+            return std::ranges::any_of(g_kinds, [](const Kind& k) { return k.target; }) && Update();
+        } catch (...) {
+            logger::error("Eyes: exception in BeforeRebuild");
+        }
+        return false;
+    }
+
     void Reset() {
         const std::lock_guard lock(g_mutex);
         for (auto& kind : g_kinds) kind.target = nullptr;  // Sync decides again for the loaded save

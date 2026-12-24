@@ -20,6 +20,9 @@ namespace UBEComp::Eyes {
     // Main thread, each HeadFit tick: a part chosen in RaceMenu or by a CharGen preset has its own paths; true if it
     // took the UBE paths (the head needs a rebuild).
     bool Poll();
+    // The same right before the player's 3D is rebuilt, any thread and without Poll's limit of one change per second (no
+    // extra rebuild follows). True if a worn part changed paths.
+    bool BeforeRebuild();
 
     // Before a save loads: every written record gets its own paths back, the next Sync decides again.
     void Reset();
