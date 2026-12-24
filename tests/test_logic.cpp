@@ -1199,6 +1199,15 @@ TEST(HeadReady_OnceAfterTheLastChangeWhenAllIsDone) {
     CHECK(ready.Done(t + 22s, t + 22s, false));  // again after the next change
 }
 
+// SKSE calls through the same place in Actor::DoReset3D for its NiNodeUpdate event before our plugin gets there.
+TEST(MayHookCall_TheGamesOwnTargetOrAnotherHookOnIt) {
+    constexpr std::uintptr_t begin = 0x140000000, end = 0x143800000, expected = 0x1406E3B70;
+    CHECK(UBEComp::Logic::MayHookCall(expected, expected, begin, end));
+    CHECK(UBEComp::Logic::MayHookCall(0x13FFF0020, expected, begin, end));   // a trampoline below the exe
+    CHECK(UBEComp::Logic::MayHookCall(0x143800000, expected, begin, end));   // right behind it
+    CHECK(!UBEComp::Logic::MayHookCall(0x1406E3B80, expected, begin, end));  // another game function: not the place we mean
+}
+
 namespace {
     struct KeptFit {
         const void* owner = nullptr;

@@ -3,6 +3,7 @@
 #include "ArmorSelect.h"
 #include "Eyes.h"
 #include "Figure.h"
+#include "HeadFit.h"
 #include "Hook.h"
 #include "Logic.h"
 #include "Records.h"
@@ -278,17 +279,21 @@ namespace UBEComp::BodySwap {
 
         // Inside Actor::DoReset3D, before it builds the new 3D. A CharGen preset (Daedra Seducers' form change) has put its
         // eyes, mouth and face texture on the player by now: put right here, the game builds the UBE head once. Found by the
-        // next poll instead, each of them cost a second and third rebuild. Papyrus natives call DoReset3D on the VM's
-        // thread, so only code under g_faceLock and Eyes' lock runs here.
+        // next poll instead, each of them cost a second and third rebuild. Main thread only: the game and SKEE change the
+        // player's head part list without g_faceLock, HeadFit reads it, so on any other thread it stays with the poll.
         void Update3DHook(RE::AIProcess* process, RE::Actor* actor) {
             if (!actor || !actor->IsPlayerRef()) return g_update3D(process, actor);
             const auto start = std::chrono::steady_clock::now();
-            const bool corrected = Eyes::BeforeRebuild() | CheckFace();  // no short-circuit
+            const auto* main = RE::Main::GetSingleton();
+            const bool onMain = main && main->threadID == GetCurrentThreadId();
+            const bool corrected = onMain && (Eyes::BeforeRebuild() | CheckFace());  // no short-circuit between the two
             const auto build = std::chrono::steady_clock::now();
             g_update3D(process, actor);
+            HeadFit::Rebuilt();
             const auto ms = [](auto d) { return std::chrono::duration<double, std::milli>(d).count(); };
-            logger::info("BodySwap: 3D of the player rebuilt in {:.1f} ms, checked before in {:.1f} ms{}",
-                         ms(std::chrono::steady_clock::now() - build), ms(build - start), corrected ? ", eyes or face put right" : "");
+            logger::info("BodySwap: 3D of the player rebuilt in {:.1f} ms, {}", ms(std::chrono::steady_clock::now() - build),
+                         onMain ? std::format("checked before in {:.1f} ms{}", ms(build - start), corrected ? ", eyes or face put right" : "")
+                                : std::string("not on the main thread: eyes and face are left to the next poll"));
         }
     }  // namespace
 
@@ -309,7 +314,9 @@ namespace UBEComp::BodySwap {
         const auto site = REL::ID(40255).address() + 0x197;  // engine notes §10.2
         const auto* code = reinterpret_cast<const std::uint8_t*>(site);
         const auto target = site + 5 + *reinterpret_cast<const std::int32_t*>(site + 1);
-        if (code[0] != 0xE8 || target != REL::ID(39395).address()) {
+        const auto exe = REL::Module::get().segment(REL::Segment::textx);
+        // SKSE has put its own call here (NiNodeUpdate event), which then calls the game's: ours goes before it.
+        if (code[0] != 0xE8 || !Logic::MayHookCall(target, REL::ID(39395).address(), exe.address(), exe.address() + exe.size())) {
             logger::error("Hook Update3D: unexpected code at {:X} ({}), skipped", site - REL::Module::get().base(),
                           Hook::HexDump({code, 5}));
             return;

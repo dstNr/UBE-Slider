@@ -540,6 +540,12 @@ namespace UBEComp::Logic {
         std::list<T> fits_;  // last used first
     };
 
+    // A call may be hooked if it still goes to the game function we expect, or out of the exe's code: another plugin's
+    // hook on the same call, which ours then calls. Any other game function means the code is not the one we know.
+    constexpr bool MayHookCall(std::uintptr_t target, std::uintptr_t expected, std::uintptr_t codeBegin, std::uintptr_t codeEnd) {
+        return target == expected || target < codeBegin || target >= codeEnd;
+    }
+
     // Tells when the player's head is done after a change (3D rebuild, CharGen preset, moved head): nothing is being
     // fitted, nothing changed for kQuiet, and the face texture, scar and mouth were checked since. Once per change.
     class HeadReady {

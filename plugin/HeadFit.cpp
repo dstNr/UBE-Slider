@@ -447,6 +447,7 @@ namespace UBEComp::HeadFit {
 
         // Main thread only.
         Logic::HeadReady g_ready;
+        std::atomic<bool> g_rebuilt{false};  // any thread sets it, the next tick takes it
         std::vector<const RE::NiAVObject*> g_shapes;  // the face's children at the last tick, only compared
 
         // SKSE mod event "UBESlider_HeadReady" (sender: the player): the head is done after a change, e.g. for a mod that
@@ -463,6 +464,7 @@ namespace UBEComp::HeadFit {
             g_queued = false;
             const MainThreadTime time;
             try {
+                if (g_rebuilt.exchange(false)) g_ready.Changed(std::chrono::steady_clock::now());
                 if (State::GetSettings().diag) DiagFaces();  // DIAG
                 // A part chosen in RaceMenu goes on the UBE mesh; a CharGen preset's face texture set takes its UBE
                 // counterpart (STATUS.md item 39). One rebuild for both (no short-circuit).
@@ -823,4 +825,6 @@ namespace UBEComp::HeadFit {
     }
 
     bool Active() { return !g_fits.empty() && !g_off; }
+
+    void Rebuilt() { g_rebuilt = true; }
 }

@@ -6,4 +6,7 @@ namespace UBEComp::HeadFit {
     void Install();
     // Foreign head parts are fitted in UBE mode: on, at least one fit built, the space check has not failed.
     bool Active();
+    // Any thread: the player's 3D was just rebuilt. "UBESlider_HeadReady" follows, 0.5 s after it at the earliest, also
+    // if the new head looks the same as the old one.
+    void Rebuilt();
 }
