@@ -1295,3 +1295,14 @@ TEST(FormatManifest_StillEightFields) {
     const auto text = FormatManifest({{"o", "s", 1, 2, 3, true, 4, 5}});
     CHECK(std::ranges::count(text, '\t') == 7);
 }
+
+TEST(TakeQuiet_OnlyWhatHeldStillLongEnough) {
+    using namespace std::chrono_literals;
+    const std::chrono::steady_clock::time_point now{10s};
+    std::unordered_map<std::uint32_t, std::chrono::steady_clock::time_point> touched{{1u, now - 300ms}, {2u, now - 100ms}, {3u, now - 200ms}};
+    auto due = TakeQuiet(touched, now, 200ms);
+    std::ranges::sort(due);
+    CHECK((due == std::vector<std::uint32_t>{1, 3}));
+    CHECK(touched.size() == 1 && touched.contains(2));  // still being rebuilt: stays for a later check
+    CHECK(TakeQuiet(touched, now, 200ms).empty());
+}

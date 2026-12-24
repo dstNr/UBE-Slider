@@ -9,6 +9,7 @@ namespace UBEComp::Skee {
         IBodyMorphInterface* g_bodyMorphs = nullptr;
         IOverlayInterface* g_overlays = nullptr;
         IOverrideInterface* g_overrides = nullptr;
+        IActorUpdateManager* g_actorUpdates = nullptr;
 
         template <class T>
         T* Query(IInterfaceMap* map, const char* name, std::uint32_t minVersion) {
@@ -38,6 +39,7 @@ namespace UBEComp::Skee {
             g_bodyMorphs = Query<IBodyMorphInterface>(msg.interfaceMap, "BodyMorph", kMinBodyMorph);
             g_overlays = Query<IOverlayInterface>(msg.interfaceMap, "Overlay", kMinOverlay);
             g_overrides = Query<IOverrideInterface>(msg.interfaceMap, "Override", kMinOverlay);
+            g_actorUpdates = Query<IActorUpdateManager>(msg.interfaceMap, "ActorUpdateManager", 1);
         } catch (...) {
             logger::error("Skee: exception during interface exchange");
         }
@@ -46,4 +48,5 @@ namespace UBEComp::Skee {
     IBodyMorphInterface* BodyMorphs() { return g_bodyMorphs; }
     IOverlayInterface* Overlays() { return g_overlays; }
     IOverrideInterface* Overrides() { return g_overrides; }
+    IActorUpdateManager* ActorUpdates() { return g_actorUpdates; }
 }

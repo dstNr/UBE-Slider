@@ -147,11 +147,33 @@ namespace UBEComp::Skee {
         virtual bool GetNodeProperty(Ref* ref, bool firstPerson, const char* node, std::uint16_t key, std::uint8_t index, GetVariant& value) = 0;  // slot 23
     };
 
+    // Told after skee's own parts (morphs, overlays, overrides) are done with a newly attached armor or skin mesh.
+    class IAddonAttachmentInterface {
+    public:  // no virtual destructor, see IBodyMorphInterface
+        virtual void OnAttach(RE::TESObjectREFR* ref, RE::TESObjectARMO* armor, RE::TESObjectARMA* addon, RE::NiAVObject* object,
+                              bool firstPerson, RE::NiNode* skeleton, RE::NiNode* root) = 0;
+    };
+
+    // Declared up to the last slot used.
+    class IActorUpdateManager : public IPluginInterface {
+    public:
+        virtual void AddBodyUpdate(std::uint32_t formId) = 0;  // slot 3
+        virtual void AddTransformUpdate(std::uint32_t formId) = 0;
+        virtual void AddOverlayUpdate(std::uint32_t formId) = 0;
+        virtual void AddNodeOverrideUpdate(std::uint32_t formId) = 0;
+        virtual void AddWeaponOverrideUpdate(std::uint32_t formId) = 0;
+        virtual void AddAddonOverrideUpdate(std::uint32_t formId) = 0;
+        virtual void AddSkinOverrideUpdate(std::uint32_t formId) = 0;
+        virtual void Flush() = 0;
+        virtual void AddInterface(IAddonAttachmentInterface* observer) = 0;  // slot 11
+    };
+
     // kPostPostLoad: asks skee for its interface map and keeps the interfaces below.
     void Exchange();
     // nullptr if skee is missing or too old (engine notes §11.2: minimum version).
     IBodyMorphInterface* BodyMorphs();
-    // nullptr as above; both exist since version 2 of their interface in this form.
+    // nullptr as above; all exist since version 2 of their interface in this form.
     IOverlayInterface* Overlays();
     IOverrideInterface* Overrides();
+    IActorUpdateManager* ActorUpdates();
 }

@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace UBEComp::Logic {
@@ -543,4 +544,8 @@ namespace UBEComp::Logic {
         }
         return out;
     }
+
+    // Takes out and returns the actors whose last entry in `touched` is at least `quiet` old.
+    std::vector<std::uint32_t> TakeQuiet(std::unordered_map<std::uint32_t, std::chrono::steady_clock::time_point>& touched,
+                                         std::chrono::steady_clock::time_point now, std::chrono::steady_clock::duration quiet);
 }

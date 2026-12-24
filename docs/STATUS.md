@@ -176,6 +176,17 @@ bestätigt markiert ist.
   0,5 s später 77), erst 08:59:01 wieder als UBE-Preset. Ursache: Der Pfad setzte `seen = input` und übersprang das
   Stillhalten. Fix (nicht committet): Auch dort muss die Eingabe einen Check lang stillhalten.
 
+- Ursache gefunden 2026-12-24 (SKEE-Quelltext, engine notes §11.3): Beim Anhängen eines neuen Körpers addiert SKEE die Morphs
+  auf die Form, wie sie gerade ist. Hat vorher schon jemand angewendet (OBody oder UBE Slider aus einem anderen Thread), sind
+  alle Morphs doppelt drin, bis zum nächsten Anwenden. Im Log vom 2026-12-21 (ab 18:20) kam jedes Mal 3 bis 143 ms nach der
+  Umrechnung ein Neuaufbau. Offline: Die Umrechnung selbst ist nicht faltiger als das 3BA-Ziel; doppelt angewendet hat
+  der Körper im Mittel 6-mal so viel Faltenfläche (Pear: 11-mal).
+- Fix: SKEE meldet jedes Anhängen (`ActorUpdateManager`), danach und nach jeder eigenen Umrechnung wird einmal neu
+  angewendet, sobald 200 ms Ruhe ist. Passte der Körper vorher nicht, steht `Figure: the body did not match its morphs (up to N units
+  off, <shape>), applied again` im Log. Gilt auch für UBE-Presets und UBE-NPCs. Im Spiel zu bestätigen.
+- Dazu: Auslesen der Morphs und eigenes Anwenden laufen auf dem Figure-Thread; die Umrechnung wertet Abweichungen quer zur Haut
+  höher als entlang der Haut (`FigureOptions::slide`, docs/TESTING.md).
+
 ### 11. Daedra Seducer: nach Verwandeln Standardkopf statt UBE-Kopf (Tester 2026-10-17: behoben)
 
 - Die Verwandlung lädt RaceMenu-Presets (`CharGen.LoadPreset`). SKEE setzt die Standardteile der

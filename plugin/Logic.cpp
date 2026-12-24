@@ -756,4 +756,15 @@ namespace UBEComp::Logic {
         if (headPartType == kEyes) return true;
         return !headFit && headPartType != kHair;
     }
+
+    std::vector<std::uint32_t> TakeQuiet(std::unordered_map<std::uint32_t, std::chrono::steady_clock::time_point>& touched,
+                                         std::chrono::steady_clock::time_point now, std::chrono::steady_clock::duration quiet) {
+        std::vector<std::uint32_t> due;
+        std::erase_if(touched, [&](const auto& t) {
+            const bool quietNow = now - t.second >= quiet;
+            if (quietNow) due.push_back(t.first);
+            return quietNow;
+        });
+        return due;
+    }
 }

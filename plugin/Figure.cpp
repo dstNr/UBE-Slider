@@ -1,5 +1,6 @@
 #include "Figure.h"
 
+#include "Logic.h"
 #include "Records.h"
 #include "Seh.h"
 #include "Skee.h"
@@ -39,7 +40,7 @@ namespace UBEComp::Figure {
             bool applied = false;               // the morphs under kKey match last
             std::size_t lastCount = 0;          // UBE morphs set by the last conversion
             bool native = false;               // the last check found a preset made for UBE
-            unsigned job = 0;                   // the conversion under way (Job::id), 0: none
+            unsigned job = 0;                   // the reading or conversion under way (Job::id), 0: none
             // BodyReady
             std::set<RE::NiAVObject*> shapes;
             Clock::time_point shapesSince{};
@@ -59,14 +60,18 @@ namespace UBEComp::Figure {
         std::atomic<unsigned> g_epoch = 1;
         std::unordered_map<RE::FormID, unsigned> g_nativeLogged;  // actor -> epoch of its last line
 
-        // One conversion (about 5 ms): asked for by CheckBody and written by Commit on the main thread, computed on the
-        // worker in between.
+        // The worker's tasks for one body, each asked for and answered on the main thread:
+        // kRead: CheckBody -> Decide, some thousand locked calls of SKEE. kConvert: Decide -> Commit, about 5 ms.
+        // kApply: Apply -> Touch, Repair -> Compare; SKEE morphs every worn mesh.
         struct Job {
+            enum class Kind { kRead, kConvert, kApply } kind = Kind::kRead;
+            RE::NiPointer<RE::Actor> actor;
             unsigned id = 0;
-            RE::FormID actor = 0;
             float weight = 0.0f;
             std::map<std::string, float> input, out;
+            bool native = false;
             bool failed = false;
+            std::vector<std::pair<RE::NiPointer<RE::BSGeometry>, std::vector<RE::NiPoint3>>> before;  // kApply from Repair
         };
         std::mutex g_jobLock;  // g_jobs
         std::condition_variable g_jobReady;
@@ -106,8 +111,40 @@ namespace UBEComp::Figure {
             });
         }
 
+        void Post(std::shared_ptr<Job> job) {
+            {
+                std::scoped_lock lock(g_jobLock);
+                g_jobs.push_back(std::move(job));
+            }
+            g_jobReady.notify_one();
+        }
+
+        // Never on the main thread, as OBody does: applied there the body stayed wrinkled until OBody applied again
+        // (STATUS.md item 10). SKEE writes the vertices at once on the main thread, queues them from any other.
+        void ApplyMorphs(RE::Actor* actor) {
+            auto* morphs = Skee::BodyMorphs();
+            if (morphs && actor && actor->Is3DLoaded()) morphs->ApplyBodyMorphs(actor, true);
+        }
+
+        // On the worker, so two applies of ours never run at once; with the feature off there is none.
+        void Apply(RE::Actor* actor) {
+            RE::NiPointer<RE::Actor> hold(actor);
+            if (g_off) {
+                std::thread([hold] { ApplyMorphs(hold.get()); }).detach();
+                return;
+            }
+            auto job = std::make_shared<Job>();
+            job->kind = Job::Kind::kApply;
+            job->actor = std::move(hold);
+            Post(std::move(job));
+        }
+
         void Check();
+        void Read(const ubeconv::FigureTable& table, Job& job);
+        void Decide(const std::shared_ptr<Job>& job);
         void Commit(const Job& job);
+        void Compare(const Job& job);
+        void Touch(RE::FormID actor);
 
         void Build() {
             const auto start = Clock::now();
@@ -140,22 +177,32 @@ namespace UBEComp::Figure {
                          table->ube.size(), seconds);
             g_table = table.release();
             Refresh();
-            for (;;) {  // the conversions, on this worker; a check when none came for 250 ms
+            for (auto next = Clock::now();;) {  // the jobs, on this worker, and a check every 250 ms
                 std::vector<std::shared_ptr<Job>> jobs;
                 {
                     std::unique_lock lock(g_jobLock);
-                    g_jobReady.wait_for(lock, std::chrono::milliseconds(250), [] { return !g_jobs.empty(); });
+                    g_jobReady.wait_until(lock, next, [] { return !g_jobs.empty(); });
                     jobs.swap(g_jobs);
                 }
                 for (auto& job : jobs) {
                     try {
-                        job->out = ubeconv::ConvertFigure(*g_table.load(), job->input);
+                        if (job->kind == Job::Kind::kRead) Read(*g_table.load(), *job);
+                        else if (job->kind == Job::Kind::kConvert) job->out = ubeconv::ConvertFigure(*g_table.load(), job->input);
+                        else ApplyMorphs(job->actor.get());
                     } catch (...) {
                         job->failed = true;
                     }
-                    SKSE::GetTaskInterface()->AddTask([job] { Commit(*job); });
+                    // Moved: the last reference to the actor and its shapes goes on the main thread.
+                    SKSE::GetTaskInterface()->AddTask([job = std::move(job)] {
+                        if (job->kind == Job::Kind::kRead) Decide(job);
+                        else if (job->kind == Job::Kind::kConvert) Commit(*job);
+                        else if (!job->before.empty()) Compare(*job);
+                        else Touch(job->actor->GetFormID());  // our own apply may have come before an attach
+                    });
                 }
-                if (jobs.empty()) SKSE::GetTaskInterface()->AddTask(Check);
+                if (Clock::now() < next) continue;
+                next = Clock::now() + std::chrono::milliseconds(250);
+                SKSE::GetTaskInterface()->AddTask(Check);
             }
         }
 
@@ -256,13 +303,96 @@ namespace UBEComp::Figure {
             if (auto* source = SKSE::GetModCallbackEventSource()) source->SendEvent(&e);
         }
 
-        // Off the main thread, as OBody does: applied from the main thread the body stayed wrinkled until OBody applied
-        // again (STATUS.md item 10). SKEE writes the vertices at once on the main thread, queues them from any other.
-        void Apply(RE::Actor* actor) {
-            std::thread([actor = RE::NiPointer<RE::Actor>(actor)] {
-                auto* morphs = Skee::BodyMorphs();
-                if (morphs && actor && actor->Is3DLoaded()) morphs->ApplyBodyMorphs(actor.get(), true);
-            }).detach();
+        // The wrinkled body (STATUS.md item 10): SKEE keeps a shape's unmorphed points in SHAPEDATA and starts every apply
+        // from them, but not the one when a mesh is attached: that one adds the morphs to the shape as it is. Whoever
+        // applies between the building of a new body and its attach (OBody or we, from another thread) gets the morphs in
+        // twice, and nothing puts it right until the next apply. So every body gets one more apply once no mesh was attached
+        // and no conversion applied for kQuiet; that one starts from SHAPEDATA.
+        constexpr auto kQuiet = std::chrono::milliseconds(200);
+        std::mutex g_touchedLock;  // g_touched: SKEE may attach on another thread
+        std::unordered_map<RE::FormID, Clock::time_point> g_touched;
+
+        void Touch(RE::FormID actor) {
+            std::scoped_lock lock(g_touchedLock);
+            g_touched[actor] = Clock::now();
+        }
+
+        struct AttachObserver : Skee::IAddonAttachmentInterface {
+            void OnAttach(RE::TESObjectREFR* ref, RE::TESObjectARMO*, RE::TESObjectARMA*, RE::NiAVObject*, bool, RE::NiNode*,
+                          RE::NiNode*) override {
+                try {
+                    if (ref && ref->Is(RE::FormType::ActorCharacter)) Touch(ref->GetFormID());
+                } catch (...) {
+                }
+            }
+        };
+        AttachObserver g_attachObserver;
+
+        // Every 16th point of each worn shape SKEE has morphed.
+        std::vector<RE::NiPoint3> SamplePoints(RE::BSGeometry* g) {
+            std::vector<RE::NiPoint3> out;
+            const auto& skin = g->GetGeometryRuntimeData().skinInstance;
+            const auto* part = skin ? skin->skinPartition.get() : nullptr;
+            const auto* data = part && part->numPartitions ? part->partitions[0].buffData : nullptr;
+            if (!data || !data->rawVertexData) return out;
+            auto desc = data->vertexDesc;
+            const std::size_t size = desc.GetSize();
+            if (!desc.HasFlag(RE::BSGraphics::Vertex::VF_VERTEX) || size < sizeof(RE::NiPoint3)) return out;
+            for (std::size_t v = 0; v < part->vertexCount; v += 16) {
+                RE::NiPoint3 p;
+                std::memcpy(&p, data->rawVertexData + v * size, sizeof(p));  // the position comes first, full precision
+                out.push_back(p);
+            }
+            return out;
+        }
+
+        // Main thread: the extra apply for every body that came to rest.
+        void Repair(const ubeconv::FigureTable* table, Skee::IBodyMorphInterface* morphs) {
+            std::vector<std::uint32_t> due;
+            {
+                std::scoped_lock lock(g_touchedLock);
+                due = Logic::TakeQuiet(g_touched, Clock::now(), kQuiet);
+            }
+            for (const auto id : due) {
+                auto* actor = RE::TESForm::LookupByID<RE::Actor>(id);
+                if (!actor || !(actor->IsPlayerRef() ? Target(table, morphs) != nullptr
+                                                     : State::GetSettings().figureNpcs && NpcTarget(actor, morphs)))
+                    continue;
+                const auto& biped = actor->GetBiped(false);
+                if (!biped) continue;
+                auto job = std::make_shared<Job>();
+                job->kind = Job::Kind::kApply;
+                job->actor.reset(actor);
+                for (auto& o : biped->objects) {
+                    if (auto* obj = o.partClone.get()) {
+                        RE::BSVisit::TraverseScenegraphGeometries(obj, [&](RE::BSGeometry* g) {
+                            if (DiagExtra(g, "SHAPEDATA", false)) job->before.emplace_back(g, SamplePoints(g));
+                            return RE::BSVisit::BSVisitControl::kContinue;
+                        });
+                    }
+                }
+                if (!job->before.empty()) Post(std::move(job));
+            }
+        }
+
+        // Main thread, after SKEE's queued writes of the extra apply: says so when the body did not match its morphs before.
+        void Compare(const Job& job) {
+            try {
+                float most = 0.0f;
+                std::string where;
+                for (const auto& [g, before] : job.before) {
+                    const auto after = SamplePoints(g.get());
+                    for (std::size_t i = 0; i < before.size() && i < after.size(); ++i) {
+                        const float d = (after[i] - before[i]).Length();
+                        if (d > most) most = d, where = g->name.c_str();
+                    }
+                }
+                if (most > 0.01f)
+                    logger::info("Figure: {}the body did not match its morphs (up to {:.2f} units off, {}), applied again",
+                                 Who(job.actor.get()), most, where);
+            } catch (...) {
+                logger::error("Figure: exception while comparing the body");
+            }
         }
 
         // An OBody preset change rebuilds the player's 3D; the new shapes appear unmorphed and SKEE morphs them on attach
@@ -305,32 +435,71 @@ namespace UBEComp::Figure {
             return ready;
         }
 
-        // Converts the 3BA/CBBE morphs of `actor` into UBE morphs under kKey once they held still for one check.
-        void CheckBody(RE::Actor* actor, Body& b, const ubeconv::FigureTable* table, Skee::IBodyMorphInterface* morphs) {
+        // The body `job` is about, if the job is still wanted: UBE was not switched and no save loaded meanwhile (Refresh,
+        // DoClear), and the actor is still one to convert.
+        Body* Wanted(const Job& job, Skee::IBodyMorphInterface* morphs) {
+            auto* actor = job.actor.get();
+            const auto npc = g_npcs.find(actor->GetFormID());
+            Body* b = actor->IsPlayerRef() ? &g_player : npc != g_npcs.end() ? &npc->second : nullptr;
+            if (!b || b->job != job.id) return nullptr;
+            b->job = 0;
+            return morphs && (actor->IsPlayerRef() ? Target(g_table.load(), morphs) != nullptr : NpcTarget(actor, morphs)) ? b : nullptr;
+        }
+
+        // Main thread: has the worker read the morphs of `actor`, unless it is busy with that body.
+        void CheckBody(RE::Actor* actor, Body& b) {
+            if (State::GetSettings().diag && !actor->IsPlayerRef()) DiagNpc(actor);  // DIAG
+            if (b.job) return;
+            auto job = std::make_shared<Job>();
+            job->actor.reset(actor);
+            job->id = b.job = ++g_jobId;
+            const auto* base = actor->GetActorBase();
+            job->weight = base ? std::clamp(base->weight / 100.0f, 0.0f, 1.0f) : 0.0f;
+            Post(std::move(job));
+        }
+
+        // Worker: the 3BA/CBBE morphs to convert, as job.input.
+        void Read(const ubeconv::FigureTable& table, Job& job) {
+            auto* morphs = Skee::BodyMorphs();
+            auto* actor = job.actor.get();
+            // Locked reads only (engine notes §11.3): per 3BA name the sum over all keys, minus our own key where
+            // the name is a UBE slider too. Assumes skee's sum mode (iBodyMorphMode=0, §11.1).
+            std::map<std::string, float> input, clothe;
+            for (const auto& name : table.src) {
+                float value = morphs->GetBodyMorphs(actor, name.c_str());
+                if (std::ranges::binary_search(table.ube, name)) value -= morphs->GetMorph(actor, name.c_str(), kKey);
+                if (std::abs(value) > 1e-6f) input[name] = value;
+                const float refit = morphs->GetMorph(actor, name.c_str(), kClotheKey);
+                if (std::abs(refit) > 1e-6f) clothe[name] = refit;
+            }
+            // A preset made for UBE already fits the UBE body: only OBody's clothed refit (3BA sliders) is
+            // converted. The refit does not count when telling the preset apart.
+            auto all = input;
+            for (const auto& [name, refit] : clothe) {
+                if (std::abs(all[name] -= refit) <= 1e-6f) all.erase(name);
+            }
+            for (const auto& name : table.ube) {
+                if (std::ranges::binary_search(table.src, name)) continue;
+                const float value = morphs->GetBodyMorphs(actor, name.c_str()) - morphs->GetMorph(actor, name.c_str(), kKey);
+                if (std::abs(value) > 1e-6f) all[name] = value;
+            }
+            job.native = ubeconv::UbeNative(table, all);
+            // A 3BA preset: the AnkleSize/WristSize defaults OBody NG 5.3.3 subtracts come back (the 3BA body has them
+            // built in, the zeroed UBE body does not), blended by weight as between the _0 and _1 mesh.
+            job.input = job.native ? std::move(clothe) : ubeconv::WithBuildDefaults(table, std::move(input), job.weight);
+        }
+
+        // Main thread: has the worker convert what it read once it held still for one check.
+        void Decide(const std::shared_ptr<Job>& job) {
+            auto* morphs = Skee::BodyMorphs();
+            auto* actor = job->actor.get();
+            Body* found = Wanted(*job, morphs);
+            if (!found) return;
+            auto& b = *found;
+            auto& input = job->input;
             try {
-                if (State::GetSettings().diag && !actor->IsPlayerRef()) DiagNpc(actor);  // DIAG
-                // Locked reads only (engine notes §11.3): per 3BA name the sum over all keys, minus our own key where
-                // the name is a UBE slider too. Assumes skee's sum mode (iBodyMorphMode=0, §11.1).
-                std::map<std::string, float> input, clothe;
-                for (const auto& name : table->src) {
-                    float value = morphs->GetBodyMorphs(actor, name.c_str());
-                    if (std::ranges::binary_search(table->ube, name)) value -= morphs->GetMorph(actor, name.c_str(), kKey);
-                    if (std::abs(value) > 1e-6f) input[name] = value;
-                    const float refit = morphs->GetMorph(actor, name.c_str(), kClotheKey);
-                    if (std::abs(refit) > 1e-6f) clothe[name] = refit;
-                }
-                // A preset made for UBE already fits the UBE body: only OBody's clothed refit (3BA sliders) is
-                // converted. The refit does not count when telling the preset apart.
-                auto all = input;
-                for (const auto& [name, refit] : clothe) {
-                    if (std::abs(all[name] -= refit) <= 1e-6f) all.erase(name);
-                }
-                for (const auto& name : table->ube) {
-                    if (std::ranges::binary_search(table->src, name)) continue;
-                    const float value = morphs->GetBodyMorphs(actor, name.c_str()) - morphs->GetMorph(actor, name.c_str(), kKey);
-                    if (std::abs(value) > 1e-6f) all[name] = value;
-                }
-                const bool native = ubeconv::UbeNative(*table, all);
+                if (job->failed) throw std::runtime_error("Read");
+                const bool native = job->native;
                 if (native) {
                     if (auto& epoch = g_nativeLogged[actor->GetFormID()]; epoch != g_epoch.load()) {
                         logger::info("Figure: {}the body morphs come from a preset made for UBE, only OBody's clothed refit converted", Who(actor));
@@ -341,11 +510,6 @@ namespace UBEComp::Figure {
                     g_nativeLogged.erase(actor->GetFormID());  // back to a UBE preset logs again
                 }
                 b.native = native;
-                // A 3BA preset: the AnkleSize/WristSize defaults OBody NG 5.3.3 subtracts come back (the 3BA body has them
-                // built in, the zeroed UBE body does not), blended by weight as between the _0 and _1 mesh.
-                const auto* base = actor->GetActorBase();
-                const float weight = base ? std::clamp(base->weight / 100.0f, 0.0f, 1.0f) : 0.0f;
-                input = native ? std::move(clothe) : ubeconv::WithBuildDefaults(*table, std::move(input), weight);
                 // OBody applying the same preset again removed our key, the input stayed the same (STATUS.md item 10).
                 if (b.applied && b.lastCount > 0 && !morphs->HasBodyMorphKey(actor, kKey)) {
                     logger::info("Figure: {}the UBE morphs were removed by someone else, converted again", Who(actor));
@@ -360,20 +524,16 @@ namespace UBEComp::Figure {
                     b.seen = input;
                     return;
                 }
-                if (b.job || !BodyReady(actor, b)) return;
+                if (!BodyReady(actor, b)) return;
                 if (input.empty() && !morphs->HasBodyMorphKey(actor, kKey)) {  // nothing to convert, nothing of ours to remove
                     b.last.clear();
                     b.lastCount = 0;
                     b.applied = true;
                     return;
                 }
-                auto job = std::make_shared<Job>(Job{g_jobId + 1, actor->GetFormID(), weight, std::move(input)});
-                {
-                    std::scoped_lock lock(g_jobLock);
-                    g_jobs.push_back(std::move(job));
-                }
-                b.job = ++g_jobId;
-                g_jobReady.notify_one();
+                job->kind = Job::Kind::kConvert;
+                job->id = b.job = ++g_jobId;
+                Post(job);
             } catch (...) {
                 b.applied = false;  // retry on the next check
                 logger::error("Figure: exception while checking the body morphs, retried on the next check");
@@ -381,19 +541,15 @@ namespace UBEComp::Figure {
         }
 
         // Main thread: sets the UBE morphs of a finished conversion. Dropped, and converted again by a later check, if the
-        // actor is gone, UBE was switched or a save loaded (Refresh, DoClear), the 3BA morphs changed or the body is rebuilt.
+        // job is no longer wanted or the body is rebuilt.
         void Commit(const Job& job) {
-            auto* actor = RE::TESForm::LookupByID<RE::Actor>(job.actor);
-            if (!actor) return;
-            const auto npc = g_npcs.find(job.actor);
-            Body* b = actor->IsPlayerRef() ? &g_player : npc != g_npcs.end() ? &npc->second : nullptr;
-            if (!b || b->job != job.id) return;
-            b->job = 0;
+            auto* morphs = Skee::BodyMorphs();
+            auto* actor = job.actor.get();
+            Body* b = Wanted(job, morphs);
+            if (!b) return;
             try {
                 if (job.failed) throw std::runtime_error("ConvertFigure");
-                auto* morphs = Skee::BodyMorphs();
-                if (!morphs || !(actor->IsPlayerRef() ? Target(g_table.load(), morphs) != nullptr : NpcTarget(actor, morphs))) return;
-                if (!Same(job.input, b->seen) || !BodyReady(actor, *b)) return;
+                if (!BodyReady(actor, *b)) return;
                 morphs->ClearBodyMorphKeys(actor, kKey);
                 for (const auto& [name, value] : job.out) morphs->SetMorph(actor, name.c_str(), kKey, value);
                 Apply(actor);
@@ -410,7 +566,7 @@ namespace UBEComp::Figure {
         }
 
         // A few NPCs per check, round robin over the loaded ones: each read costs some hundred locked SKEE calls.
-        void CheckNpcs(const ubeconv::FigureTable* table, Skee::IBodyMorphInterface* morphs) {
+        void CheckNpcs(Skee::IBodyMorphInterface* morphs) {
             if (!State::GetSettings().figureNpcs) return;
             if (g_npcQueue.empty()) {
                 std::unordered_set<RE::FormID> loaded;
@@ -426,7 +582,7 @@ namespace UBEComp::Figure {
                 const auto id = g_npcQueue.back();
                 g_npcQueue.pop_back();
                 auto* actor = RE::TESForm::LookupByID<RE::Actor>(id);
-                if (actor && NpcTarget(actor, morphs)) CheckBody(actor, g_npcs[id], table, morphs);
+                if (actor && NpcTarget(actor, morphs)) CheckBody(actor, g_npcs[id]);
             }
         }
 
@@ -438,12 +594,17 @@ namespace UBEComp::Figure {
             const auto* table = g_table.load();
             auto* morphs = Skee::BodyMorphs();
             if (!table || !morphs) return;
-            if (auto* player = Target(table, morphs)) CheckBody(player, g_player, table, morphs);
+            if (auto* player = Target(table, morphs)) CheckBody(player, g_player);
             try {
-                CheckNpcs(table, morphs);
+                CheckNpcs(morphs);
             } catch (...) {
                 g_npcQueue.clear();
                 logger::error("Figure: exception while checking NPCs, retried on the next check");
+            }
+            try {
+                Repair(table, morphs);
+            } catch (...) {
+                logger::error("Figure: exception while applying the morphs again");
             }
         }
 
@@ -476,6 +637,8 @@ namespace UBEComp::Figure {
             g_off = true;
             return;
         }
+        if (auto* updates = Skee::ActorUpdates()) updates->AddInterface(&g_attachObserver);
+        else logger::warn("Figure: SKEE does not tell when a body is attached, a body morphed twice stays wrinkled");
         std::thread(Build).detach();
         logger::info("Figure: started");
     }
