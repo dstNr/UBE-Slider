@@ -191,3 +191,11 @@ TEST(Figure_NippleSlidersMapOntoNippleSlidersOnly) {
     // A body slider does not reach for it: its misfit there is not made up at the nipple.
     CHECK(Get(ConvertFigure(t, {{"Breasts", 1.0f}}), "NippleFlatten") < 0.3f);
 }
+
+TEST(Figure_TheSurfaceCountsMoreThanSlidingAlongIt) {
+    // The normal is z. The 3BA slider lifts the vertex; U1 lifts it and drags it along the skin as far. Sliding does not
+    // show, so U1 comes close to the full height (1 / (1 + 0.1)) instead of the halfway point.
+    const auto ube = Body({{"U1", {{0, Vector3(1, 0, 1)}}}});
+    const auto src = Body({{"S1", {{0, Vector3(0, 0, 1)}}}});
+    CHECK_NEAR(Get(ConvertFigure(Table(ube, src), {{"S1", 1.0f}}), "U1"), 0.909f, 1e-2f);
+}

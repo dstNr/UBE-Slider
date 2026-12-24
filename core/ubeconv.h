@@ -513,6 +513,9 @@ struct FigureOptions {
     // Vertices nearer than neckReach to the seam count too, fading linearly from neckWeight to 1, so the neck below the
     // seam follows the 3BA target instead of bulging against the held seam.
     float neckReach = 4.0f;  // calibrated, docs/TESTING.md
+    // How much a misfit along the skin counts against one square to it: what slides along the skin does not show, what
+    // stands off it is the figure.
+    float slide = 0.1f;  // calibrated, docs/TESTING.md
 };
 struct FigureTable {
     std::vector<std::string> ube;  // UBE slider names, sorted

@@ -62,12 +62,6 @@ FigureTable BuildFigureTable(const SliderBody& ube, const SliderBody& src, const
 
     // Normal equations, accumulated per vertex over the sliders that move it.
     const std::size_t n = t.ube.size(), m = t.src.size();
-    std::vector<std::vector<std::pair<std::uint32_t, Vector3>>> a(ube.base.size()), b(ube.base.size());
-    for (std::uint32_t j = 0; j < n; ++j)
-        for (const auto& [v, d] : ube.sliders.at(t.ube[j]))
-            if (v < a.size()) a[v].emplace_back(j, d);
-    for (std::uint32_t k = 0; k < m; ++k)
-        for (const auto& [v, d] : *out[k]) b[v].emplace_back(k, d);
     std::vector<double> weight(ube.base.size(), 1.0);
     for (const auto v : ube.neck)
         if (v < weight.size()) weight[v] = o.neckWeight;
@@ -79,6 +73,18 @@ FigureTable BuildFigureTable(const SliderBody& ube, const SliderBody& src, const
             weight[v] = std::max(weight[v], 1.0 + (o.neckWeight - 1.0) * (1.0 - d / o.neckReach));
         }
     }
+    // Offsets are measured with their part along the skin shrunk (FigureOptions::slide), on both sides alike. Not at the
+    // neck: against the head any misfit shows.
+    const float along = std::sqrt(o.slide);
+    const auto seen = [&](std::uint32_t v, const Vector3& d) {
+        return v < ube.normals.size() && weight[v] == 1.0 ? d * along + ube.normals[v] * (ube.normals[v].dot(d) * (1.0f - along)) : d;
+    };
+    std::vector<std::vector<std::pair<std::uint32_t, Vector3>>> a(ube.base.size()), b(ube.base.size());
+    for (std::uint32_t j = 0; j < n; ++j)
+        for (const auto& [v, d] : ube.sliders.at(t.ube[j]))
+            if (v < a.size()) a[v].emplace_back(j, seen(v, d));
+    for (std::uint32_t k = 0; k < m; ++k)
+        for (const auto& [v, d] : *out[k]) b[v].emplace_back(k, seen(v, d));
     t.h.assign(n * n, 0.0);
     t.c.assign(n * m, 0.0);
     for (std::size_t v = 0; v < a.size(); ++v) {

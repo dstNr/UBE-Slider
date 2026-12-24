@@ -128,6 +128,21 @@ Vertices nearer than `FigureOptions::neckReach` to the seam now count too, fadin
 
 Kept: 4 (error +0.7 %; 6 costs +3.6 %).
 
+Rerun on 2026-12-24 with the 68 3BA/CBBE presets of the modlist (weight 100), 229 UBE sliders. A misfit along the skin does
+not show, one square to it is the figure, so the first now counts less (`FigureOptions::slide`, not near the neck seam).
+"Surface error" is the mean distance square to the skin, "creased" the share of the torso whose edges bend by more than 10
+degrees more than on the unmorphed body:
+
+| | surface error (mean / worst) | creased (mean / worst) | flipped faces | neck seam move (worst) |
+|---|---|---|---|---|
+| 3BA body with the same presets | | 0.48 % | 0.011 % | |
+| slide 1 (before) | 0.165 / 0.40 | 0.26 % / 2.18 % | 0.027 % | 0.07 |
+| slide 0.1 | 0.142 / 0.33 | 0.15 % / 1.04 % | 0.010 % | 0.07 |
+| slide 1, morphs applied twice (STATUS.md item 10) | | 1.65 % / 13.5 % | 0.19 % | |
+
+Kept: 0.1. Below that the surface hardly gains (0.02: a further 4 % in a trial without the neck exception) while the nipples
+slide further from their place (0.17 to 0.33). Lower regularization fits closer but creases more (0.003: +70 %).
+
 ## Offline eye calibration (no game needed)
 
 `ubeconv-cli eyes` measures how well the UV layout of eye meshes covers the UV layout of a reference mesh and prints one
