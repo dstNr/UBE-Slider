@@ -922,7 +922,7 @@ bestätigt markiert ist.
   FemaleEyesHumanDemon und FemaleBrowsHuman01; das Preset-Teil (die Kopie) ließ sich nicht auflösen, also blieb der
   Standard. Ihr Gesichts-Set `DaedraSeducer_SkinHead_Female` (FE798D6B) ist Eintrag 0 ihrer Liste.
 - Änderungen:
-  - Kopftextur (`BodySwap::PollFaceTexture`, `Logic::UbeFaceTexture`, `Logic::IsUbeFaceTexture`): Im HeadFit-Tick,
+  - Kopftextur (`BodySwap::PollHead`, `Logic::UbeFaceTexture`, `Logic::IsUbeFaceTexture`): Im HeadFit-Tick,
     höchstens einmal je Sekunde, mit UBE-Kopf: Ein Nicht-UBE-Set (aus der Vanilla-Liste, einer anderen Rasse, keins)
     bekommt sein UBE-Gegenstück nach Index in der Liste der eigenen Rasse (`TintSwap::RealFaceData`), sonst den
     UBE-Standard. Das DS-Set ist Eintrag 0 der Liste von `DaedraSeducerRace`, bekommt also Eintrag 0 der Liste von
@@ -1055,15 +1055,26 @@ bestätigt markiert ist.
   put right before the game builds. The polls stay for changes without a full rebuild and for SE (no offset known).
   - SKSE has its own call at that place (NiNodeUpdate event); ours goes before it and calls it. The first build (1afe856)
     accepted only the game's own target and would have skipped the hook in every game with SKSE.
-  - On the main thread only. The game and SKEE change the head part list without our lock and HeadFit reads it on the main
-    thread, so a rebuild on another thread is only logged and the correction stays with the poll.
+  - Play test 2026-12-25: all 10 rebuilds ran on the game's job thread (`Main::Update`, AE 36564, starts it at +0x29F and
+    waits for it at +0xAAD), so the first version, main thread only, never corrected anything: the poll's rebuild stayed,
+    139 ms on the way there and 135 ms back. Now it corrects on the job thread too. Eyes, head part list and face texture set are
+    read and written under `g_faceLock` everywhere in the plugin (`PollHead`, `HeadParts`, `SyncEyes`); the hook only tries
+    the lock and leaves a busy one and a race switch under way to the poll. It calls nothing of SKEE and touches no 3D.
+  - Only while the main thread waits (`MainThreadWaits`, engine notes §10.2): before that it may save the game, and
+    `TESNPC::SaveGame` (24777) reads the number of head parts again for every part it writes, so a change in between would
+    leave a broken record in the save. The rebuild starts up to a few ms later for it (limit 50 ms, in the log).
+  - `Apply` (the RaceMenu toggle, Papyrus thread) still changes the list without that check, as before.
+  - `SetHeadParts` always builds a new array and never writes into or frees the old one; each has room for the largest
+    count. A reader on a loader thread sees valid parts only, at worst one missing or one twice.
+  - Open: a mod that changes the parts on another thread in the same microseconds can lose its change, as with the poll
+    before. SKEE's `LoadPreset` queues the rebuild only after its own changes to the parts (its source, `PresetInterface.cpp:1309-1311`).
 - `Logic::KeptFits`: the last 12 full fits stay, so the head and hair of the other form are written at once. A fit that a
   rebuild overtook is kept too and used by the next tick. Head, lashes and part must match to 1e-4 units.
 - The parts of one job are fitted side by side: two hairs of 11,708 points 1034 -> 535 ms offline, same result bit for bit.
 - To check in game: `HeadFit: 3 head part shapes kept their fit after a 3D rebuild` from the second change into each form on;
   no `Eyes: a newly worn eye or brow part now uses the UBE mesh` and no second rebuild during a change; hair, eyes, mouth and
-  scar right in both forms; fewer stalls. `Hook Update3D: installed` at the start, no `not on the main thread` during a
-  change. `BodySwap: 3D of the player rebuilt in ... ms` and `HeadFit: head ready (at most ... ms
+  scar right in both forms; fewer stalls. `Hook Update3D: installed` at the start, no `left to the next poll` and `eyes or face put right` in the
+  first `BodySwap: 3D of the player rebuilt in ... ms` of a change; that line and `HeadFit: head ready (at most ... ms
   at once on the main thread)` give our share.
 - Install together with SotN - Allure's change: its `kHeadLeast` ignores a signal that comes early and would then wait longer.
 

@@ -481,6 +481,13 @@ Call sites of AE 26836 (both intact E8 on 1.7.104) [V]:
 
 So both sites from §10.1 together cover the cases in which the mesh is loaded.
 
+**Which thread rebuilds, and what the main thread does meanwhile** (1.6.1170, disassembly of 2026-12-25 [V]; all 10 rebuilds of that day's log were off the main thread [V]):
+- The job manager is a `BSThread` at the pointer AE 403107: +0x58 start event, +0x60 done event, +0x68 the state asked for, +0x6C the state running. `Main::Update` (AE 36564) starts a run at +0x29F (AE 35408: both states 1) and collects it at +0xAAD (AE 35409: only if +0x6C is 1, sets +0x68 to 0, waits for +0x60 without a time limit, then sets +0x6C to 0). So +0x6C = 1 and +0x68 = 0 means that the main thread waits, or is about to with nothing in between.
+- The manager thread (AE 35423) sets +0x60 only after every job of the run is done. SKSE tasks run after the wait, at +0xBA1.
+- `ShouldUseTaskQueue` (AE 39033) is true while +0x6C is 1, except on the thread that holds the task queue. So during a run `DoReset3D` passes +0x158 only inside the job that works off the queue (AE 39100 -> 36998 -> 36991), and the main thread cannot return from its wait before that job ends.
+- Between start and wait the main thread works on and may save: +0x825 -> 13288 -> 13363 -> 35772 -> 35727. `TESNPC::SaveGame` (AE 24777) writes the count at +0x240, then loads +0x238 and the count again for each part.
+
+
 **The mesh path alone is not enough** [V for the facts, I for the conclusion]:
 - TRI vertex counts: vanilla `eyesfemale.tri` / `eyesfemalechargen.tri` 176, `eyesmale*.tri` 186 (`Skyrim - Meshes0/1.bsa`); UBE `!UBE\Eyes\eyesfemale.tri` / `eyesfemalechargen.tri` 1892 (UBE mod folder). Read from the `FRTRI003` headers.
 - A foreign eye part names the vanilla TRIs. AE 26836 creates the FaceGen model for the **swapped mesh with the part's own TRI path** (+0xA4). The cache is keyed by mesh path, so if the UBE eye mesh is not cached yet, the UBE mesh entry is created with a 176-vertex TRI. That entry is also used by real UBE eyes.

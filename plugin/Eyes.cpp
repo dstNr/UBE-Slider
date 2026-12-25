@@ -84,7 +84,7 @@ namespace UBEComp::Eyes {
                 for (const auto pos : Logic::SuspendedExtras(views)) off.insert(extras[pos]);
             }
             if (off.empty()) return false;
-            std::int8_t kept = 0;
+            std::vector<RE::BGSHeadPart*> kept;
             for (std::int8_t i = 0; i < npc->numHeadParts; ++i) {
                 auto* part = npc->headParts[i];
                 if (part && off.contains(part)) {
@@ -92,11 +92,11 @@ namespace UBEComp::Eyes {
                                  part->formEditorID.c_str(), part->GetFormID());
                     continue;
                 }
-                npc->headParts[kept++] = part;
+                kept.push_back(part);
             }
-            const bool changed = kept != npc->numHeadParts;
-            npc->numHeadParts = kept;  // in place: the game frees the array whatever the count
-            return changed;
+            if (kept.size() == static_cast<std::size_t>(npc->numHeadParts)) return false;
+            BodySwap::SetHeadParts(npc, kept);
+            return true;
         }
 
         Kind* KindOf(const RE::BGSHeadPart* part) {
@@ -163,6 +163,12 @@ namespace UBEComp::Eyes {
             }
             changed |= DropForeignExtras(npc);
             return changed;
+        }
+
+        // g_mutex held. A UBE target is set and still wanted: BodySwap::Apply switches the UBE head off some time before its
+        // Sync clears the targets, and an Update in between would take the vanilla head's own lashes off for good.
+        bool Active() {
+            return BodySwap::UbeHead() && std::ranges::any_of(g_kinds, [](const Kind& k) { return k.target; });
         }
 
         // `key` is the normalized mesh path (Logic::NormalizeMeshPath). nullopt if missing or unreadable.
@@ -289,7 +295,7 @@ namespace UBEComp::Eyes {
     bool Poll() {
         try {
             const std::lock_guard lock(g_mutex);
-            if (std::ranges::none_of(g_kinds, [](const Kind& k) { return k.target; })) return false;
+            if (!Active()) return false;
             // RaceMenu or a CharGen preset picks a record on its own mesh; at most one change per second, so a menu that
             // sets the part again and again cannot make the head rebuild every frame.
             const auto now = std::chrono::steady_clock::now();
@@ -305,8 +311,8 @@ namespace UBEComp::Eyes {
 
     bool BeforeRebuild() {
         try {
-            const std::lock_guard lock(g_mutex);
-            return std::ranges::any_of(g_kinds, [](const Kind& k) { return k.target; }) && Update();
+            const std::unique_lock lock(g_mutex, std::try_to_lock);
+            return lock && Active() && Update();
         } catch (...) {
             logger::error("Eyes: exception in BeforeRebuild");
         }

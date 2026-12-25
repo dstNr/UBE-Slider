@@ -287,8 +287,7 @@ namespace UBEComp::HeadFit {
 
         Parts PlayerParts(RE::Actor* actor) {
             Parts parts;
-            auto* npc = actor->GetActorBase();
-            for (std::int8_t i = 0; npc->headParts && i < npc->numHeadParts; ++i) Collect(npc->headParts[i], parts);
+            for (auto* part : BodySwap::HeadParts(actor->GetActorBase())) Collect(part, parts);
             return parts;
         }
 
@@ -467,8 +466,8 @@ namespace UBEComp::HeadFit {
                 if (g_rebuilt.exchange(false)) g_ready.Changed(std::chrono::steady_clock::now());
                 if (State::GetSettings().diag) DiagFaces();  // DIAG
                 // A part chosen in RaceMenu goes on the UBE mesh; a CharGen preset's face texture set takes its UBE
-                // counterpart (STATUS.md item 39). One rebuild for both (no short-circuit).
-                if (Eyes::Poll() | BodySwap::PollFaceTexture()) {
+                // counterpart (STATUS.md item 39). One rebuild for both.
+                if (BodySwap::PollHead()) {
                     BodySwap::Rebuild3D();
                     g_ready.Changed(std::chrono::steady_clock::now());
                 }

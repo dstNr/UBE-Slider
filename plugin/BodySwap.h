@@ -17,12 +17,20 @@ namespace UBEComp::BodySwap {
     void ReapplySkin();
     // kDataLoaded, after Eyes: puts eyes and face right inside Actor::DoReset3D, before the player's 3D is built.
     void Install();
-    // STATUS.md item 39. Main thread, each HeadFit tick, at most one check per second: with the UBE head, a face texture
+    // STATUS.md item 39. Main thread, each HeadFit tick: Eyes::Poll, and at most once per second: with the UBE head, a face texture
     // set someone else put on the player (RaceMenu's CharGen.LoadPreset writes the preset's set into the NPC's head
     // data) is replaced by its UBE counterpart, and the vanilla scar and mouth the same preset brings come off the UBE
     // head (run 17). True if it changed (the head needs a rebuild).
-    bool PollFaceTexture();
-    // Main thread: when PollFaceTexture last checked.
+    bool PollHead();
+    // Any thread: the head parts the NPC wears now, never nullptr.
+    std::vector<RE::BGSHeadPart*> HeadParts(const RE::TESNPC* npc);
+    // Replaces the NPC's head part list, extra parts included (they are entries of it). Always a new game-heap array, never
+    // a write into the old one and never its release: the game, SKEE or a save on another thread may be reading it. Our
+    // arrays have room for the largest count, filled up with the last part: between the two stores a reader sees the new
+    // list without its additions or with its last part repeated. The game frees the current array.
+    // shortcut: leaks the old array (1 KB per change), to be revisited if a list ever changes every frame.
+    void SetHeadParts(RE::TESNPC* npc, const std::vector<RE::BGSHeadPart*>& parts);
+    // Main thread: when PollHead last checked the face texture.
     std::chrono::steady_clock::time_point LastFaceCheck();
     void RegisterPapyrus();
     // Full body and head rebuild of the player, queued to the main thread. Also used by AutoConvert.

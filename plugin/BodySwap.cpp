@@ -65,10 +65,11 @@ namespace UBEComp::BodySwap {
             return true;
         }
 
-        std::chrono::steady_clock::time_point g_lastFaceCheck;  // main thread (PollFaceTexture)
+        std::chrono::steady_clock::time_point g_lastFaceCheck;  // main thread (PollHead)
 
-        // STATUS.md item 39: PollFaceTexture (main thread) reads the UBE state and corrects the face texture set; Apply
-        // (Papyrus VM) and ReapplyForRace switch state, head parts and set. Held from the state check or switch through
+        // STATUS.md item 39: PollHead (main thread) and Update3DHook (the game's job thread) read the UBE state and correct
+        // eyes, head parts and face texture set; Apply (Papyrus VM) and ReapplyForRace switch state, head parts and set;
+        // HeadFit reads the head parts (HeadParts). Held from the state check or switch through
         // SyncFaceTexture, never across RebuildPlayerLayers. Lock order: g_faceLock first, then Eyes' g_mutex
         // (FilterRaceMenu) or TintSwap's locks (ReleaseMenuHold; RealFaceData takes g_lock); never the reverse.
         std::mutex g_faceLock;
@@ -91,20 +92,10 @@ namespace UBEComp::BodySwap {
             return out;
         }
 
-        // Replaces the NPC's head part list, extra parts included (they are entries of it). A list no longer than the
-        // old one is written in place, as RemoveUbeParts does; a longer one gets a new game-heap array and the old one
-        // is not freed: a loader thread may still read it (a few bytes per switch). The game frees the current array.
-        void SetHeadParts(RE::TESNPC* npc, const std::vector<RE::BGSHeadPart*>& parts) {
-            const auto count = static_cast<std::int8_t>(std::min<std::size_t>(parts.size(), 127));
-            if (count > 0 && (!npc->headParts || count > npc->numHeadParts)) {
-                auto* array = static_cast<RE::BGSHeadPart**>(RE::malloc(sizeof(RE::BGSHeadPart*) * count));
-                if (!array) return;
-                std::copy_n(parts.begin(), count, array);
-                npc->headParts = array;
-            } else if (count > 0) {
-                std::copy_n(parts.begin(), count, npc->headParts);
-            }
-            npc->numHeadParts = count;
+        // Eyes::Sync may shorten the player's head part list. Caller does not hold g_faceLock.
+        bool SyncEyes() {
+            const std::scoped_lock lock(g_faceLock);
+            return Eyes::Sync();
         }
 
         void Remember(const RE::TESNPC* npc, bool ube) {
@@ -173,7 +164,7 @@ namespace UBEComp::BodySwap {
                 kept.push_back(part);
             }
             if (kept.size() == parts.size()) return false;
-            SetHeadParts(npc, kept);  // shorter: written in place
+            SetHeadParts(npc, kept);
             return true;
         }
 
@@ -212,6 +203,18 @@ namespace UBEComp::BodySwap {
         }
     }  // namespace
 
+    void SetHeadParts(RE::TESNPC* npc, const std::vector<RE::BGSHeadPart*>& parts) {
+        constexpr std::size_t kMost = 127;  // numHeadParts is an int8: full size, whatever count a reader still holds
+        const auto count = static_cast<std::int8_t>(std::min(parts.size(), kMost));
+        if (count > 0) {
+            auto* array = static_cast<RE::BGSHeadPart**>(RE::malloc(sizeof(RE::BGSHeadPart*) * kMost));
+            if (!array) return;
+            std::fill(std::copy_n(parts.begin(), count, array), array + kMost, parts[count - 1]);
+            std::atomic_ref(npc->headParts).store(array, std::memory_order_release);
+        }
+        std::atomic_ref(npc->numHeadParts).store(count, std::memory_order_release);
+    }
+
     void SwapHeadParts(RE::TESNPC* npc, RE::TESRace* race) {
         const auto sex = npc->GetSex();
         auto* face = race && sex < RE::SEX::kTotal ? TintSwap::RealFaceData(race, sex) : nullptr;
@@ -228,12 +231,8 @@ namespace UBEComp::BodySwap {
 
     // UBE parts of a type the vanilla defaults lack (UBE's lashes are facial hair) would stay on the vanilla head.
     void RemoveUbeParts(RE::TESNPC* npc) {
-        if (!npc->headParts) return;
-        std::int8_t kept = 0;
-        for (std::int8_t i = 0; i < npc->numHeadParts; ++i) {
-            if (!Records::UbeMade(npc->headParts[i])) npc->headParts[kept++] = npc->headParts[i];
-        }
-        npc->numHeadParts = kept;  // in place: the game frees the array whatever the count
+        auto parts = WornParts(npc);
+        if (std::erase_if(parts, [](auto* part) { return Records::UbeMade(part); })) SetHeadParts(npc, parts);
     }
 
     bool UbeHead() {
@@ -243,11 +242,10 @@ namespace UBEComp::BodySwap {
     }
 
     namespace {
-        // PollFaceTexture's check. Any thread (g_faceLock).
+        // PollHead's and Update3DHook's check. Any thread. Caller holds g_faceLock.
         bool CheckFace() {
             try {
                 if (!Records::Enabled()) return false;
-                const std::scoped_lock lock(g_faceLock);
                 auto* player = RE::PlayerCharacter::GetSingleton();
                 auto* npc = player ? player->GetActorBase() : nullptr;
                 if (!npc) return false;
@@ -277,31 +275,68 @@ namespace UBEComp::BodySwap {
         using Update3D = void(RE::AIProcess*, RE::Actor*);
         Update3D* g_update3D = nullptr;
 
+        // True once the main thread waits for the game's job run, for the rest of that run (engine notes §10.2). On the job
+        // that rebuilds actors this is the only moment the player's record may change: before it the main thread may be
+        // saving, and TESNPC::SaveGame reads the number of head parts again for each part it writes. Waits for it at most
+        // 50 ms, in case the main thread needs something this thread holds. Offsets seen on 1.6.1170.
+        bool MainThreadWaits() {
+            static const REL::Relocation<const std::byte**> manager{REL::ID(403107)};
+            const auto* jobs = *manager;
+            if (!jobs) return false;
+            const auto at = [jobs](std::size_t offset) {
+                return *reinterpret_cast<const volatile std::uint32_t*>(jobs + offset);
+            };
+            const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
+            while (at(0x6C) == 1) {              // a job run is under way
+                if (at(0x68) == 0) return true;  // set by the main thread right before it waits (AE 35409)
+                if (std::chrono::steady_clock::now() > end) return false;
+                std::this_thread::yield();
+            }
+            return false;
+        }
+
         // Inside Actor::DoReset3D, before it builds the new 3D. A CharGen preset (Daedra Seducers' form change) has put its
         // eyes, mouth and face texture on the player by now: put right here, the game builds the UBE head once. Found by the
-        // next poll instead, each of them cost a second and third rebuild. Main thread only: the game and SKEE change the
-        // player's head part list without g_faceLock, HeadFit reads it, so on any other thread it stays with the poll.
+        // next poll instead, each of them cost a second and third rebuild. Normally on the game's job thread (engine notes
+        // §10.2): everything of ours that touches the same data holds g_faceLock, and nothing here calls SKEE or touches 3D.
+        // Left to the next poll: a main thread that is not waiting, a busy lock (never waited for) and a race switch under way
+        // (ReapplyForRace has not run yet, the face texture belongs to the new race).
         void Update3DHook(RE::AIProcess* process, RE::Actor* actor) {
             if (!actor || !actor->IsPlayerRef()) return g_update3D(process, actor);
             const auto start = std::chrono::steady_clock::now();
+            bool corrected = false;
+            const auto* npc = actor->GetActorBase();
             const auto* main = RE::Main::GetSingleton();
-            const bool onMain = main && main->threadID == GetCurrentThreadId();
-            const bool corrected = onMain && (Eyes::BeforeRebuild() | CheckFace());  // no short-circuit between the two
+            const bool alone = (main && main->threadID == GetCurrentThreadId()) || MainThreadWaits();
+            const char* skipped = !npc || npc->race != actor->GetRace() ? "race switch" : !alone ? "main thread at work" : nullptr;
+            if (!skipped) {
+                const std::unique_lock lock(g_faceLock, std::try_to_lock);  // not held across the build
+                if (lock) corrected = Eyes::BeforeRebuild() | CheckFace();  // no short-circuit between the two
+                else skipped = "busy";
+            }
             const auto build = std::chrono::steady_clock::now();
             g_update3D(process, actor);
             HeadFit::Rebuilt();
             const auto ms = [](auto d) { return std::chrono::duration<double, std::milli>(d).count(); };
-            logger::info("BodySwap: 3D of the player rebuilt in {:.1f} ms, {}", ms(std::chrono::steady_clock::now() - build),
-                         onMain ? std::format("checked before in {:.1f} ms{}", ms(build - start), corrected ? ", eyes or face put right" : "")
-                                : std::string("not on the main thread: eyes and face are left to the next poll"));
+            logger::info("BodySwap: 3D of the player rebuilt in {:.1f} ms, checked before in {:.1f} ms{}",
+                         ms(std::chrono::steady_clock::now() - build), ms(build - start),
+                         skipped ? std::format(", eyes and face are left to the next poll ({})", skipped)
+                                 : std::string(corrected ? ", eyes or face put right" : ""));
         }
     }  // namespace
 
-    bool PollFaceTexture() {
+    bool PollHead() {
+        const std::scoped_lock lock(g_faceLock);
+        const bool eyes = Eyes::Poll();
         const auto now = std::chrono::steady_clock::now();
-        if (now - g_lastFaceCheck < std::chrono::seconds(1)) return false;
+        if (now - g_lastFaceCheck < std::chrono::seconds(1)) return eyes;
         g_lastFaceCheck = now;
-        return CheckFace();
+        return CheckFace() || eyes;
+    }
+
+    std::vector<RE::BGSHeadPart*> HeadParts(const RE::TESNPC* npc) {
+        const std::scoped_lock lock(g_faceLock);
+        return WornParts(npc);
     }
 
     std::chrono::steady_clock::time_point LastFaceCheck() { return g_lastFaceCheck; }
@@ -385,7 +420,7 @@ namespace UBEComp::BodySwap {
                 npc->AddChange(RE::TESNPC::ChangeFlags::kFace);  // RaceMenu: MarkChanged(0x800), saves head parts
             }
             if (faceLock.owns_lock()) faceLock.unlock();
-            Eyes::Sync();
+            SyncEyes();
             Rebuild3D();
             on ? Figure::Refresh() : Figure::Clear();
             logger::info("BodySwap: UBE {}", on ? "on" : "off");
@@ -489,7 +524,7 @@ namespace UBEComp::BodySwap {
             // Tints keep their alpha; masks the engine put on vanilla assets move to the UBE race.
             TintSwap::RemapAfterLoad();
             TintSwap::RegenerateFace();
-            Eyes::Sync();
+            SyncEyes();
             Rebuild3D();
             logger::info("BodySwap: UBE reapplied for {}, {} head parts replaced", race->GetFormEditorID(), replace.size());
         } catch (const std::exception& e) {
@@ -519,7 +554,7 @@ namespace UBEComp::BodySwap {
             if (dropped) npc->AddChange(RE::TESNPC::ChangeFlags::kFace);
             return SyncFaceTexture(npc, UbeHead()) | dropped;
         }();
-        if (Eyes::Sync() | face) Rebuild3D();
+        if (SyncEyes() | face) Rebuild3D();
         State::IsUBE() ? Figure::Refresh() : Figure::Clear();  // a save made in the other state carries the other morphs
         if (State::IsUBE() && !ArmorSelect::Installed()) {
             // Saved with UBE on, but the armor hooks are unavailable now (e.g. DDNG added): the slider
