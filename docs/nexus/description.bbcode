@@ -1,50 +1,107 @@
 [center][size=6][b]UBE Slider[/b][/size]
-[size=3]UBE 2.0 body and head for the vanilla races, without a custom race[/size][/center]
+[size=3]Play your character with the UBE 2.0 body and head while she stays in her vanilla race.
+One RaceMenu slider. Your 3BA armour is converted to UBE for you.[/size][/center]
 
-[color=#ffcc00][b]Early release:[/b] UBE Slider is new and may still contain bugs. Keep a save from before you install it, and please report problems in the Bugs tab with your UBESlider.log attached.[/color]
+[color=#ffcc00][b]Early release:[/b] this mod is new and still has bugs and limits (see below). Keep a save from before you install it, and report problems in the Bugs tab with your UBESlider.log attached.[/color]
 
-[size=4][b]What it does[/b][/size]
-UBE Slider is a native SKSE plugin that lets the [url=https://www.nexusmods.com/skyrimspecialedition/mods/92989]UBE 2.0[/url] body and head work with the vanilla races, with custom races built on them, and with 3BA armour that was never converted for UBE.
+[line]
+[size=5][b]In short[/b][/size]
+[b]The problem:[/b] using UBE 2.0 normally means switching to a UBE race and installing a UBE conversion for every armour you own.
+[b]What this mod does:[/b] it switches [b]your player character[/b] to the UBE body and head with one slider, and converts 3BA armour to UBE automatically in the game. You keep your vanilla race, so nothing else in your load order has to know about UBE.
 
+[b]It is [u]not[/u] a face or NPC converter.[/b] It does not turn vanilla or high-poly face presets into UBE faces, and it does not change NPCs from NPC overhauls. See "What it does not do" below.
+
+[line]
+[size=5][b]New in 0.3.0[/b][/size]
 [list]
-[*][b]One RaceMenu slider.[/b] Set [i]"UBE Body"[/i] (Body category) to 1 for UBE or 0 for vanilla/3BA. Your character stays in her real race, so quests, racial powers, vampirism and dialogue checks see a normal Nord, Breton or Elf. Skin, head, tints and body switch to UBE 2.0. The setting is saved with the game.
-[*][b]Automatic 3BA → UBE armour.[/b] A hand-made UBE conversion is used when one is installed. Otherwise 3BA armour is converted to UBE in the background on first equip and cached in [i]meshes\!UBEGen[/i]. Optional offline prebuild with the included [i]tools\ubeconv-cli.exe[/i].
-[*][b]Automatic figure transfer.[/b] Your 3BA/CBBE body shape (OBody, RaceMenu, BodySlide presets) is turned into UBE morphs within about a second. Optional for female NPCs of the fixed UBE races.
-[*][b]Eyes, brows and head parts from vanilla mods.[/b] Eye and brow mods made for the vanilla head get the UBE meshes and expression TRIs. Hair, hairlines, scars and other parts are fitted onto the UBE head; hair lies smooth around the ears.
-[*][b]Custom races.[/b] Playable races whose MorphRace is a vanilla race get the matching UBE race automatically; others can be mapped in the INI.
+[*][b]Armour patcher.[/b] A small program for Mod Organizer 2 that converts your outfits before you play and fits them more closely to the skin than the game can on the fly.
+[*][b]Better body shapes.[/b] 3BA presets look closer to the original on UBE, with fixes for the wrinkled body and for shins and wrists that came out too thick with OBody NG 5.3.3.
+[*][b]Better fit.[/b] Hair no longer wraps around elf ears, and high heels keep their pose and height.
+[*][b]Smoother play.[/b] Most of the work moved off the game's main thread, and changes of form rebuild your character less often.
+[/list]
+The full list is in the changelog.
+
+[line]
+[size=5][b]Features[/b][/size]
+[list]
+[*][b]One RaceMenu slider.[/b] Set [i]"UBE Body"[/i] (Body category) to 1 for UBE or 0 for vanilla/3BA. Your character keeps her real race, so quests, racial powers, vampirism and dialogue see a normal Nord, Breton or Elf. Body, skin, head and tints switch to UBE 2.0. The setting is saved with the game.
+[*][b]Automatic 3BA → UBE armour.[/b] If a hand-made UBE version of an armour is installed, that one is used. Otherwise the 3BA armour is converted in the background the first time you equip it (a few seconds) and saved in [i]meshes\!UBEGen[/i].
+[*][b]Armour patcher (optional).[/b] Converts your outfits before the game starts, see below.
+[*][b]Your body shape carries over.[/b] Your 3BA/CBBE body shape (OBody, RaceMenu or BodySlide presets) is turned into UBE body morphs.
+[*][b]Eyes, brows and hair.[/b] Eye and brow mods made for the vanilla head get the UBE meshes, so they move with the face. Hair, hairlines and scars are fitted onto the UBE head.
+[*][b]Custom races.[/b] Playable races based on a vanilla race get the matching UBE race automatically; others can be mapped in the INI.
 [/list]
 
-[size=4][b]Requirements[/b][/size]
+[line]
+[size=5][b]What it does not do[/b][/size]
 [list]
-[*]Skyrim SE/AE (target 1.6.1170, also 1.7.104 via Address Library)
+[*][b]No face conversion.[/b] Your vanilla or high-poly face preset is not carried over. After switching you have the UBE head and shape the face again in RaceMenu.
+[*][b]No NPC conversion.[/b] Toggle, head and hair fitting are for the player only. NPCs from overhauls keep their own faces and bodies. Only NPCs that already use a UBE race (for example from UBE's own patches) get converted armour and body shape.
+[*][b]No skin or overlay textures.[/b] Skin replacers, tattoos, face overlays and makeup are not adapted to the UBE UV layout.
+[*][b]No UNP.[/b] CBBE/3BA only. Armour meshes must be loose files, not packed in BSAs.
+[*][b]No physics hair.[/b] SMP/skinned hair keeps its vanilla-head shape.
+[*][b]No baked body shapes.[/b] A shape built into the 3BA body with a BodySlide preset instead of Zeroed Sliders cannot be carried over.
+[/list]
+
+[line]
+[size=5][b]Requirements[/b][/size]
+[list]
+[*]Skyrim SE/AE (made for 1.6.1170, also 1.7.104 via Address Library)
 [*][url=https://www.nexusmods.com/skyrimspecialedition/mods/30379]SKSE64[/url]
 [*][url=https://www.nexusmods.com/skyrimspecialedition/mods/32444]Address Library for SKSE Plugins[/url]
-[*][url=https://www.nexusmods.com/skyrimspecialedition/mods/19080]RaceMenu[/url] (on AE keep RaceMenu's skee64.dll, UBE's installer only ships one for 1.5.97)
+[*][url=https://www.nexusmods.com/skyrimspecialedition/mods/19080]RaceMenu[/url] (on AE keep RaceMenu's skee64.dll; UBE's installer only ships one for 1.5.97)
 [*][url=https://www.nexusmods.com/skyrimspecialedition/mods/92989]UBE 2.0[/url] with its BodySlide conversion references ([i]3BA to UBE 2.0[/i], Miscellaneous files)
-[*][url=https://www.nexusmods.com/skyrimspecialedition/mods/30174]CBBE 3BA[/url] and [url=https://www.nexusmods.com/skyrimspecialedition/mods/201]BodySlide and Outfit Studio[/url]
+[*][url=https://www.nexusmods.com/skyrimspecialedition/mods/30174]CBBE 3BA[/url]
+[*][url=https://www.nexusmods.com/skyrimspecialedition/mods/201]BodySlide and Outfit Studio[/url]
 [/list]
-[b]BodySlide:[/b] build the UBE body with [b]Zeroed Sliders[/b] and [b]Build Morphs[/b] ticked.
 
-[size=4][b]Installation[/b][/size]
-Install with your mod manager and enable [i]UBESlider.esp[/i]. Settings are in [i]SKSE\Plugins\UBESlider.ini[/i]; delete a line to get its default. [b]Updating from 0.1.0:[/b] 0.2.0 renamed all files from UBEComp to UBESlider. Remove 0.1.0 completely and start a new game.
+[line]
+[size=5][b]Installation[/b][/size]
+[list=1]
+[*]Install the archive with your mod manager and enable [i]UBESlider.esp[/i].
+[*]In BodySlide, build the UBE body with [b]Zeroed Sliders[/b] and [b]Build Morphs[/b] ticked.
+[*]Start the game, open RaceMenu and set [i]"UBE Body"[/i] (Body category) to 1.
+[/list]
+Settings are in [i]SKSE\Plugins\UBESlider.ini[/i]; delete a line to get its default.
 
-[b]Uninstall:[/b] set the "UBE Body" slider to 0 and save first. Generated meshes live in [i]meshes\!UBEGen[/i] (MO2 Overwrite or Data); delete that folder at any time to force a fresh conversion.
+[b]Updating from 0.2.0:[/b] replace the old version; your save keeps its setting. Armour converted by 0.2.0 is converted once more, so the first time you wear an outfit takes a few seconds again.
+[b]Updating from 0.1.0:[/b] all files were renamed from UBEComp to UBESlider. Remove 0.1.0 completely and start a new game.
 
-[size=4][b]Known limits[/b][/size]
+[b]Uninstall:[/b] set the "UBE Body" slider to 0 and save first. Converted meshes are in [i]meshes\!UBEGen[/i] (MO2 Overwrite or Data); delete that folder at any time to convert again.
+
+[line]
+[size=5][b]Armour patcher (optional, Mod Organizer 2 only)[/b][/size]
+You do not need it: the game converts armour by itself. The patcher takes more time per outfit, tries a second fit along the skin, measures both against the 3BA original and uses the second one only when no piece of the outfit gets worse.
+[list=1]
+[*]In MO2, add [i]tools\UBESliderPrebuild.exe[/i] from the UBE Slider mod folder as an executable, without arguments.
+[*]Close the game and start the patcher from MO2. It lists the outfits the game has converted so far. Press [b]Patch armors[/b].
+[*]The first time, press F5 in MO2 and enable the new mod [i]UBE Slider - Prebuilt Armour[/i].
+[/list]
+Expect several minutes for a big list; it uses all processor cores. You can cancel at any time and go on later. Finished outfits are skipped the next time.
+
+[line]
+[size=5][b]Compatibility[/b][/size]
 [list]
-[*]The RaceMenu toggle and HeadFit are player-only. Female NPCs of a fixed UBE race get UBE armour and figure transfer; vanilla-race NPCs are untouched.
-[*]CBBE family only, no UNP. Source meshes for conversion must be loose files, not in BSAs.
-[*]Physics hair (SMP/skinned hair) is not fitted to the UBE head.
-[*]A body shape baked into the 3BA .nif (BodySlide preset instead of Zeroed Sliders) cannot be transferred.
-[*]On SE 1.5.97 face tints and the RaceMenu head part and tint lists stay vanilla.
-[*]With Devious Devices NG the toggle is disabled and UBE is switched off on load.
+[*][b]OBody NG:[/b] supported. Build your armour and the UBE body with zeroed sliders and morphs.
+[*][b]Racial Skin Variance (SPID):[/b] reported not working yet. The UBE body shows in RaceMenu and disappears afterwards.
+[*][b]Devious Devices NG:[/b] the slider is disabled and UBE is switched off on load.
+[*][b]Softbody / body physics:[/b] comes from UBE 2.0 itself. Converted armour takes over the UBE body's bone weights, so it moves with the body; rigid cuirasses dampen breast movement.
+[*][b]SE 1.5.97:[/b] face tints and the RaceMenu head part and tint lists stay vanilla.
 [/list]
-Logs: [i]Documents\My Games\Skyrim Special Edition\SKSE\UBESlider.log[/i]. Please attach it to bug reports.
 
-[size=4][b]Source and licence[/b][/size]
+[line]
+[size=5][b]Bug reports[/b][/size]
+Use the Bugs tab and attach your log:
+[i]Documents\My Games\Skyrim Special Edition\SKSE\UBESlider.log[/i]
+Mention which skin, face and NPC mods you use.
+
+[line]
+[size=5][b]Source and licence[/b][/size]
 GPL-3.0. Source code: [url=https://github.com/dstNr/UBE-Slider]github.com/dstNr/UBE-Slider[/url]
+For mod authors: UBE Slider sends and listens to a few SKSE mod events, see the README there.
 
-[size=4][b]Credits[/b][/size]
+[line]
+[size=5][b]Credits[/b][/size]
 [list]
 [*]johnybungalow1 and lowresOutis for UBE 2.0
 [*]Acro for CBBE 3BA, ousnius for BodySlide and [url=https://github.com/ousnius/nifly]nifly[/url] (GPL-3.0)
