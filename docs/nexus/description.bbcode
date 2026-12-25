@@ -35,10 +35,10 @@ The full list is in the changelog.
 [line]
 [size=5][b]What it does not do[/b][/size]
 [list]
-[*][b]No face conversion.[/b] Your vanilla or high-poly face preset is not carried over. After switching you have the UBE head and shape the face again in RaceMenu.
+[*][b]No face conversion.[/b] Your vanilla or high-poly face preset is not carried over. After switching you have the UBE head and shape the face again in RaceMenu. Face presets made for UBE: set the slider to 1 first and load the preset after that, because switching resets face sliders.
 [*][b]No NPC conversion.[/b] Toggle, head and hair fitting are for the player only. NPCs from overhauls keep their own faces and bodies. Only NPCs that already use a UBE race (for example from UBE's own patches) get converted armour and body shape.
 [*][b]No skin or overlay textures.[/b] Skin replacers, tattoos, face overlays and makeup are not adapted to the UBE UV layout.
-[*][b]No UNP.[/b] CBBE/3BA only. Armour meshes must be loose files, not packed in BSAs.
+[*][b]No UNP.[/b] CBBE/3BA only. Plain CBBE armour is converted as if it were 3BA, so it may fit less exactly. Armour meshes must be loose files, not packed in BSAs.
 [*][b]No physics hair.[/b] SMP/skinned hair keeps its vanilla-head shape.
 [*][b]No baked body shapes.[/b] A shape built into the 3BA body with a BodySlide preset instead of Zeroed Sliders cannot be carried over.
 [/list]
@@ -83,7 +83,7 @@ Expect several minutes for a big list; it uses all processor cores. You can canc
 [size=5][b]Compatibility[/b][/size]
 [list]
 [*][b]OBody NG:[/b] supported. Build your armour and the UBE body with zeroed sliders and morphs.
-[*][b]Racial Skin Variance (SPID):[/b] reported not working yet. The UBE body shows in RaceMenu and disappears afterwards.
+[*][b]Racial Skin Variance (SPID):[/b] reported not working yet. The UBE body shows in RaceMenu and disappears afterwards. UBE's own page asks for Racial Skin Variance's "Player Vanilla" option; that may help here too, but it is not tested.
 [*][b]Devious Devices NG:[/b] the slider is disabled and UBE is switched off on load.
 [*][b]Softbody / body physics:[/b] comes from UBE 2.0 itself. Converted armour takes over the UBE body's bone weights, so it moves with the body; rigid cuirasses dampen breast movement.
 [*][b]SE 1.5.97:[/b] face tints and the RaceMenu head part and tint lists stay vanilla.
