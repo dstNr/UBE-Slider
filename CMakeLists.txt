@@ -103,6 +103,8 @@ add_commonlibsse_plugin(
         plugin/Paints.cpp
         plugin/Paints.h
         plugin/PCH.h
+        plugin/Preload.cpp
+        plugin/Preload.h
         plugin/RaceEvents.cpp
         plugin/RaceEvents.h
         plugin/Records.cpp

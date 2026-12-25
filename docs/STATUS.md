@@ -1078,6 +1078,24 @@ bestätigt markiert ist.
   at once on the main thread)` give our share.
 - Install together with SotN - Allure's change: its `kHeadLeast` ignores a signal that comes early and would then wait longer.
 
+### 44. Morph files read ahead (built 2026-12-25, untested in game)
+
+- SKEE parses the .tri of each new armor on the thread that puts it on: about 0.46 to 1.06 s for one set of five in the logs of
+  2026-12-25. `Preload` has it do that before, on a side thread (engine notes §11.6).
+- Mod event `UBESlider_Preload`, sender = the armor, one per piece, agreed with SotN - Allure: some seconds after loading, after a
+  form change for the other form, when the wardrobe changes. Without the event nothing happens.
+- One mesh at a time, each only after a go from the main thread: 5 s without load, save, cell change, pause or RaceMenu. A game
+  that quits gives no go. Load and save wait for a file being read, at most 1 s.
+- Never pushes other files out: reads only while SKEE's cache stays under three quarters of its limit (192 of 256 MB).
+  Rimebound and Abyssal need 108 MB; all four Isekai sets 257 MB, so not all of them fit.
+- Off with one log line for any other skee64.dll, a changed function start or `[Preload] bEnabled=0`.
+- Known: if the main thread needs a file while another is read, it waits for that one (one file, estimated up to 0.3 s).
+  Variants of Dynamic Armor Variants are not looked up. Of a mesh that names several .tri files the first in the file is read,
+  SKEE takes the first in the node tree. An armor with addons for both races may have both read. Alt+F4 during a read is not
+  waited for.
+- To check in game: `Preload: ready`, then `... read ahead in ... ms` some seconds after loading, none during a change; shorter
+  stalls at the first change into each form.
+
 ## Nützliche Befehle
 
 ```

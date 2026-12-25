@@ -128,6 +128,7 @@ Settings live in `Data\SKSE\Plugins\UBESlider.ini` (delete any line to restore i
 | `[Brows]` | `bEnabled` / `fUVIoU` | `1` / `0.6` | Swap compatible brow mods onto the UBE brow mesh & TRIs in UBE mode |
 | `[HeadFit]` | `bEnabled` / `fFadeStart` / `fFadeEnd` | `1` / `2` / `6` | Fit foreign hair and head parts to the UBE head with distance fade-out |
 | `[HeadFit]` | `iHairSmooth` | `30` | Hair is fitted over an evened head without the ear shapes and pushed out of the skin as one smooth surface, so it lies smooth around the ears (the ear may show through). `0` = fit to the real head shape point by point |
+| `[Preload]` | `bEnabled` | `1` | Other mods can have the morph files of an armour read ahead (mod event `UBESlider_Preload`, sender = the armour), so putting it on does not halt the game for them. Needs RaceMenu 0.4.20 for 1.6.1170, otherwise off |
 | `[Debug]` | `bDiag` | `0` | `1`: extra `DIAG` lines in `UBESlider.log` (grows fast) |
 | `[Races]` | `<RaceEditorID>` | *(auto)* | Map a custom race to a UBE race (`MyCustomRace = 00UBE_DarkElfRace`) or exclude it (`= none`) |
 

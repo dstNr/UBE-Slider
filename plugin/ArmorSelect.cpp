@@ -120,6 +120,20 @@ namespace UBEComp::ArmorSelect {
             return nullptr;
         }
 
+        struct Target {
+            Logic::Redirect kind;
+            std::string path;  // empty: the mesh stays
+        };
+        Target TargetOf(const std::string& normalized) {
+            const auto exists = [](const std::string& p) { return p.starts_with("!ubegen\\") ? Generated(p).has_value() : Exists(p); };
+            const auto kind = Logic::PickRedirect(normalized, exists);
+            switch (kind) {
+                case Logic::Redirect::HandMade: return {kind, "!UBE\\" + Logic::StripPgDups(normalized)};
+                case Logic::Redirect::Generated: return {kind, Generated("!ubegen\\" + normalized).value_or("")};
+                default: return {kind, {}};
+            }
+        }
+
         // Stages 2-4 for the slots the original call just filled with `armor`.
         void Redirect(RE::TESObjectARMO* armor, RE::BipedAnim* biped) {
             for (auto& obj : biped->objects) {
@@ -127,17 +141,12 @@ namespace UBEComp::ArmorSelect {
                 const auto* source = AddonModel(obj.addon, obj.part);
                 if (!source) continue;
                 const auto normalized = Logic::NormalizeMeshPath(source->GetModel());
-                RE::TESModel* part = nullptr;
-                const auto exists = [](const std::string& p) { return p.starts_with("!ubegen\\") ? Generated(p).has_value() : Exists(p); };
-                switch (Logic::PickRedirect(normalized, exists)) {
-                    case Logic::Redirect::HandMade: part = ModelFor(source, "!UBE\\" + Logic::StripPgDups(normalized)); break;
-                    case Logic::Redirect::Generated:
-                        if (const auto file = Generated("!ubegen\\" + normalized)) part = ModelFor(source, *file);
-                        if (g_convert) g_convert(normalized, armor);  // once per session: rebuilt if the source changed
-                        break;
-                    case Logic::Redirect::None:
-                        if (!normalized.empty() && !normalized.starts_with("!ube")) LogUnconverted(normalized, armor);
-                        break;
+                const auto target = TargetOf(normalized);
+                auto* part = target.path.empty() ? nullptr : ModelFor(source, target.path);
+                if (target.kind == Logic::Redirect::Generated) {
+                    if (g_convert) g_convert(normalized, armor);  // once per session: rebuilt if the source changed
+                } else if (target.kind == Logic::Redirect::None && !normalized.empty() && !normalized.starts_with("!ube")) {
+                    LogUnconverted(normalized, armor);
                 }
                 if (!part) continue;
                 // The addon's other slots (item = the addon) share the model pointer; a different one there makes
@@ -355,6 +364,11 @@ namespace UBEComp::ArmorSelect {
     }
 
     bool Installed() { return g_installed; }
+
+    std::string UbeMesh(const std::string& normalizedMesh) {
+        auto target = TargetOf(normalizedMesh);
+        return target.path.empty() ? normalizedMesh : Logic::NormalizeMeshPath(target.path);
+    }
 
     void SetGenerated(const std::string& name, const std::string& file) {
         std::lock_guard lock(g_generatedLock);

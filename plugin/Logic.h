@@ -581,6 +581,13 @@ namespace UBEComp::Logic {
         return out;
     }
 
+    // SKEE drops the .tri files unused for longest once `used` bytes pass `limit`. Reading `file` ahead must not do that
+    // to the others: a quarter stays free for what the game itself loads.
+    constexpr bool PreloadFits(std::size_t used, std::size_t limit, std::size_t file) {
+        const auto room = limit - limit / 4;
+        return used <= room && file <= room - used;
+    }
+
     // Takes out and returns the actors whose last entry in `touched` is at least `quiet` old.
     std::vector<std::uint32_t> TakeQuiet(std::unordered_map<std::uint32_t, std::chrono::steady_clock::time_point>& touched,
                                          std::chrono::steady_clock::time_point now, std::chrono::steady_clock::duration quiet);

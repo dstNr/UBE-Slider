@@ -1383,3 +1383,12 @@ TEST(Portion_DoesAtLeastOneStep) {
     CHECK(at == 1);
     CHECK(Portion(at, 2, std::chrono::microseconds(500), step, [&] { return now; }));
 }
+
+TEST(PreloadFits_LeavesAQuarterForTheGame) {
+    CHECK(PreloadFits(0, 256, 192));
+    CHECK(!PreloadFits(0, 256, 193));
+    CHECK(PreloadFits(150, 256, 42));
+    CHECK(!PreloadFits(150, 256, 43));
+    CHECK(!PreloadFits(200, 256, 0));  // already past it: the subtraction must not wrap
+    CHECK(!PreloadFits(0, 0, 1));
+}

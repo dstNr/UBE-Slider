@@ -319,6 +319,8 @@ void LiftOffBody(const SliderBody& body, const PointIndex& index, std::vector<st
 
 // Sets BODYTRI on the first shape, removing every other BODYTRI in the nif; an empty path removes them all.
 void SetBodyTri(nifly::NifFile& nif, const std::string& path);
+// The first BODYTRI value in the nif, empty without one.
+std::string BodyTri(nifly::NifFile& nif);
 
 // The body right under one armor vertex and the outward direction there (empty `under`: not close to the body).
 struct Cover {

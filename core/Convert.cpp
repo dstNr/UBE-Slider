@@ -773,4 +773,11 @@ void SetBodyTri(nifly::NifFile& nif, const std::string& path) {
     nif.AssignExtraData(shown != shapes.end() ? *shown : shapes.front(), std::move(extra));
 }
 
+std::string BodyTri(nifly::NifFile& nif) {
+    auto& hdr = nif.GetHeader();
+    for (std::uint32_t i = 0; i < hdr.GetNumBlocks(); ++i)
+        if (auto* e = hdr.GetBlock<nifly::NiStringExtraData>(i); e && e->name.get() == "BODYTRI") return e->stringData.get();
+    return {};
+}
+
 }  // namespace ubeconv

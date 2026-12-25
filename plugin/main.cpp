@@ -5,6 +5,7 @@
 #include "Figure.h"
 #include "HeadFit.h"
 #include "Paints.h"
+#include "Preload.h"
 #include "RaceEvents.h"
 #include "Records.h"
 #include "Skee.h"
@@ -68,9 +69,11 @@ namespace {
                 TryInstall("Figure", UBEComp::Figure::Install);
                 TryInstall("HeadFit", UBEComp::HeadFit::Install);
                 TryInstall("Paints", UBEComp::Paints::Install);
+                TryInstall("Preload", UBEComp::Preload::Install);
             }
         } else if (m->type == SKSE::MessagingInterface::kPostLoadGame ||
                    m->type == SKSE::MessagingInterface::kNewGame) {
+            UBEComp::Preload::Hold();
             // TintSwap functions catch their own exceptions.
             if (m->type == SKSE::MessagingInterface::kNewGame) {
                 UBEComp::TintSwap::RestoreMenuSwap();
@@ -88,9 +91,11 @@ namespace {
                 UBEComp::TintSwap::RegenerateFace();
             }
         } else if (m->type == SKSE::MessagingInterface::kSaveGame) {
+            UBEComp::Preload::Hold();
             // Eyes needs no save window (STATUS.md item 39): the save stores the worn records' FormIDs, not their paths.
             UBEComp::TintSwap::BeforeSave();
         } else if (m->type == SKSE::MessagingInterface::kPreLoadGame) {
+            UBEComp::Preload::Hold();
             UBEComp::TintSwap::RestoreMenuSwap();
             UBEComp::TintSwap::BeforeLoad();
             // Records that carry UBE paths get their own back; ReapplySkin writes them again for the loaded player.

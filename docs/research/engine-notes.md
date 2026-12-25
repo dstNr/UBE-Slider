@@ -628,6 +628,18 @@ Paths below are relative to the repo root. `SKEE` without a suffix means revisio
 - UBE's own presets use it: in the shipped `SliderPresets\*.xml`, 416 of 1,058 values on `n|p` sliders are negative (e.g. `BackDepth n|p` -35, `BellyLowerDepth n|p` -71). Reading "n|p" as "negative/positive" is mine [I].
 - **Not only `n|p`:** 231 values on sliders without `|` are negative as well (e.g. `RectusOuterDepth`, `Arms_width`, `LatsSize`), so the name is no reliable discriminator. The plan's `[-fMax, fMax]` for `n|p` is right; for the other sliders the lower bound (`fMin`, spec section 4) should be set by the calibration against the real presets rather than assumed to be 0. RaceMenu itself does not clamp (§11.1).
 
+### §11.6 SKEE's cache of morph files, filled ahead [V in the code of 0.4.20 for 1.6.1170, not run in game]
+
+- skee64.dll 0.4.20: time stamp 0x69E40A71, image size 0x274000. `MorphCache::ApplyMorphs` = +0x1CFA0..0x1D092. It takes the
+  cache's own recursive lock (+0x149FE0, spins with `Sleep`) first and gives it back last: lookup, reading the .tri, morphing
+  and dropping old files (`Shrink`, +0x1D390) all lie inside. Filling it from another thread is safe; a thread that needs a
+  file meanwhile waits for the one being read.
+- Public way in: slot 12 of the BodyMorph interface, `ApplyVertexDiff` (+0x14970) = `ApplyMorphs` on interface + 0x58. It looks
+  for a `NiStringExtraData` named BODYTRI under the node, caches `meshes\<value>` and morphs the shapes of the names in the file.
+  A node without shapes: the file is cached, nothing is morphed.
+- In the cache: +0x48 the limit (`uBodyMorphMemoryLimit`, counts bytes read from the files), +0x50 the bytes in use. Above the
+  limit the files unused for longest go. In memory a file takes several times its size.
+
 ### Open in-game checks added by §11
 
 | ID | What | Test |

@@ -56,11 +56,13 @@ TEST(SetBodyTri_OnTheFirstShapeReplacesAndRemoves) {
     }
     SetBodyTri(nif, "a.tri");
     SetBodyTri(nif, "b.tri");
+    CHECK(BodyTri(nif) == "b.tri");
     CHECK(BodyTris(nif, first) == std::vector<std::string>{"b.tri"});
     CHECK(BodyTris(nif, base).empty());
     CHECK(BodyTris(nif, nif.GetRootNode()).empty());
     SetBodyTri(nif, "");
     CHECK(BodyTris(nif, first).empty());
+    CHECK(BodyTri(nif).empty());
 }
 
 TEST(LiftOffBody_EvenShellKeepsLayerOrder) {
