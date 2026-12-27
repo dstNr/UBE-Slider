@@ -45,6 +45,7 @@ One line per entry in the Nexus changelog form.
 - Body shape: fixed shins, ankles and wrists that were too thick at low weight with OBody NG 5.3.3.
 - Armour: high heels keep their pose and height. Armour converted by 0.2.0 is converted once more on first equip.
 - Hair: no longer wraps around elf ears.
+- RaceMenu: the "UBE Body" slider is no longer listed twice.
 - Performance: body shapes and new head parts are worked out in the background, and a head that did not change is not fitted again after every armour change.
 - Performance: changes of form that load a RaceMenu preset (for example Daedra Seducers) rebuild the character less often (Skyrim 1.6 and newer).
 - For mod authors: mod event UBESlider_HeadReady tells when the player's UBE head is done; mod event UBESlider_Preload reads the morph files of an armour ahead (only with RaceMenu 0.4.20 on Skyrim 1.6.1170).
