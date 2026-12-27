@@ -1392,3 +1392,29 @@ TEST(PreloadFits_LeavesAQuarterForTheGame) {
     CHECK(!PreloadFits(200, 256, 0));  // already past it: the subtraction must not wrap
     CHECK(!PreloadFits(0, 0, 1));
 }
+
+// RaceMenu 0.4.20: RSM_AddSliders appends without a look at what is there, only the game's own SetOptionSliders empties the
+// list. A script that answers a request after the next emptying, then answers the next request too, is listed twice.
+TEST(RepeatedEntries_LateAnswerLeavesOneSlider) {
+    std::vector<std::string> menu;
+    const auto emptied = [&] { menu = {"RaceSlider", "ChangeWeight"}; };
+    const auto answer = [&](bool other) {
+        menu.push_back("UBESlider_UBEBody");
+        if (other) menu.push_back("OtherMod");
+        for (const auto i : UBEComp::Logic::RepeatedEntries(menu, "UBESlider_UBEBody")) menu.erase(menu.begin() + i);
+    };
+    emptied();     // menu opens, first request goes out
+    emptied();     // race or preset changed before the script answered, second request goes out
+    answer(true);  // late answer to the first
+    answer(false);
+    CHECK((menu == std::vector<std::string>{"RaceSlider", "ChangeWeight", "UBESlider_UBEBody", "OtherMod"}));
+}
+
+TEST(RepeatedEntries_AllButTheFirstFromTheEnd) {
+    using UBEComp::Logic::RepeatedEntries;
+    CHECK((RepeatedEntries({"a", "x", "b", "x", "x"}, "x") == std::vector<std::uint32_t>{4, 3}));
+    CHECK((RepeatedEntries({"X", "x"}, "x") == std::vector<std::uint32_t>{1}));  // Papyrus may change a string's case
+    CHECK(RepeatedEntries({"a", "x"}, "x").empty());
+    CHECK(RepeatedEntries({"a", ""}, "x").empty());
+    CHECK(RepeatedEntries({}, "x").empty());
+}

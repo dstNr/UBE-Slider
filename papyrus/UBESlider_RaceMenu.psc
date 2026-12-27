@@ -16,6 +16,12 @@ Event OnSliderRequest(Actor player, ActorBase playerBase, Race actorRace, Bool i
 	EndIf
 EndEvent
 
+; RaceMenu may have emptied its list and asked again before a late answer arrives; then both answers get listed.
+Function AddSliders(String[] sliders)
+	parent.AddSliders(sliders)
+	UBESlider.KeepOneSlider(UBE_BODY_CALLBACK)
+EndFunction
+
 Event OnSliderChanged(String callback, Float value)
 	If callback == UBE_BODY_CALLBACK
 		UBESlider.SetUBE(value >= 0.5)

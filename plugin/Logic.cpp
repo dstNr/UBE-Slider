@@ -767,4 +767,14 @@ namespace UBEComp::Logic {
         });
         return due;
     }
+
+    std::vector<std::uint32_t> RepeatedEntries(const std::vector<std::string>& entries, std::string_view name) {
+        std::vector<std::uint32_t> out;
+        for (std::size_t i = 0; i < entries.size(); ++i) {
+            if (Lower(entries[i]) == Lower(name)) out.push_back(static_cast<std::uint32_t>(i));
+        }
+        if (!out.empty()) out.erase(out.begin());
+        std::ranges::reverse(out);
+        return out;
+    }
 }

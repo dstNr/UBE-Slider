@@ -588,6 +588,9 @@ namespace UBEComp::Logic {
         return used <= room && file <= room - used;
     }
 
+    // The indices of every entry `name` (any case, as Papyrus) but the first, from the end on, so they can be taken out in this order.
+    std::vector<std::uint32_t> RepeatedEntries(const std::vector<std::string>& entries, std::string_view name);
+
     // Takes out and returns the actors whose last entry in `touched` is at least `quiet` old.
     std::vector<std::uint32_t> TakeQuiet(std::unordered_map<std::uint32_t, std::chrono::steady_clock::time_point>& touched,
                                          std::chrono::steady_clock::time_point now, std::chrono::steady_clock::duration quiet);

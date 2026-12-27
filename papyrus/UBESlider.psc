@@ -5,3 +5,5 @@ Scriptname UBESlider Hidden
 Bool Function SetUBE(Bool abOn) global native
 Bool Function IsUBE() global native
 Bool Function IsSupported() global native
+; RaceMenu lists a slider once per answer it gets: takes out all entries with this callback but the first.
+Function KeepOneSlider(String asCallback) global native

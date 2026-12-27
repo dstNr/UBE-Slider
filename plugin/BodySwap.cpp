@@ -201,6 +201,39 @@ namespace UBEComp::BodySwap {
             auto* player = RE::PlayerCharacter::GetSingleton();
             return Records::Enabled() && ArmorSelect::Installed() && player && Records::UbeFor(player->GetRace());
         }
+
+        // RaceMenu's RSM_AddSliders only appends; the game's own SetOptionSliders empties the list and asks the scripts anew
+        // half a second later. A script that answers late, after the next emptying, is listed twice (STATUS.md item 21).
+        // SKSE runs UI.Invoke and UI tasks from one queue in order, so this sees the entry the script has just sent.
+        void KeepOneSlider(RE::StaticFunctionTag*, RE::BSFixedString callback) {
+            SKSE::GetTaskInterface()->AddUITask([callback] {
+                try {
+                    auto* ui = RE::UI::GetSingleton();
+                    const auto view = ui ? ui->GetMovieView(RE::RaceSexMenu::MENU_NAME) : nullptr;
+                    if (!view) return;  // closed meanwhile
+                    RE::GFxValue list, entries;
+                    if (!view->GetVariable(&list, "_root.RaceSexMenuBaseInstance.RaceSexPanelsInstance.itemList") ||
+                        !list.IsObject() || !list.GetMember("_entryList", &entries) || !entries.IsArray()) {
+                        logger::warn("RaceMenu: slider list not found, {} not checked", callback.c_str());
+                        return;
+                    }
+                    std::vector<std::string> names(entries.GetArraySize());
+                    for (std::uint32_t i = 0; i < names.size(); ++i) {
+                        RE::GFxValue entry, name;
+                        if (entries.GetElement(i, &entry) && entry.IsObject() && entry.GetMember("callbackName", &name) && name.IsString()) {
+                            names[i] = name.GetString();
+                        }
+                    }
+                    // customSliders keeps its entries: RaceMenu counts them for the next slider's ID and looks up the first.
+                    const auto repeated = Logic::RepeatedEntries(names, callback.c_str());
+                    for (const auto i : repeated) entries.RemoveElement(i);
+                    if (!repeated.empty()) list.Invoke("requestInvalidate");
+                    logger::info("RaceMenu: {} sent, {} repeated entries taken out", callback.c_str(), repeated.size());
+                } catch (...) {
+                    logger::error("RaceMenu: exception while checking the slider list");
+                }
+            });
+        }
     }  // namespace
 
     void SetHeadParts(RE::TESNPC* npc, const std::vector<RE::BGSHeadPart*>& parts) {
@@ -587,6 +620,7 @@ namespace UBEComp::BodySwap {
             vm->RegisterFunction("SetUBE"sv, "UBESlider"sv, SetUBE);
             vm->RegisterFunction("IsUBE"sv, "UBESlider"sv, IsUBE);
             vm->RegisterFunction("IsSupported"sv, "UBESlider"sv, IsSupported);
+            vm->RegisterFunction("KeepOneSlider"sv, "UBESlider"sv, KeepOneSlider);
             return true;
         });
         if (!ok) logger::error("BodySwap: Papyrus registration failed");

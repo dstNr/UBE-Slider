@@ -459,6 +459,18 @@ bestätigt markiert ist.
   weitere Anfrage schickte die alten Einträge noch einmal plus einen neuen.
 - Fix (`papyrus/UBEComp_RaceMenu.psc`): `OnSliderRequest` leert zuerst den eigenen Slider-Puffer
   (`FlushBuffer(BUFFER_SLIDERS)`), dann wird genau ein Regler hinzugefügt.
+- Tester 2026-12-27 (0.3.0, neues Spiel): wieder zweimal. In den losen Skripten, `.swf` und DLLs der Ladeliste schickt nichts
+  `RSMDT_SendDataRequest`; die Ursache oben trifft hier also wohl nicht zu.
+- Gelesen in `racesex_menu.swf` (RaceMenu 0.4.20, Bytecode): `RSM_AddSliders` hängt nur an (`customSliders`, `entryList`), ohne auf
+  gleiche Callbacks zu prüfen. Geleert wird nur in `SetSliders` (`SetOptionSliders` des Spiels). 500 ms danach fragt
+  `InitializeSliders` die Skripte: zuerst `RSM_Initialized`, später `RSM_Reinitialized`.
+- Folge, die verdoppelt: Anfrage 1 -> Spiel leert die Liste neu (Rasse, Geschlecht, Preset) -> späte Antwort auf Anfrage 1 ->
+  Anfrage 2 -> Antwort 2. Beide stehen da bis zum nächsten Leeren. Das kann jeden Skript-Mod mit Reglern treffen, der so spät
+  antwortet. Aus dem Code abgeleitet, im Spiel nicht mitgeschnitten.
+- Fix (`plugin/BodySwap.cpp`, `papyrus/UBESlider_RaceMenu.psc`): Nach jedem `AddSliders` nimmt `UBESlider.KeepOneSlider` weitere
+  Einträge mit unserem Callback aus der Liste. SKSE arbeitet `UI.Invoke` und UI-Tasks in einer Schlange der Reihe nach ab. DLL
+  und beide Skripte gehören zusammen. Log je Antwort: `RaceMenu: UBESlider_UBEBody sent, N repeated entries taken out`;
+  N > 0 bestätigt die Ursache. Im Spiel zu bestätigen.
 
 ### 22. NPCs mit fester UBE-Rasse sind nackt (Fix wirkt nicht, siehe Punkt 29)
 
