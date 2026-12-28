@@ -48,7 +48,7 @@ One line per entry in the Nexus changelog form.
 - RaceMenu: the "UBE Body" slider is no longer listed twice.
 - Performance: body shapes and new head parts are worked out in the background, and a head that did not change is not fitted again after every armour change.
 - Performance: changes of form that load a RaceMenu preset (for example Daedra Seducers) rebuild the character less often (Skyrim 1.6 and newer).
-- For mod authors: mod event UBESlider_HeadReady tells when the player's UBE head is done; mod event UBESlider_Preload reads the morph files of an armour ahead (only with RaceMenu 0.4.20 on Skyrim 1.6.1170).
+- For mod authors: mod event UBESlider_HeadReady tells when the player's UBE head is done; mod event UBESlider_Preload reads the morph files of an armour ahead (only with RaceMenu 0.4.20 on Skyrim 1.6.1170, and not if another plugin patches RaceMenu).
 
 **0.2.0** — all files renamed from `UBEComp` to `UBESlider` (DLL, ESP, INI, log, Papyrus scripts, archive). Remove 0.1.0 completely and start a new game. The figure morph key and the `UBEComp_FigureChanged` event keep their names for companion mods. No other changes.
 
